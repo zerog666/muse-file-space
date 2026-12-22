@@ -38,6 +38,14 @@
 
 - Claim an embedded webview upload fix only after a test on the user's device in that webview. A sandbox or mobile-width probe proves the page logic, not the host, so label that gap at delivery and ask the user to try that exact spot.
 
+## Decode stored text by detection, not assumption
+
+- Auto-detect encoding everywhere stored text is shown or read — browser preview as well as the assistant's paged-text action. Try strict UTF-8 (handling BOM) first and fall back to GB18030, which covers GBK/GB2312.
+
+- Never hard-decode previews as UTF-8. Legacy GBK novels and documents render as mojibake even though the stored file is intact, and the user will read that as corruption.
+
+- Prove it with a GBK-encoded text file in preview before delivery, and confirm existing stored files preview correctly without re-upload.
+
 ## Upgrade without endangering stored files
 
 - Keep sandbox test files out of the user's data, and verify the user's existing files by listing, size and download or integrity check after every upgrade.
