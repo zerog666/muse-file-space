@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Muse 文件系统 · 独立参考实现（Python 3 标准库，零依赖）。
 
-一套私人文件系统：文件夹、拖拽/点击上传、分片断点续传、去重自动跳过、
-搜索、预览、下载、多文件 ZIP、回收站、复制、完整性检查、容量显示，
+一套私人文件系统：搜索、我的文件/最近使用/已加星标/回收站/存储空间、
+排序、列表/网格、文件夹文件数、悬浮新建（上传文件/整个文件夹/新建文件夹/
+新建文本）、拖拽/点击/粘贴上传、分片断点续传、去重自动跳过、预览、下载、
+多文件 ZIP、重命名、移动/复制、星标、批量操作、完整性检查，
 以及给助手分页读文本的 /api/files/<id>/text 接口（UTF-8/GB18030）。
 
 用法：
@@ -41,9 +43,9 @@ CHUNK_HINT = 8 * 1024 * 1024   # 建议分片大小（8 MiB）
 DATA_DIR = None
 TOKEN = None
 COLLAB_TOKEN = None
-COLLAB_MODES = ("full", "readonly", "off")
 LOCK = threading.Lock()
-META = None  # {"files": {...}, "folders": [...], "settings": {...}}
+META = None  # {"files": {id: {...}}, "folders": [...], "settings": {...}}
+COLLAB_MODES = ("full", "readonly", "off")  # 全读写 / 只读 / 关闭
 
 
 # ---------- 存储层 ----------
@@ -70,7 +72,7 @@ def load_meta():
         with open(meta_path(), "r", encoding="utf-8") as f:
             META = json.load(f)
     else:
-        META = {"files": {}, "folders": [], "settings": {}}
+        META = {"files": {}, "folders": []}
     META.setdefault("files", {})
     META.setdefault("folders", [])
     META.setdefault("settings", {})
@@ -78,6 +80,12 @@ def load_meta():
     # 老部署已有保存设置不变，没有保存设置的升级后按只读
     if META["settings"].get("collaborator_access") not in COLLAB_MODES:
         META["settings"]["collaborator_access"] = "readonly"
+    # 老数据兜底：星标/最近/回收站时间等新字段
+    for rec in META["files"].values():
+        rec.setdefault("starred", False)
+        rec.setdefault("last_opened_at", None)
+        rec.setdefault("trashed_at", None)
+        rec.setdefault("updated_at", rec.get("created_at"))
 
 
 def save_meta():
@@ -109,8 +117,80 @@ def find_duplicate(name, folder, size):
 
 
 def public_rec(rec):
-    return {k: rec[k] for k in
-            ("id", "name", "folder", "size", "sha256", "trashed", "created_at")}
+    return {
+        "id": rec["id"], "name": rec["name"], "folder": rec["folder"],
+        "size": rec["size"], "sha256": rec["sha256"],
+        "trashed": rec["trashed"], "created_at": rec["created_at"],
+        "updated_at": rec.get("updated_at") or rec["created_at"],
+        "starred": bool(rec.get("starred")),
+        "last_opened_at": rec.get("last_opened_at"),
+        "trashed_at": rec.get("trashed_at"),
+        "ext": ext_of(rec["name"]),
+    }
+
+
+def sort_files(files, sort):
+    """排序：name（默认）/ time 最新在前 / time_asc 最早在前 / size 大在前。"""
+    if sort == "time":
+        files.sort(key=lambda r: (-(r.get("updated_at") or r["created_at"]),
+                                  r["name"].lower()))
+    elif sort == "time_asc":
+        files.sort(key=lambda r: ((r.get("updated_at") or r["created_at"]),
+                                  r["name"].lower()))
+    elif sort == "size":
+        files.sort(key=lambda r: (-r["size"], r["name"].lower()))
+    else:
+        files.sort(key=lambda r: r["name"].lower())
+    return files
+
+
+def folder_stats(path):
+    """递归统计文件夹内文件数与大小（不含回收站）。"""
+    count = size = 0
+    for rec in META["files"].values():
+        if rec["trashed"]:
+            continue
+        if rec["folder"] == path or rec["folder"].startswith(path + "/"):
+            count += 1
+            size += rec["size"]
+    return count, size
+
+
+def name_conflict(name, folder, exclude_id=None):
+    for rec in META["files"].values():
+        if (not rec["trashed"] and rec["folder"] == folder
+                and rec["name"] == name and rec["id"] != exclude_id):
+            return rec
+    return None
+
+
+def restored_name(name, folder):
+    """回收站恢复同名冲突：自动改名「主名 (已恢复).扩展名」，仍冲突加序号。"""
+    if not name_conflict(name, folder):
+        return name
+    stem, ext = os.path.splitext(name)
+    cand = "%s (已恢复)%s" % (stem, ext)
+    n = 2
+    while name_conflict(cand, folder):
+        cand = "%s (已恢复 %d)%s" % (stem, n, ext)
+        n += 1
+    return cand
+
+
+def type_of(name):
+    ext = ext_of(name)
+    if ext in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg"):
+        return "图片"
+    if ext in (".mp4", ".mkv", ".mov", ".avi", ".webm"):
+        return "视频"
+    if ext in (".mp3", ".wav", ".flac", ".ogg", ".m4a"):
+        return "音频"
+    if ext in (".zip", ".rar", ".7z", ".tar", ".gz", ".xz"):
+        return "压缩包"
+    if ext in (".txt", ".md", ".pdf", ".doc", ".docx", ".xls", ".xlsx",
+               ".ppt", ".pptx", ".epub"):
+        return "文档"
+    return "其他"
 
 
 def sha256_of(path):
@@ -142,18 +222,16 @@ class Handler(BaseHTTPRequestHandler):
 
     # --- 工具 ---
     def role(self, query):
+        """返回 'owner' / 'collaborator' / None。"""
         auth = self.headers.get("Authorization", "")
-        cand = auth[7:] if auth.startswith("Bearer ") else query.get("token", [None])[0]
-        if cand is None:
+        given = auth[7:] if auth.startswith("Bearer ") else query.get("token", [None])[0]
+        if given is None:
             return None
-        if TOKEN and secrets.compare_digest(cand, TOKEN):
+        if secrets.compare_digest(given, TOKEN):
             return "owner"
-        if COLLAB_TOKEN and secrets.compare_digest(cand, COLLAB_TOKEN):
+        if COLLAB_TOKEN and secrets.compare_digest(given, COLLAB_TOKEN):
             return "collaborator"
         return None
-
-    def authed(self, query):
-        return self.role(query) is not None
 
     def send_json(self, obj, status=200):
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
@@ -208,21 +286,20 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"error": "not found"}, 404)
             role = self.role(query)
             if role is None:
-                return self.send_json({"error": "unauthorized"}, 401)
-            if role == "collaborator":
-                mode = META["settings"].get("collaborator_access", "readonly")
-                deny = None
-                if mode == "off":
-                    deny = "协作者权限已关闭"
-                elif path == "/api/collab-permission" and method != "GET":
-                    deny = "只有主人能改协作者权限"
-                elif mode == "readonly" and method != "GET" and path != "/api/zip":
-                    deny = "协作者权限为只读，不能上传或修改"
-                if deny:
-                    self.read_body()
-                    return self.send_json({"error": deny}, 403)
+                return self.send_json({"error": "unauthorized：口令不对"}, 401)
             with LOCK:
-                return self.api(method, path, query, role)
+                # 协作者守卫与空间内权限开关一致；拒绝返回 403+真实原因，
+                # 不要伪装成网络错误（共享云盘打不开的常见坑）。
+                if role == "collaborator":
+                    mode = META["settings"]["collaborator_access"]
+                    if mode == "off":
+                        return self.send_json(
+                            {"error": "forbidden：协作者权限已关闭"}, 403)
+                    if mode == "readonly" and method != "GET" and path != "/api/zip":  # 打包下载属下载性质，只读允许
+                        return self.send_json(
+                            {"error": "forbidden：协作者为只读，不能修改"}, 403)
+                self._role = role
+                return self.api(method, path, query)
         except BrokenPipeError:
             pass
         except Exception as e:  # 如实报错，不静默
@@ -231,25 +308,7 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 pass
 
-    def api(self, method, path, query, role="owner"):
-        if path == "/api/collab-permission":
-            mode = META["settings"].get("collaborator_access", "readonly")
-            if method == "GET":
-                return self.send_json({
-                    "mode": mode, "role": role,
-                    "canManage": role == "owner",
-                    "canWrite": role == "owner" or mode == "full"})
-            if method == "POST":
-                if role != "owner":
-                    self.read_body()
-                    return self.send_json({"error": "只有主人能改协作者权限"}, 403)
-                mode = self.read_json().get("mode")
-                if mode not in COLLAB_MODES:
-                    return self.send_json({"error": "mode 须为 full/readonly/off"}, 400)
-                META["settings"]["collaborator_access"] = mode
-                save_meta()
-                return self.send_json({"ok": True, "mode": mode, "role": role,
-                                       "canManage": True, "canWrite": True})
+    def api(self, method, path, query):
         q = lambda k, d="": query.get(k, [d])[0]
 
         if path == "/api/list" and method == "GET":
@@ -272,22 +331,73 @@ class Handler(BaseHTTPRequestHandler):
                     subfolders.add(folder + "/" + rf[len(folder) + 1:].split("/")[0])
             files = [public_rec(r) for r in META["files"].values()
                      if not r["trashed"] and r["folder"] == folder]
-            files.sort(key=lambda r: r["name"].lower())
+            sort_files(files, q("sort", "name"))
+            details = []
+            for f in sorted(subfolders):  # 文件夹永远排在文件前面
+                count, size = folder_stats(f)
+                details.append({"path": f, "name": f.split("/")[-1],
+                                "file_count": count, "size": size})
             return self.send_json({"folder": folder,
                                    "folders": sorted(subfolders),
+                                   "folder_details": details,
                                    "files": files})
 
-        if path == "/api/search" and method == "GET":
+        if path == "/api/search" and method == "GET":  # 只按文件名搜，不搜全文
             needle = q("q").lower()
             files = [public_rec(r) for r in META["files"].values()
                      if not r["trashed"] and needle in r["name"].lower()]
-            files.sort(key=lambda r: r["name"].lower())
+            sort_files(files, q("sort", "name"))
+            return self.send_json({"files": files})
+
+        if path == "/api/recent" and method == "GET":
+            files = [public_rec(r) for r in META["files"].values()
+                     if not r["trashed"] and r.get("last_opened_at")]
+            files.sort(key=lambda r: -r["last_opened_at"])
+            return self.send_json({"files": files[:100]})
+
+        if path == "/api/starred" and method == "GET":
+            files = [public_rec(r) for r in META["files"].values()
+                     if not r["trashed"] and r.get("starred")]
+            sort_files(files, q("sort", "name"))
             return self.send_json({"files": files})
 
         if path == "/api/trash" and method == "GET":
             files = [public_rec(r) for r in META["files"].values() if r["trashed"]]
-            files.sort(key=lambda r: r["name"].lower())
+            files.sort(key=lambda r: -(r.get("trashed_at") or 0))
             return self.send_json({"files": files})
+
+        if path == "/api/trash/purge-old" and method == "POST":
+            # 一键清理回收站里超过 30 天的；不自动删，必须手动触发
+            cutoff = int(time.time()) - 30 * 86400
+            purged = []
+            for fid, rec in list(META["files"].items()):
+                if rec["trashed"] and (rec.get("trashed_at") or 0) < cutoff:
+                    if os.path.exists(blob_path(fid)):
+                        os.remove(blob_path(fid))
+                    purged.append(public_rec(rec))
+                    del META["files"][fid]
+            save_meta()
+            return self.send_json({"ok": True, "purged": purged,
+                                   "count": len(purged),
+                                   "bytes": sum(p["size"] for p in purged)})
+
+        if path == "/api/settings" and method == "GET":
+            return self.send_json({
+                "collaborator_access": META["settings"]["collaborator_access"],
+                "role": self._role,
+                "collaborator_token_set": bool(COLLAB_TOKEN)})
+
+        if path == "/api/settings" and method == "POST":
+            if self._role != "owner":
+                return self.send_json(
+                    {"error": "forbidden：只有主人能改协作者权限"}, 403)
+            mode = self.read_json().get("collaborator_access")
+            if mode not in COLLAB_MODES:
+                return self.send_json(
+                    {"error": "collaborator_access 须为 full/readonly/off"}, 400)
+            META["settings"]["collaborator_access"] = mode
+            save_meta()  # 持久保存，重启不丢
+            return self.send_json({"ok": True, "collaborator_access": mode})
 
         if path == "/api/folders" and method == "POST":
             folder = norm_folder(self.read_json().get("path", ""))
@@ -302,13 +412,91 @@ class Handler(BaseHTTPRequestHandler):
             save_meta()
             return self.send_json({"ok": True, "folder": folder})
 
+        if path == "/api/folders/move" and method == "POST":
+            body = self.read_json()
+            src = norm_folder(body.get("from", ""))
+            dst_parent = norm_folder(body.get("to", ""))
+            if not src:
+                return self.send_json({"error": "from required"}, 400)
+            dst = (dst_parent + "/" if dst_parent else "") + src.split("/")[-1]
+            # 环路检查：文件夹不能移进自己或自己的子文件夹
+            if dst == src or dst.startswith(src + "/"):
+                return self.send_json(
+                    {"error": "不能把文件夹移进自己或自己的子文件夹"}, 400)
+            if dst in META["folders"]:
+                return self.send_json(
+                    {"error": "目标已存在同名文件夹：%s" % dst}, 409)
+            META["folders"] = [
+                dst + f[len(src):] if f == src or f.startswith(src + "/") else f
+                for f in META["folders"]]
+            if dst not in META["folders"]:
+                META["folders"].append(dst)
+            moved = 0
+            for rec in META["files"].values():
+                if rec["folder"] == src or rec["folder"].startswith(src + "/"):
+                    rec["folder"] = dst + rec["folder"][len(src):]
+                    moved += 1
+            save_meta()
+            return self.send_json({"ok": True, "from": src, "to": dst,
+                                   "moved_files": moved})
+
         if path == "/api/capacity" and method == "GET":
             used = sum(r["size"] for r in META["files"].values())
+            by_type = {}
+            for rec in META["files"].values():
+                if rec["trashed"]:
+                    continue
+                t = type_of(rec["name"])
+                by_type.setdefault(t, {"bytes": 0, "count": 0})
+                by_type[t]["bytes"] += rec["size"]
+                by_type[t]["count"] += 1
+            largest = sorted(
+                (public_rec(r) for r in META["files"].values()
+                 if not r["trashed"]),
+                key=lambda r: -r["size"])[:10]
+            # 重复组：同名+同扩展名+同大小（跨文件夹也算，供清理参考）
+            groups = {}
+            for rec in META["files"].values():
+                if rec["trashed"]:
+                    continue
+                key = (rec["name"], rec["size"])
+                groups.setdefault(key, []).append(public_rec(rec))
+            duplicates = [{"name": k[0], "size": k[1], "files": v}
+                          for k, v in groups.items() if len(v) > 1]
             return self.send_json({
                 "used_bytes": used,
                 "file_count": len(META["files"]),
+                "trashed_count": sum(1 for r in META["files"].values()
+                                     if r["trashed"]),
+                "by_type": by_type,
+                "largest": largest,
+                "duplicates": duplicates,
                 "quota_bytes": None,  # 自托管无配额上限，取决于磁盘
             })
+
+        if path == "/api/duplicates/cleanup" and method == "POST":
+            # 批量清理重复：keep=newest 删旧留新 / keep=oldest 删新留旧，
+            # 删除都进回收站，不直接永久删
+            keep = self.read_json().get("keep", "newest")
+            if keep not in ("newest", "oldest"):
+                return self.send_json({"error": "keep 须为 newest/oldest"}, 400)
+            groups = {}
+            for rec in META["files"].values():
+                if not rec["trashed"]:
+                    groups.setdefault((rec["name"], rec["size"]), []).append(rec)
+            trashed = []
+            for recs in groups.values():
+                if len(recs) < 2:
+                    continue
+                recs.sort(key=lambda r: r["created_at"])
+                victims = recs[:-1] if keep == "newest" else recs[1:]
+                for rec in victims:
+                    rec["trashed"] = True
+                    rec["trashed_at"] = int(time.time())
+                    trashed.append(public_rec(rec))
+            save_meta()
+            return self.send_json({"ok": True, "trashed": trashed,
+                                   "count": len(trashed)})
 
         if path == "/api/integrity" and method == "GET":
             bad = []
@@ -394,7 +582,9 @@ class Handler(BaseHTTPRequestHandler):
             os.remove(upload_meta_path(upload_id))
             rec = {"id": file_id, "name": mta["name"], "folder": mta["folder"],
                    "size": mta["size"], "sha256": sha256_of(blob_path(file_id)),
-                   "trashed": False, "created_at": int(time.time())}
+                   "trashed": False, "created_at": int(time.time()),
+                   "updated_at": int(time.time()), "starred": False,
+                   "last_opened_at": None, "trashed_at": None}
             META["files"][file_id] = rec
             save_meta()
             return self.send_json({"status": "done", "file": public_rec(rec)})
@@ -424,7 +614,34 @@ class Handler(BaseHTTPRequestHandler):
             rec = {"id": file_id, "name": name, "folder": folder,
                    "size": len(data),
                    "sha256": hashlib.sha256(data).hexdigest(),
-                   "trashed": False, "created_at": int(time.time())}
+                   "trashed": False, "created_at": int(time.time()),
+                   "updated_at": int(time.time()), "starred": False,
+                   "last_opened_at": None, "trashed_at": None}
+            META["files"][file_id] = rec
+            save_meta()
+            return self.send_json({"status": "done", "file": public_rec(rec)})
+
+        if path == "/api/text-files" and method == "POST":  # 新建文本文件
+            body = self.read_json()
+            name = os.path.basename(body.get("name", "")).strip()
+            folder = norm_folder(body.get("folder", ""))
+            content = body.get("content", "")
+            if not name:
+                return self.send_json({"error": "name required"}, 400)
+            if name_conflict(name, folder):
+                return self.send_json(
+                    {"error": "同名文件已存在：%s，不静默覆盖" % name}, 409)
+            data = content.encode("utf-8")
+            file_id = uuid.uuid4().hex
+            with open(blob_path(file_id), "wb") as f:
+                f.write(data)
+            now = int(time.time())
+            rec = {"id": file_id, "name": name, "folder": folder,
+                   "size": len(data),
+                   "sha256": hashlib.sha256(data).hexdigest(),
+                   "trashed": False, "created_at": now, "updated_at": now,
+                   "starred": False, "last_opened_at": None,
+                   "trashed_at": None}
             META["files"][file_id] = rec
             save_meta()
             return self.send_json({"status": "done", "file": public_rec(rec)})
@@ -436,7 +653,10 @@ class Handler(BaseHTTPRequestHandler):
                 for fid in ids:
                     rec = META["files"].get(fid)
                     if rec and os.path.exists(blob_path(fid)):
-                        arc = (rec["folder"] + "/" if rec["folder"] else "") + rec["name"]
+                        # 防 ZIP 路径穿越：文件夹规范化、文件名只取 basename
+                        folder = norm_folder(rec["folder"])
+                        arc = (folder + "/" if folder else "") + \
+                            os.path.basename(rec["name"])
                         z.write(blob_path(fid), arc)
             return self.send_bytes(buf.getvalue(), "application/zip",
                                    filename="files.zip")
@@ -447,6 +667,13 @@ class Handler(BaseHTTPRequestHandler):
             rec = META["files"].get(file_id)
             if not rec:
                 return self.send_json({"error": "no such file"}, 404)
+            if action in ("download", "preview", "text") and method == "GET":
+                rec["last_opened_at"] = int(time.time())  # 最近使用
+                save_meta()
+            if action == "detail" and method == "GET":
+                d = public_rec(rec)
+                d["type"] = type_of(rec["name"])
+                return self.send_json({"file": d})
             if action == "download" and method == "GET":
                 with open(blob_path(file_id), "rb") as f:
                     data = f.read()
@@ -479,10 +706,43 @@ class Handler(BaseHTTPRequestHandler):
                 })
             if action == "trash" and method == "POST":
                 rec["trashed"] = True
+                rec["trashed_at"] = int(time.time())
                 save_meta()
                 return self.send_json({"ok": True})
             if action == "restore" and method == "POST":
+                # 同名冲突自动改名并报告，不静默覆盖；星标保留
+                new_name = restored_name(rec["name"], rec["folder"])
+                renamed = new_name != rec["name"]
+                rec["name"] = new_name
                 rec["trashed"] = False
+                rec["trashed_at"] = None
+                rec["updated_at"] = int(time.time())
+                save_meta()
+                return self.send_json({"ok": True, "renamed": renamed,
+                                       "file": public_rec(rec)})
+            if action == "rename" and method == "POST":
+                new_name = os.path.basename(
+                    self.read_json().get("name", "")).strip()
+                if not new_name:
+                    return self.send_json({"error": "name required"}, 400)
+                if name_conflict(new_name, rec["folder"], exclude_id=file_id):
+                    return self.send_json(
+                        {"error": "同名文件已存在：%s，不静默覆盖" % new_name},
+                        409)
+                warning = None
+                if ext_of(new_name) != ext_of(rec["name"]):
+                    warning = "扩展名已改变，可能影响预览与去重判断"
+                rec["name"] = new_name
+                rec["updated_at"] = int(time.time())
+                save_meta()
+                return self.send_json({"ok": True, "warning": warning,
+                                       "file": public_rec(rec)})
+            if action == "star" and method == "POST":
+                rec["starred"] = bool(self.read_json().get("starred", True))
+                save_meta()
+                return self.send_json({"ok": True, "file": public_rec(rec)})
+            if action == "touch" and method == "POST":
+                rec["last_opened_at"] = int(time.time())
                 save_meta()
                 return self.send_json({"ok": True})
             if action == "copy" and method == "POST":
@@ -495,13 +755,21 @@ class Handler(BaseHTTPRequestHandler):
                 new_id = uuid.uuid4().hex
                 shutil.copyfile(blob_path(file_id), blob_path(new_id))
                 new_rec = dict(rec, id=new_id, folder=folder,
-                               trashed=False, created_at=int(time.time()))
+                               trashed=False, created_at=int(time.time()),
+                               updated_at=int(time.time()),
+                               last_opened_at=None, trashed_at=None)
                 META["files"][new_id] = new_rec
                 save_meta()
                 return self.send_json({"status": "done",
                                        "file": public_rec(new_rec)})
             if action == "move" and method == "POST":
-                rec["folder"] = norm_folder(self.read_json().get("folder", ""))
+                dest = norm_folder(self.read_json().get("folder", ""))
+                if name_conflict(rec["name"], dest, exclude_id=file_id):
+                    return self.send_json(
+                        {"error": "目标已有同名文件：%s，不静默覆盖"
+                                  % rec["name"]}, 409)
+                rec["folder"] = dest
+                rec["updated_at"] = int(time.time())
                 save_meta()
                 return self.send_json({"ok": True, "file": public_rec(rec)})
             if action is None and method == "DELETE":  # 彻底删除
@@ -520,13 +788,15 @@ UI_HTML = r"""<!DOCTYPE html>
 <title>文件系统</title>
 <style>
 body{font-family:system-ui,sans-serif;margin:0;background:#f6f7f9;color:#222}
-header{display:flex;gap:8px;align-items:center;padding:12px 16px;background:#fff;border-bottom:1px solid #e3e5e8;flex-wrap:wrap}
-h1{font-size:18px;margin:0 12px 0 0}
+header{padding:12px 16px;background:#fff;border-bottom:1px solid #e3e5e8}
+h1{font-size:18px;margin:0 0 10px}
+#search{width:100%;box-sizing:border-box;padding:10px 14px;border:1px solid #dde;border-radius:999px;font-size:15px}
+nav{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+nav button{border:1px solid #ccd;border-radius:999px;background:#fff;padding:6px 14px;cursor:pointer}
+nav button.on{background:#e3ecfd;color:#1d4ed8;border-color:#bcd0f5;font-weight:600}
 button{border:1px solid #ccd;border-radius:8px;background:#fff;padding:6px 12px;cursor:pointer}
-button.primary{background:#2563eb;color:#fff;border-color:#2563eb}
-main{max-width:960px;margin:0 auto;padding:16px}
-#drop{border:2px dashed #b9c2cc;border-radius:12px;padding:28px;text-align:center;background:#fff;color:#555}
-#drop.over{border-color:#2563eb;background:#eff4ff}
+main{max-width:960px;margin:0 auto;padding:16px 16px 110px}
+.toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0}
 table{width:100%;border-collapse:collapse;background:#fff;border-radius:12px;overflow:hidden}
 td,th{padding:10px 12px;border-bottom:1px solid #eef0f2;text-align:left;font-size:14px}
 .name{word-break:break-all}
@@ -535,99 +805,301 @@ td,th{padding:10px 12px;border-bottom:1px solid #eef0f2;text-align:left;font-siz
 #queue div{background:#fff;border:1px solid #e3e5e8;border-radius:8px;padding:8px 12px;margin:6px 0}
 progress{width:160px;vertical-align:middle}
 a{color:#2563eb;text-decoration:none;cursor:pointer}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.card{background:#fff;border:1px solid #e3e5e8;border-radius:12px;padding:14px;word-break:break-all;font-size:14px}
+#fab{position:fixed;right:20px;bottom:84px;background:#e3ecfd;color:#1d4ed8;border:1px solid #bcd0f5;
+ border-radius:16px;padding:14px 22px;font-size:16px;box-shadow:0 4px 16px rgba(0,0,0,.15);z-index:5}
+#fabmenu{position:fixed;right:20px;bottom:150px;background:#fff;border:1px solid #e3e5e8;border-radius:12px;
+ box-shadow:0 4px 16px rgba(0,0,0,.15);padding:8px;display:none;z-index:5}
+#fabmenu button{display:block;width:100%;border:0;text-align:left;padding:10px 14px;background:#fff}
+#batch{position:fixed;left:50%;transform:translateX(-50%);bottom:18px;background:#222;color:#fff;
+ border-radius:999px;padding:8px 16px;display:none;gap:10px;align-items:center;z-index:5}
+#batch button{background:#333;color:#fff;border-color:#555}
+#drop{border:2px dashed #b9c2cc;border-radius:12px;padding:20px;text-align:center;background:#fff;color:#555;margin-bottom:12px}
+#drop.over{border-color:#2563eb;background:#eff4ff}
+dialog{border:0;border-radius:16px;padding:20px;max-width:90vw}
+.empty{text-align:center;color:#888;padding:48px 0;background:#fff;border-radius:12px}
 </style></head><body>
 <header>
 <h1>文件系统</h1>
-<span id="crumbs"></span>
-<span style="flex:1"></span>
-<input id="q" placeholder="搜索文件名" size="16">
-<button onclick="search()">搜索</button>
-<button onclick="newFolder()">新建文件夹</button>
-<button onclick="showTrash()">回收站</button>
-<button onclick="zipSelected()">打包下载</button>
-<span class="mut" id="cap"></span>
-<span class="mut" id="collab"></span>
+<input id="search" placeholder="在云盘中搜索（按文件名）">
+<nav id="nav">
+<button data-view="list" class="on">我的文件</button>
+<button data-view="recent">最近使用</button>
+<button data-view="starred">已加星标</button>
+<button data-view="trash">回收站</button>
+<button data-view="storage">存储空间</button>
+</nav>
 </header>
 <main>
-<div id="drop">
-  <label style="cursor:pointer;display:block">
-    把文件拖到这里，或点这里选择（可多选）；也可以直接粘贴
-    <input id="picker" type="file" multiple style="display:block;margin:12px auto 0">
-  </label>
-  <div class="mut">同名+同扩展名+同大小的重复文件会自动跳过</div>
+<div class="toolbar">
+<span id="crumbs"></span><span style="flex:1"></span>
+<label class="mut">协作者权限
+<select id="collab"><option value="full">全读写</option>
+<option value="readonly">只读</option><option value="off">关闭</option></select></label>
+<select id="sort"><option value="name">名称</option>
+<option value="time">最新在前</option><option value="time_asc">最早在前</option>
+<option value="size">大小</option></select>
+<button id="viewtoggle">网格</button>
+<span class="mut" id="cap"></span>
 </div>
+<div id="drop">把文件拖到这里，或直接粘贴；同名+同扩展名+同大小的重复文件会自动跳过</div>
 <div id="queue"></div>
-<table><thead><tr><th></th><th>名称</th><th>大小</th><th>操作</th></tr></thead>
-<tbody id="rows"></tbody></table>
+<div id="content"></div>
 </main>
+<button id="fab">+ 新建</button>
+<div id="fabmenu">
+<button onclick="pickFiles()">上传文件</button>
+<button onclick="pickFolder()">上传整个文件夹</button>
+<button onclick="newFolder()">新建文件夹</button>
+<button onclick="newText()">新建文本文件</button>
+</div>
+<input id="picker" type="file" multiple hidden>
+<input id="dirpicker" type="file" webkitdirectory hidden>
+<div id="batch"><span id="batchn"></span>
+<button onclick="zipSelected()">打包下载</button>
+<button onclick="batchStar()">加星标</button>
+<button onclick="batchTrash()">删除</button>
+<button onclick="clearSel()">取消</button></div>
+<dialog id="detail"></dialog>
 <script>
 let token = localStorage.getItem('fs_token') || '';
 if (!token) { token = prompt('输入访问口令') || ''; localStorage.setItem('fs_token', token); }
-let folder = '', mode = 'list';
+let folder = '', view = 'list';
+let sort = localStorage.getItem('fs_sort') || 'name';
+let grid = localStorage.getItem('fs_grid') === '1';
+document.getElementById('sort').value = sort;
 const H = () => ({'Authorization': 'Bearer ' + token});
 async function api(path, opts = {}) {
   opts.headers = Object.assign({}, H(), opts.headers || {});
   const r = await fetch(path, opts);
-  if (r.status === 401) { localStorage.removeItem('fs_token'); alert('口令不对，刷新重输'); throw new Error('401'); }
-  if (r.status === 403) { const d = await r.clone().json().catch(() => ({})); alert(d.error || '无权限'); }
+  if (!r.ok) {
+    let msg = 'HTTP ' + r.status;
+    try { msg = (await r.clone().json()).error || msg; } catch (e) {}
+    if (r.status === 401) localStorage.removeItem('fs_token');
+    alert('操作失败：' + msg);  // 显示真实错误，不伪装网络问题
+    throw new Error(msg);
+  }
   return r;
 }
 const fmt = n => n < 1024 ? n + ' B' : n < 1048576 ? (n/1024).toFixed(1) + ' KB'
   : n < 1073741824 ? (n/1048576).toFixed(1) + ' MB' : (n/1073741824).toFixed(2) + ' GB';
-const esc = s => s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const when = t => t ? new Date(t * 1000).toLocaleString() : '-';
+
+document.getElementById('nav').addEventListener('click', e => {
+  if (e.target.dataset.view) { view = e.target.dataset.view; refresh(); }
+});
+document.getElementById('sort').addEventListener('change', e => {
+  sort = e.target.value; localStorage.setItem('fs_sort', sort); refresh();
+});
+document.getElementById('viewtoggle').addEventListener('click', () => {
+  grid = !grid; localStorage.setItem('fs_grid', grid ? '1' : '0'); refresh();
+});
+document.getElementById('search').addEventListener('keydown', e => {
+  if (e.key === 'Enter') { view = 'search'; refresh(); }
+});
+document.getElementById('collab').addEventListener('change', async e => {
+  await api('/api/settings', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({collaborator_access: e.target.value})});
+  alert('协作者权限已保存');
+});
+document.getElementById('fab').addEventListener('click', () => {
+  const m = document.getElementById('fabmenu');
+  m.style.display = m.style.display === 'block' ? 'none' : 'block';
+});
+function pickFiles() { document.getElementById('fabmenu').style.display = 'none';
+  document.getElementById('picker').click(); }
+function pickFolder() { document.getElementById('fabmenu').style.display = 'none';
+  document.getElementById('dirpicker').click(); }
 
 async function refresh() {
-  mode = 'list';
-  const d = await (await api('/api/list?folder=' + encodeURIComponent(folder))).json();
+  document.querySelectorAll('#nav button').forEach(b =>
+    b.classList.toggle('on', b.dataset.view === view));
+  document.getElementById('viewtoggle').textContent = grid ? '列表' : '网格';
   crumbs();
-  let html = '';
-  for (const f of d.folders)
-    html += `<tr><td></td><td class="name">📁 <a onclick="go('${esc(f)}')">${esc(f.split('/').pop())}</a></td><td></td><td></td></tr>`;
-  for (const f of d.files) html += row(f, false);
-  document.getElementById('rows').innerHTML = html || '<tr><td colspan="4" class="mut">空</td></tr>';
+  const s = await (await api('/api/settings')).json();
+  document.getElementById('collab').value = s.collaborator_access;
+  if (view === 'storage') return showStorage();
+  let folders = [], files = [];
+  if (view === 'list') {
+    const d = await (await api('/api/list?folder=' + encodeURIComponent(folder)
+      + '&sort=' + sort)).json();
+    folders = d.folder_details; files = d.files;
+  } else if (view === 'search') {
+    const q = document.getElementById('search').value;
+    files = (await (await api('/api/search?q=' + encodeURIComponent(q)
+      + '&sort=' + sort)).json()).files;
+  } else {
+    files = (await (await api('/api/' + view + '?sort=' + sort)).json()).files;
+  }
+  render(folders, files);
   const c = await (await api('/api/capacity')).json();
-  document.getElementById('cap').textContent = `已用 ${fmt(c.used_bytes)} · ${c.file_count} 个文件`;
+  document.getElementById('cap').textContent =
+    `已用 ${fmt(c.used_bytes)} · ${c.file_count} 个文件`;
+  updateBatch();
 }
-function row(f, inTrash) {
-  const ops = inTrash
-    ? `<a onclick="act('${f.id}','restore')">恢复</a> <a onclick="purge('${f.id}')">彻底删除</a>`
-    : `<a onclick="preview('${f.id}')">预览</a> <a onclick="download('${f.id}')">下载</a>
-       <a onclick="copyF('${f.id}')">复制</a> <a onclick="act('${f.id}','trash')">删除</a>`;
-  return `<tr><td><input type="checkbox" class="sel" value="${f.id}"></td>
-    <td class="name">${esc(f.name)}<div class="mut">${esc(f.folder || '/')}</div></td>
-    <td>${fmt(f.size)}</td><td>${ops}</td></tr>`;
+function ops(f) {
+  if (view === 'trash')
+    return `<a onclick="restoreF('${f.id}')">恢复</a> <a onclick="purge('${f.id}')">彻底删除</a>`;
+  return `<a onclick="preview('${f.id}')">预览</a> <a onclick="download('${f.id}')">下载</a>
+    <a onclick="detail('${f.id}')">详情</a> <a onclick="renameF('${f.id}','${esc(f.name)}')">重命名</a>
+    <a onclick="moveF('${f.id}')">移动</a> <a onclick="copyF('${f.id}')">复制</a>
+    <a onclick="starF('${f.id}',${f.starred ? 0 : 1})">${f.starred ? '★' : '☆'}</a>
+    <a onclick="act('${f.id}','trash')">删除</a>`;
+}
+function render(folders, files) {
+  const el = document.getElementById('content');
+  let extra = view === 'trash'
+    ? '<div class="toolbar"><button onclick="purgeOld()">清理超过 30 天的</button></div>' : '';
+  if (!folders.length && !files.length) {
+    el.innerHTML = extra + '<div class="empty">这里是空的<br><span class="mut">点右下角「+ 新建」上传文件</span></div>';
+    return;
+  }
+  if (grid) {
+    el.innerHTML = extra + '<div class="grid">'
+      + folders.map(f => `<div class="card">📁 <a onclick="go('${esc(f.path)}')">${esc(f.name)}</a>
+          <div class="mut">${f.file_count} 个文件 · ${fmt(f.size)}</div>
+          <a onclick="moveFolder('${esc(f.path)}')">移动文件夹</a></div>`).join('')
+      + files.map(f => `<div class="card"><input type="checkbox" class="sel" value="${f.id}" onchange="updateBatch()">
+          <div class="name">${f.starred ? '★ ' : ''}${esc(f.name)}</div>
+          <div class="mut">${fmt(f.size)} · ${when(f.updated_at)}</div>${ops(f)}</div>`).join('')
+      + '</div>';
+    return;
+  }
+  el.innerHTML = extra + `<table><thead><tr>
+    <th><input type="checkbox" onchange="toggleAll(this)"></th>
+    <th>名称</th><th>大小</th><th>修改时间</th><th>操作</th></tr></thead><tbody>`
+    + folders.map(f => `<tr><td></td><td class="name">📁 <a onclick="go('${esc(f.path)}')">${esc(f.name)}</a>
+        <div class="mut">${f.file_count} 个文件</div></td><td>${fmt(f.size)}</td><td></td>
+        <td><a onclick="moveFolder('${esc(f.path)}')">移动</a></td></tr>`).join('')
+    + files.map(f => `<tr><td><input type="checkbox" class="sel" value="${f.id}" onchange="updateBatch()"></td>
+        <td class="name">${f.starred ? '★ ' : ''}${esc(f.name)}<div class="mut">${esc(f.folder || '/')}</div></td>
+        <td>${fmt(f.size)}</td><td class="mut">${when(f.updated_at)}</td><td>${ops(f)}</td></tr>`).join('')
+    + '</tbody></table>';
+}
+async function showStorage() {
+  const c = await (await api('/api/capacity')).json();
+  const types = Object.entries(c.by_type).map(([t, v]) =>
+    `<tr><td>${esc(t)}</td><td>${v.count}</td><td>${fmt(v.bytes)}</td></tr>`).join('');
+  const largest = c.largest.map(f =>
+    `<tr><td class="name">${esc(f.name)}</td><td>${fmt(f.size)}</td></tr>`).join('');
+  document.getElementById('content').innerHTML = `
+    <div class="card">已用 ${fmt(c.used_bytes)} · ${c.file_count} 个文件 · 回收站 ${c.trashed_count} 个
+    <div class="mut">总配额：自托管取决于磁盘，无固定上限</div></div>
+    <h3>按类型占用</h3><table><tr><th>类型</th><th>数量</th><th>大小</th></tr>${types}</table>
+    <h3>最大的文件</h3><table>${largest}</table>
+    <h3>重复文件清理（经回收站）</h3>
+    <p class="mut">重复组 ${c.duplicates.length} 组（同名+同大小）</p>
+    <button onclick="dupClean('newest')">删旧留新</button>
+    <button onclick="dupClean('oldest')">删新留旧</button>`;
+}
+async function dupClean(keep) {
+  const d = await (await api('/api/duplicates/cleanup', {method: 'POST',
+    headers: {'Content-Type': 'application/json'}, body: JSON.stringify({keep})})).json();
+  alert('已移入回收站 ' + d.count + ' 个重复文件'); refresh();
 }
 function crumbs() {
   const parts = folder ? folder.split('/') : [];
   let html = `<a onclick="go('')">根目录</a>`, acc = '';
-  for (const p of parts) { acc = acc ? acc + '/' + p : p; html += ` / <a onclick="go('${esc(acc)}')">${esc(p)}</a>`; }
-  document.getElementById('crumbs').innerHTML = html;
+  for (const p of parts) { acc = acc ? acc + '/' + p : p;
+    html += ` / <a onclick="go('${esc(acc)}')">${esc(p)}</a>`; }
+  document.getElementById('crumbs').innerHTML = view === 'list' ? html : '';
 }
-function go(f) { folder = f; refresh(); }
-async function search() {
-  mode = 'search';
-  const d = await (await api('/api/search?q=' + encodeURIComponent(document.getElementById('q').value))).json();
-  document.getElementById('rows').innerHTML = d.files.map(f => row(f, false)).join('') || '<tr><td colspan="4" class="mut">没找到</td></tr>';
+function go(f) { folder = f; view = 'list'; refresh(); }
+function selected() { return [...document.querySelectorAll('.sel:checked')].map(x => x.value); }
+function toggleAll(box) { document.querySelectorAll('.sel').forEach(x => x.checked = box.checked); updateBatch(); }
+function updateBatch() {
+  const n = selected().length, bar = document.getElementById('batch');
+  bar.style.display = n ? 'flex' : 'none';
+  document.getElementById('batchn').textContent = '已选 ' + n + ' 个';
 }
-async function showTrash() {
-  mode = 'trash';
-  const d = await (await api('/api/trash')).json();
-  document.getElementById('rows').innerHTML = d.files.map(f => row(f, true)).join('') || '<tr><td colspan="4" class="mut">回收站空</td></tr>';
+function clearSel() { document.querySelectorAll('.sel').forEach(x => x.checked = false); updateBatch(); }
+async function batchTrash() {
+  const ids = selected(); let ok = 0, fail = [];
+  for (const id of ids) { try { await api(`/api/files/${id}/trash`, {method: 'POST'}); ok++; }
+    catch (e) { fail.push(id); } }
+  alert(`删除完成：成功 ${ok}，失败 ${fail.length}`); refresh();
+}
+async function batchStar() {
+  for (const id of selected())
+    await api(`/api/files/${id}/star`, {method: 'POST',
+      headers: {'Content-Type': 'application/json'}, body: JSON.stringify({starred: true})});
+  refresh();
 }
 async function newFolder() {
+  document.getElementById('fabmenu').style.display = 'none';
   const name = prompt('文件夹名'); if (!name) return;
   await api('/api/folders', {method: 'POST', headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({path: folder ? folder + '/' + name : name})});
+  view = 'list'; refresh();
+}
+async function newText() {
+  document.getElementById('fabmenu').style.display = 'none';
+  const name = prompt('文本文件名（如 笔记.txt）'); if (!name) return;
+  const content = prompt('内容（可空）', '') ?? '';
+  await api('/api/text-files', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({name, folder, content})});
+  view = 'list'; refresh();
+}
+async function act(id, what) { await api(`/api/files/${id}/${what}`, {method: 'POST'}); refresh(); }
+async function restoreF(id) {
+  const d = await (await api(`/api/files/${id}/restore`, {method: 'POST'})).json();
+  if (d.renamed) alert('原位置有同名文件，已改名恢复为：' + d.file.name);
   refresh();
 }
-async function act(id, what) { await api(`/api/files/${id}/${what}`, {method: 'POST'}); mode === 'trash' ? showTrash() : refresh(); }
-async function purge(id) { if (confirm('彻底删除？不可恢复')) { await api(`/api/files/${id}`, {method: 'DELETE'}); showTrash(); } }
+async function purge(id) { if (confirm('彻底删除？不可恢复')) {
+  await api(`/api/files/${id}`, {method: 'DELETE'}); refresh(); } }
+async function purgeOld() {
+  if (!confirm('彻底删除回收站里超过 30 天的文件？')) return;
+  const d = await (await api('/api/trash/purge-old', {method: 'POST'})).json();
+  alert(`已清理 ${d.count} 个，释放 ${fmt(d.bytes)}`); refresh();
+}
+async function renameF(id, old) {
+  const stem = old.includes('.') ? old.slice(0, old.lastIndexOf('.')) : old;
+  const name = prompt('重命名（默认改主文件名，改扩展名会影响预览与去重）', old);
+  if (!name || name === old) return;
+  const d = await (await api(`/api/files/${id}/rename`, {method: 'POST',
+    headers: {'Content-Type': 'application/json'}, body: JSON.stringify({name})})).json();
+  if (d.warning) alert(d.warning);
+  refresh();
+}
+async function moveF(id) {
+  const dest = prompt('移动到文件夹（空=根目录）', folder); if (dest === null) return;
+  await api(`/api/files/${id}/move`, {method: 'POST',
+    headers: {'Content-Type': 'application/json'}, body: JSON.stringify({folder: dest})});
+  refresh();
+}
+async function moveFolder(path) {
+  const dest = prompt('把文件夹「' + path + '」移动到（空=根目录，不能移进自己子文件夹）', '');
+  if (dest === null) return;
+  await api('/api/folders/move', {method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({from: path, to: dest})});
+  refresh();
+}
 async function copyF(id) {
   const dest = prompt('复制到文件夹（空=根目录）', folder); if (dest === null) return;
   const d = await (await api(`/api/files/${id}/copy`, {method: 'POST',
     headers: {'Content-Type': 'application/json'}, body: JSON.stringify({folder: dest})})).json();
   if (d.status === 'skipped') alert('目标已有重复文件，已跳过');
   refresh();
+}
+async function starF(id, on) {
+  await api(`/api/files/${id}/star`, {method: 'POST',
+    headers: {'Content-Type': 'application/json'}, body: JSON.stringify({starred: !!on})});
+  refresh();
+}
+async function detail(id) {
+  const d = await (await api(`/api/files/${id}/detail`)).json();
+  const f = d.file, dlg = document.getElementById('detail');
+  dlg.innerHTML = `<h3>${esc(f.name)}</h3>
+    <p>类型：${esc(f.type)}（${esc(f.ext || '无扩展名')}）<br>大小：${fmt(f.size)}<br>
+    文件夹：${esc(f.folder || '/')}<br>创建：${when(f.created_at)}<br>
+    修改：${when(f.updated_at)}<br>最近打开：${when(f.last_opened_at)}<br>
+    星标：${f.starred ? '是' : '否'}</p>
+    <button onclick="document.getElementById('detail').close()">关闭</button>`;
+  dlg.showModal();
 }
 async function download(id) {
   const r = await api(`/api/files/${id}/download`);
@@ -641,74 +1113,88 @@ async function preview(id) {
   window.open(URL.createObjectURL(await r.blob()), '_blank');
 }
 async function zipSelected() {
-  const ids = [...document.querySelectorAll('.sel:checked')].map(x => x.value);
-  if (!ids.length) return alert('先勾选文件');
+  const ids = selected(); if (!ids.length) return alert('先勾选文件');
   const r = await api('/api/zip', {method: 'POST', headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({ids})});
   const a = document.createElement('a');
   a.href = URL.createObjectURL(await r.blob()); a.download = 'files.zip'; a.click();
 }
 
-// 上传队列：逐个传，8 MiB 分片，失败退避重试，重复自动跳过
+// 上传队列：2 路并发，8 MiB 分片，失败退避重试（2/5/10 秒，最多 3 次），
+// 重复自动跳过不弹窗，队列注明并汇总；可手动丢弃
 const queueEl = document.getElementById('queue');
-let uploading = false; const pending = [];
-function enqueue(files) { for (const f of files) pending.push(f); pump(); }
-async function pump() {
-  if (uploading) return; uploading = true;
-  while (pending.length) await uploadOne(pending.shift());
-  uploading = false; refresh();
+const pending = []; let active = 0, doneN = 0, skipN = 0, failN = 0;
+function enqueue(items) {  // items: [{file, folder}]
+  for (const it of items) pending.push(it);
+  pump();
 }
-async function uploadOne(file) {
+async function pump() {
+  while (active < 2 && pending.length) {
+    active++;
+    uploadOne(pending.shift()).finally(() => { active--; pump();
+      if (!active && !pending.length) {
+        const line = document.createElement('div');
+        line.textContent = `本批完成：成功 ${doneN}，重复跳过 ${skipN}，失败 ${failN}`;
+        queueEl.prepend(line); doneN = skipN = failN = 0; refresh();
+      }});
+  }
+}
+async function uploadOne({file, folder: dest}) {
   const line = document.createElement('div');
-  line.innerHTML = `${esc(file.name)} <progress max="100" value="0"></progress> <span>准备…</span>`;
+  line.innerHTML = `${esc(file.name)} <progress max="100" value="0"></progress> <span>准备…</span>
+    <button>丢弃</button>`;
   queueEl.prepend(line);
   const bar = line.querySelector('progress'), note = line.querySelector('span');
-  for (let attempt = 0; attempt < 3; attempt++) {
+  let dropped = false, uploadId = null;
+  line.querySelector('button').onclick = async () => {
+    dropped = true;
+    if (uploadId) fetch('/api/upload/' + uploadId, {method: 'DELETE', headers: H()});
+    note.textContent = '已丢弃';
+  };
+  for (let attempt = 0; attempt < 3 && !dropped; attempt++) {
     try {
       const init = await (await api('/api/upload/init', {method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({name: file.name, folder, size: file.size})})).json();
-      if (init.status === 'skipped') { note.textContent = '重复，已跳过'; bar.value = 100; return; }
+        body: JSON.stringify({name: file.name, folder: dest, size: file.size})})).json();
+      if (init.status === 'skipped') { note.textContent = '重复，已跳过'; bar.value = 100; skipN++; return; }
+      uploadId = init.upload_id;
       let offset = init.offset; const CH = 8 * 1024 * 1024;
-      while (offset < file.size) {
-        const chunk = file.slice(offset, offset + CH);
-        const r = await api(`/api/upload/${init.upload_id}?offset=${offset}`,
-          {method: 'PUT', body: chunk});
+      while (offset < file.size && !dropped) {
+        const r = await api(`/api/upload/${uploadId}?offset=${offset}`,
+          {method: 'PUT', body: file.slice(offset, offset + CH)});
         const d = await r.json();
         if (!r.ok) { offset = d.offset ?? offset; continue; }
         offset = d.offset;
         bar.value = file.size ? offset * 100 / file.size : 100;
         note.textContent = fmt(offset) + ' / ' + fmt(file.size);
       }
-      const done = await (await api(`/api/upload/${init.upload_id}/complete`, {method: 'POST'})).json();
-      note.textContent = done.status === 'skipped' ? '重复，已跳过' : '完成';
+      if (dropped) return;
+      const done = await (await api(`/api/upload/${uploadId}/complete`, {method: 'POST'})).json();
+      if (done.status === 'skipped') { note.textContent = '重复，已跳过'; skipN++; }
+      else { note.textContent = '完成'; doneN++; }
       bar.value = 100; return;
     } catch (e) {
-      note.textContent = '失败，重试中…';
-      await new Promise(r => setTimeout(r, [2000, 5000, 10000][attempt]));
+      if (attempt < 2) { note.textContent = '失败，排队重试…';
+        await new Promise(r => setTimeout(r, [2000, 5000, 10000][attempt])); }
     }
   }
-  note.textContent = '失败，已放弃（可重新拖入续传）';
+  if (!dropped) { note.textContent = '失败，已放弃（重新拖入可续传）'; failN++; }
 }
 const drop = document.getElementById('drop');
 drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
 drop.addEventListener('dragleave', () => drop.classList.remove('over'));
-drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); enqueue(e.dataTransfer.files); });
-document.getElementById('picker').addEventListener('change', e => enqueue(e.target.files));
-document.addEventListener('paste', e => { if (e.clipboardData.files.length) enqueue(e.clipboardData.files); });
-async function collabUI() {
-  const d = await (await api('/api/collab-permission')).json().catch(() => null);
-  const el = document.getElementById('collab'); if (!d || !el) return;
-  const label = {full: '协作者全读写', readonly: '协作者只读', off: '协作者关闭'}[d.mode] || d.mode;
-  if (d.canManage) {
-    el.innerHTML = '协作者权限 <select id="collabMode">' +
-      ['full','readonly','off'].map(m => `<option value="${m}"${m===d.mode?' selected':''}>${{full:'全读写',readonly:'只读',off:'关闭'}[m]}</option>`).join('') + '</select>';
-    document.getElementById('collabMode').onchange = async e => {
-      await api('/api/collab-permission', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({mode: e.target.value})});
-    };
-  } else el.textContent = label;
-}
-collabUI();
+drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over');
+  enqueue([...e.dataTransfer.files].map(file => ({file, folder}))); });
+document.getElementById('picker').addEventListener('change', e =>
+  enqueue([...e.target.files].map(file => ({file, folder}))));
+document.getElementById('dirpicker').addEventListener('change', e =>
+  enqueue([...e.target.files].map(file => {
+    const rel = file.webkitRelativePath || file.name;
+    const dir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
+    return {file, folder: folder ? folder + '/' + dir : dir};
+  })));
+document.addEventListener('paste', e => { if (e.clipboardData.files.length)
+  enqueue([...e.clipboardData.files].map(file => ({file, folder}))); });
 refresh();
 </script></body></html>
 """

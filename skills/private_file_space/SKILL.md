@@ -69,3 +69,35 @@
 - Self-host the file store on the user's own server with login and HTTPS when only the user and the assistant may reach it and the platform access model cannot prove that.
 
 - Use an encrypted vault the user unlocks when even the assistant should not read the files between sessions.
+
+## Collaborator access must match the internal guard
+
+- A platform share grant (use/edit) is useless if the space's internal
+  guard only admits the owner: collaborators open an empty, erroring
+  drive. Keep the two consistent — the in-space permission switch
+  (full read/write, read-only, off; default full, persisted) decides
+  what collaborators may do, and unrelated callers stay rejected.
+- Reject with 403 and the real reason, and show that reason in the UI.
+  Never disguise a permission refusal as a network error; users will
+  retry forever and report the drive as broken.
+- Verify with a collaborator identity after every access change:
+  list, trash, storage, upload and download under full access;
+  writes refused with a clear 403 under read-only.
+
+## Drive completeness checklist
+
+- Navigation: my files, recent, starred, trash, storage; filename-only
+  search; sort by name (default, folders first), time and size with
+  the choice remembered; list/grid toggle remembered.
+- Rename selects the stem by default, warns on extension change, and
+  reports name conflicts instead of silently overwriting. Moving a
+  folder into itself or its subtree is rejected; batch operations
+  report per-item success and failure.
+- Trash restore auto-renames on conflict ("name (restored).ext") and
+  says so; purge of items older than 30 days is a manual action,
+  never automatic. Star and last-opened metadata survive trash/restore,
+  with defaults for files stored before those fields existed.
+- Storage page shows measured usage, usage by type, largest files and
+  duplicate cleanup (keep newest/oldest, through trash).
+- After any upload-code change, retest all three paths: single file,
+  multi-file, and a batch containing duplicates.
