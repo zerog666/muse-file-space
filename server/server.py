@@ -295,7 +295,7 @@ class Handler(BaseHTTPRequestHandler):
                     if mode == "off":
                         return self.send_json(
                             {"error": "forbidden：协作者权限已关闭"}, 403)
-                    if mode == "readonly" and method != "GET" and path != "/api/zip":  # 打包下载属下载性质，只读允许
+                    if mode == "readonly" and method != "GET":
                         return self.send_json(
                             {"error": "forbidden：协作者为只读，不能修改"}, 403)
                 self._role = role
