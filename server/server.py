@@ -5,7 +5,10 @@
 排序、列表/网格、文件夹文件数、顶部新建（上传文件/整个文件夹/新建文件夹/
 新建文本）、拖拽/点击/粘贴上传、分片断点续传、去重自动跳过、预览、下载、
 多文件/文件夹 ZIP 打包下载（下载进度弹窗可暂停/继续/取消）、重命名、移动/复制、星标、批量操作、完整性检查、
-外链分享（随机 token 链接，可设有效期与提取密码，可撤销，打开免登录），
+外链分享（随机 token 链接，可设有效期、提取密码与下载次数限制，带二维码，可撤销，打开免登录），
+视频/音频在线播放（Range 拖进度）、压缩包在线预览与解压、右键菜单与快捷键、
+拼音首字母搜索与大小/时间筛选、文件备注/标签、删除/移动撤销、PWA，
+多用户子账号（独立根文件夹隔离，管理员看全部）与操作日志，
 自托管版无协作者权限，只认部署者口令（协作者权限仅 Space 版有），
 以及给助手分页读文本的 /api/files/<id>/text 接口（UTF-8/GB18030）。
 
@@ -42,7 +45,7 @@ DATA_DIR = None
 TOKEN = None
 LOCK = threading.Lock()
 META = None  # {"files": {id: {...}}, "folders": [...], "settings": {...}}
-SESSIONS = set()  # 登录会话令牌（内存，重启失效需重新登录）
+SESSIONS = {}  # 登录会话令牌 -> 用户名（内存，重启失效需重新登录）
 
 
 def hash_password(password, salt=None):
@@ -57,14 +60,38 @@ def account():
     return auth
 
 
+def admin_name():
+    return account().get("username", "admin")
+
+
+def user_root(username):
+    """子账号独立根文件夹；管理员为 ''（看全部）。"""
+    if username == admin_name():
+        return ""
+    u = META["settings"].get("users", {}).get(username) or {}
+    return u.get("root", "")
+
+
 def check_login(username, password):
     auth = account()
-    if auth.get("hash"):
-        if username != auth.get("username"):
-            return False
-        _, digest = hash_password(password, auth["salt"])
-        return secrets.compare_digest(digest, auth["hash"])
-    return username == "admin" and bool(TOKEN) and secrets.compare_digest(password, TOKEN)
+    if username == admin_name():
+        if auth.get("hash"):
+            _, digest = hash_password(password, auth["salt"])
+            return secrets.compare_digest(digest, auth["hash"])
+        return bool(TOKEN) and secrets.compare_digest(password, TOKEN)
+    u = META["settings"].get("users", {}).get(username)
+    if not u or not u.get("hash"):
+        return False
+    _, digest = hash_password(password, u["salt"])
+    return secrets.compare_digest(digest, u["hash"])
+
+
+def log_op(user, action, detail=""):
+    """操作日志：谁、何时、什么；不记录密码，最多保留 2000 条。"""
+    logs = META.setdefault("logs", [])
+    logs.append({"ts": int(time.time()), "user": user or "",
+                 "action": action, "detail": str(detail)[:300]})
+    del logs[:-2000]
 
 
 # ---------- 存储层 ----------
@@ -96,12 +123,17 @@ def load_meta():
     META.setdefault("folders", [])
     META.setdefault("settings", {})
     META.setdefault("shares", {})  # 外链分享 {token: {...}}
+    META["settings"].setdefault("users", {})  # 子账号 {username: {salt,hash,root}}
+    META["settings"].setdefault("folder_shares", [])  # [{folder,username,mode,owner}]
+    META.setdefault("logs", [])  # 操作日志 [{ts,user,action,detail}]
     # 旧版协作者设置（collaborator_access/folder_access/collab_mode）保留在数据里忽略
     for rec in META["files"].values():
         rec.setdefault("starred", False)
         rec.setdefault("last_opened_at", None)
         rec.setdefault("trashed_at", None)
         rec.setdefault("updated_at", rec.get("created_at"))
+        rec.setdefault("note", "")
+        rec.setdefault("tags", [])
 
 
 def save_meta():
@@ -142,6 +174,7 @@ def public_rec(rec):
         "last_opened_at": rec.get("last_opened_at"),
         "trashed_at": rec.get("trashed_at"),
         "ext": ext_of(rec["name"]),
+        "note": rec.get("note", ""), "tags": rec.get("tags", []),
     }
 
 
@@ -247,6 +280,38 @@ def decode_text(raw):
     return raw.decode("utf-8", errors="replace"), "utf-8-replace"
 
 
+# 拼音首字母：GB2312 一级汉字按拼音排序，用区位边界取首字母（常用字够用）
+_PINYIN_BOUNDS = [
+    (0xB0A1, "a"), (0xB0C5, "b"), (0xB2C1, "c"), (0xB4EE, "d"),
+    (0xB6EA, "e"), (0xB7A2, "f"), (0xB8C1, "g"), (0xB9FE, "h"),
+    (0xBBF7, "j"), (0xBFA6, "k"), (0xC0AC, "l"), (0xC2E8, "m"),
+    (0xC4C3, "n"), (0xC5B6, "o"), (0xC5BE, "p"), (0xC6DA, "q"),
+    (0xC8BB, "r"), (0xC8F6, "s"), (0xCBFA, "t"), (0xCDDA, "w"),
+    (0xCEF4, "x"), (0xD1B9, "y"), (0xD4D1, "z")]
+
+
+def pinyin_initials(text):
+    out = []
+    for ch in text:
+        if ch.isascii() and ch.isalnum():
+            out.append(ch.lower())
+            continue
+        try:
+            raw = ch.encode("gb2312")
+        except UnicodeEncodeError:
+            continue
+        if len(raw) != 2:
+            continue
+        code = raw[0] * 256 + raw[1]
+        letter = ""
+        for bound, init in _PINYIN_BOUNDS:
+            if code >= bound:
+                letter = init
+        if letter:
+            out.append(letter)
+    return "".join(out)
+
+
 # ---------- 外链分享 ----------
 
 def share_target(share):
@@ -274,6 +339,9 @@ def share_state(token):
     exp = share.get("expires_at") or 0
     if exp and int(time.time()) > exp:
         return None, "分享链接已过期"
+    limit = share.get("max_downloads") or 0
+    if limit and (share.get("downloads") or 0) >= limit:
+        return None, "分享链接已达到下载次数限制"
     if share_target(share) is None:
         return None, "分享的文件或文件夹已被删除"
     return share, None
@@ -299,6 +367,8 @@ def share_public(token, share):
             "size": size, "created_at": share.get("created_at"),
             "expires_at": share.get("expires_at") or 0,
             "has_password": bool(share.get("pwd_hash")),
+            "max_downloads": share.get("max_downloads") or 0,
+            "downloads": share.get("downloads") or 0,
             "path": "/s/" + token}
 
 
@@ -321,16 +391,124 @@ class Handler(BaseHTTPRequestHandler):
 
     # --- 工具 ---
     def role(self, query):
-        """只认部署者口令，返回 'owner' / None。"""
+        """认登录会话或部署者口令，返回用户名 / None。"""
         auth = self.headers.get("Authorization", "")
         given = auth[7:] if auth.startswith("Bearer ") else query.get("token", [None])[0]
         if given is None:
             return None
         if given in SESSIONS:
-            return "owner"
+            return SESSIONS[given]
         if TOKEN and secrets.compare_digest(given, TOKEN):
-            return "owner"
+            return admin_name()
         return None
+
+    @property
+    def is_admin(self):
+        return getattr(self, "_user", None) == admin_name()
+
+    def root(self):
+        return "" if self.is_admin else user_root(self._user)
+
+    def shares_for_me(self):
+        if self.is_admin:
+            return []
+        return [x for x in META["settings"].get("folder_shares", [])
+                if x.get("username") == self._user]
+
+    def folder_ok(self, folder):
+        """可读范围：自己的根子树 + 被共享给自己的文件夹子树。"""
+        root = self.root()
+        folder = norm_folder(folder)
+        if not root:
+            return True
+        if folder == root or folder.startswith(root + "/"):
+            return True
+        return any(folder == x["folder"]
+                   or folder.startswith(x["folder"] + "/")
+                   for x in self.shares_for_me())
+
+    def folder_write_ok(self, folder):
+        """可写范围：自己的根子树 + 被共享为可读写的文件夹子树。"""
+        root = self.root()
+        folder = norm_folder(folder)
+        if not root:
+            return True
+        if folder == root or folder.startswith(root + "/"):
+            return True
+        return any(x.get("mode") == "write"
+                   and (folder == x["folder"]
+                        or folder.startswith(x["folder"] + "/"))
+                   for x in self.shares_for_me())
+
+    def own_folder_ok(self, folder):
+        """自己拥有的范围（共享给别人时只能共享自己的文件夹）。"""
+        root = self.root()
+        folder = norm_folder(folder)
+        return not root or folder == root or folder.startswith(root + "/")
+
+    def rec_ok(self, rec):
+        return bool(rec) and self.folder_ok(rec["folder"])
+
+    def rec_write_ok(self, rec):
+        return bool(rec) and self.folder_write_ok(rec["folder"])
+
+    def visible_files(self):
+        return [r for r in META["files"].values() if self.rec_ok(r)]
+
+    def log(self, action, detail=""):
+        log_op(getattr(self, "_user", ""), action, detail)
+
+    def send_file(self, rec, inline=False):
+        """流式发送文件，支持 Range（音视频拖进度、断点续传）。"""
+        path = blob_path(rec["id"])
+        size = os.path.getsize(path)
+        ctype = mimetypes.guess_type(rec["name"])[0] or "application/octet-stream"
+        if ext_of(rec["name"]) == ".mkv":
+            ctype = "video/x-matroska"
+        if ctype.startswith("text/") and inline:
+            with open(path, "rb") as f:
+                text, _ = decode_text(f.read())
+            return self.send_bytes(text.encode("utf-8"),
+                                   "text/plain; charset=utf-8",
+                                   filename=rec["name"], inline=True)
+        start, end, status = 0, size - 1, 200
+        rng = self.headers.get("Range", "")
+        m = re.match(r"bytes=(\d*)-(\d*)$", rng.strip())
+        if m and size:
+            if m.group(1):
+                start = int(m.group(1))
+                end = int(m.group(2)) if m.group(2) else size - 1
+            elif m.group(2):
+                start = max(0, size - int(m.group(2)))
+            end = min(end, size - 1)
+            if start > end or start >= size:
+                self.send_response(416)
+                self.send_header("Content-Range", "bytes */%d" % size)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            status = 206
+        length = max(0, end - start + 1)
+        self.send_response(status)
+        self.send_header("Content-Type", ctype if inline else "application/octet-stream")
+        self.send_header("Content-Length", str(length))
+        self.send_header("Accept-Ranges", "bytes")
+        if status == 206:
+            self.send_header("Content-Range",
+                             "bytes %d-%d/%d" % (start, end, size))
+        disp = "inline" if inline else "attachment"
+        self.send_header("Content-Disposition",
+                         "%s; filename*=UTF-8''%s" % (disp, quote(rec["name"])))
+        self.end_headers()
+        with open(path, "rb") as f:
+            f.seek(start)
+            left = length
+            while left > 0:
+                block = f.read(min(256 * 1024, left))
+                if not block:
+                    break
+                self.wfile.write(block)
+                left -= len(block)
 
     def send_json(self, obj, status=200):
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
@@ -382,6 +560,21 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/" and method == "GET":
                 return self.send_bytes(UI_HTML.encode("utf-8"),
                                        "text/html; charset=utf-8")
+            if path == "/manifest.webmanifest" and method == "GET":
+                return self.send_bytes(json.dumps({
+                    "name": "Muse 文件系统", "short_name": "文件系统",
+                    "start_url": "/", "scope": "/", "display": "standalone",
+                    "background_color": "#eef2f7", "theme_color": "#2563eb",
+                    "icons": [{"src": "/icon.svg", "sizes": "any",
+                               "type": "image/svg+xml", "purpose": "any"}]},
+                    ensure_ascii=False).encode("utf-8"),
+                    "application/manifest+json; charset=utf-8")
+            if path == "/icon.svg" and method == "GET":
+                return self.send_bytes(ICON_SVG.encode("utf-8"),
+                                       "image/svg+xml")
+            if path == "/sw.js" and method == "GET":
+                return self.send_bytes(SW_JS.encode("utf-8"),
+                                       "text/javascript; charset=utf-8")
             if path.startswith("/s/") and method == "GET":
                 # 外链分享页：无需登录，页面 JS 再调 /api/share/<token>
                 return self.send_bytes(SHARE_HTML.encode("utf-8"),
@@ -397,9 +590,15 @@ class Handler(BaseHTTPRequestHandler):
                     ok = check_login(str(body.get("username", "")),
                                      str(body.get("password", "")))
                 if not ok:
+                    with LOCK:
+                        log_op(str(body.get("username", "")), "登录失败", "")
+                        save_meta()
                     return self.send_json({"error": "unauthorized：用户名或密码不对"}, 401)
                 session = secrets.token_urlsafe(32)
-                SESSIONS.add(session)
+                SESSIONS[session] = str(body.get("username", ""))
+                with LOCK:
+                    log_op(SESSIONS[session], "登录", "")
+                    save_meta()
                 return self.send_json({"ok": True, "token": session,
                                        "username": str(body.get("username", ""))})
             role = self.role(query)
@@ -407,6 +606,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"error": "unauthorized：口令不对"}, 401)
             with LOCK:
                 self._role = role
+                self._user = role
                 return self.api(method, path, query)
         except BrokenPipeError:
             pass
@@ -495,18 +695,12 @@ class Handler(BaseHTTPRequestHandler):
             rec = target_file()
             if not rec or rec["trashed"]:
                 return self.send_json({"error": "文件不存在或超出分享范围"}, 404)
-            with open(blob_path(rec["id"]), "rb") as f:
-                data = f.read()
             if action == "download":
-                return self.send_bytes(data, "application/octet-stream",
-                                       filename=rec["name"])
-            ctype = mimetypes.guess_type(rec["name"])[0] or "application/octet-stream"
-            if ctype.startswith("text/"):
-                text, _ = decode_text(data)
-                return self.send_bytes(text.encode("utf-8"),
-                                       "text/plain; charset=utf-8",
-                                       filename=rec["name"], inline=True)
-            return self.send_bytes(data, ctype, filename=rec["name"], inline=True)
+                share["downloads"] = (share.get("downloads") or 0) + 1
+                log_op("分享访客", "分享下载", rec["name"])
+                save_meta()
+                return self.send_file(rec, inline=False)
+            return self.send_file(rec, inline=True)
         if action == "zip" and method == "GET":
             if share["kind"] != "folder":
                 return self.send_json({"error": "不是文件夹分享"}, 400)
@@ -531,6 +725,9 @@ class Handler(BaseHTTPRequestHandler):
                         arc = (rec["folder"] + "/" if rec["folder"] else "") + \
                             os.path.basename(rec["name"])
                         z.write(blob_path(rec["id"]), arc)
+            share["downloads"] = (share.get("downloads") or 0) + 1
+            log_op("分享访客", "分享下载", folder + ".zip")
+            save_meta()
             return self.send_bytes(buf.getvalue(), "application/zip",
                                    filename=folder.split("/")[-1] + ".zip")
         return self.send_json({"error": "not found"}, 404)
@@ -541,35 +738,168 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/logout" and method == "POST":
             auth = self.headers.get("Authorization", "")
             given = auth[7:] if auth.startswith("Bearer ") else q("token")
-            SESSIONS.discard(given)  # 当前会话失效，需重新登录
+            SESSIONS.pop(given, None)  # 当前会话失效，需重新登录
+            self.log("退出登录", "")
+            save_meta()
             return self.send_json({"ok": True})
 
         if path == "/api/account" and method == "GET":
-            return self.send_json({"username": account().get("username", "admin")})
+            return self.send_json({"username": self._user,
+                                   "is_admin": self.is_admin,
+                                   "root": self.root()})
+
+        if path == "/api/logs" and method == "GET":
+            if not self.is_admin:
+                return self.send_json({"error": "只有管理员可查看操作日志"}, 403)
+            kind = q("type")
+            logs = [x for x in reversed(META.get("logs", []))
+                    if not kind or kind in x["action"]]
+            return self.send_json({"logs": logs[:500]})
+
+        if path == "/api/users" and method == "GET":
+            if not self.is_admin:
+                return self.send_json({"error": "只有管理员可管理子账号"}, 403)
+            users = [{"username": name, "root": u.get("root", ""),
+                      "created_at": u.get("created_at")}
+                     for name, u in META["settings"].get("users", {}).items()]
+            return self.send_json({"users": users})
+
+        if path == "/api/users" and method == "POST":
+            if not self.is_admin:
+                return self.send_json({"error": "只有管理员可管理子账号"}, 403)
+            body = self.read_json()
+            name = str(body.get("username", "")).strip()
+            password = str(body.get("password", ""))
+            if not re.fullmatch(r"[A-Za-z0-9_\-\u4e00-\u9fff]{1,32}", name):
+                return self.send_json({"error": "用户名须为 1-32 位字母数字下划线或中文"}, 400)
+            if name == admin_name() or name in META["settings"].get("users", {}):
+                return self.send_json({"error": "用户名已存在"}, 409)
+            if len(password) < 6:
+                return self.send_json({"error": "密码至少 6 位"}, 400)
+            salt, digest = hash_password(password)
+            root = norm_folder("users/" + name)
+            META["settings"].setdefault("users", {})[name] = {
+                "salt": salt, "hash": digest, "root": root,
+                "created_at": int(time.time())}
+            for p in ("users", root):
+                if p not in META["folders"]:
+                    META["folders"].append(p)
+            self.log("创建子账号", name)
+            save_meta()
+            return self.send_json({"ok": True, "username": name, "root": root})
+
+        m = re.match(r"^/api/users/([^/]+)(?:/(\w+))?$", path)
+        if m and (method == "DELETE" or (method == "POST" and m.group(2) == "reset")):
+            if not self.is_admin:
+                return self.send_json({"error": "只有管理员可管理子账号"}, 403)
+            name = m.group(1)
+            users = META["settings"].get("users", {})
+            if name not in users:
+                return self.send_json({"error": "子账号不存在"}, 404)
+            if method == "DELETE":
+                del users[name]  # 只删账号，其文件保留在原文件夹
+                for tok in [t for t, u in SESSIONS.items() if u == name]:
+                    del SESSIONS[tok]
+                self.log("删除子账号", name)
+                save_meta()
+                return self.send_json({"ok": True})
+            password = str(self.read_json().get("password", ""))
+            if len(password) < 6:
+                return self.send_json({"error": "密码至少 6 位"}, 400)
+            salt, digest = hash_password(password)
+            users[name]["salt"], users[name]["hash"] = salt, digest
+            for tok in [t for t, u in SESSIONS.items() if u == name]:
+                del SESSIONS[tok]
+            self.log("重置子账号密码", name)
+            save_meta()
+            return self.send_json({"ok": True})
 
         if path == "/api/account" and method == "POST":
             body = self.read_json()
             current = str(body.get("current_password", ""))
             username = str(body.get("username", "")).strip()
             new_password = str(body.get("new_password", ""))
-            if not check_login(account().get("username", "admin"), current):
+            if not check_login(self._user, current):
                 return self.send_json({"error": "当前密码不对"}, 403)
-            if not username or len(new_password) < 6:
-                return self.send_json(
-                    {"error": "用户名必填，新密码至少 6 位"}, 400)
-            salt, digest = hash_password(new_password)
-            META["settings"]["auth"] = {"username": username,
-                                        "salt": salt, "hash": digest}
+            if len(new_password) < 6:
+                return self.send_json({"error": "新密码至少 6 位"}, 400)
+            if self.is_admin:
+                if not username:
+                    return self.send_json({"error": "用户名必填"}, 400)
+                if username in META["settings"].get("users", {}):
+                    return self.send_json({"error": "用户名与子账号冲突"}, 409)
+                salt, digest = hash_password(new_password)
+                META["settings"]["auth"] = {"username": username,
+                                            "salt": salt, "hash": digest}
+                new_name = username
+            else:
+                # 子账号只能改密码，用户名与根文件夹不变（隔离不被破坏）
+                salt, digest = hash_password(new_password)
+                u = META["settings"]["users"][self._user]
+                u["salt"], u["hash"] = salt, digest
+                new_name = self._user
+            self.log("账号变更", new_name)
             save_meta()  # 只存哈希，密码不回显、不明文落盘
-            SESSIONS.clear()  # 旧会话失效，用新凭据重新登录
+            for tok in [t for t, u in SESSIONS.items() if u == self._user]:
+                del SESSIONS[tok]
             session = secrets.token_urlsafe(32)
-            SESSIONS.add(session)
-            return self.send_json({"ok": True, "username": username,
+            SESSIONS[session] = new_name
+            return self.send_json({"ok": True, "username": new_name,
                                    "token": session})
+
+        if path == "/api/folder-shares" and method == "GET":
+            items = META["settings"].get("folder_shares", [])
+            if not self.is_admin:
+                items = [x for x in items if x.get("username") == self._user
+                         or x.get("owner") == self._user]
+            return self.send_json({"shares": items,
+                                   "users": list(META["settings"].get("users", {}))})
+
+        if path == "/api/folder-shares" and method == "POST":
+            body = self.read_json()
+            folder = norm_folder(body.get("folder", ""))
+            username = str(body.get("username", "")).strip()
+            mode = body.get("mode", "read")
+            if mode not in ("read", "write"):
+                return self.send_json({"error": "mode 须为 read/write"}, 400)
+            if username not in META["settings"].get("users", {}):
+                return self.send_json({"error": "子账号不存在"}, 404)
+            if not folder or not self.own_folder_ok(folder):
+                return self.send_json(
+                    {"error": "只能共享自己拥有的文件夹"}, 403)
+            if folder == self.root():
+                return self.send_json(
+                    {"error": "不能共享自己的根文件夹，请共享其子文件夹"}, 400)
+            shares = META["settings"].setdefault("folder_shares", [])
+            shares[:] = [x for x in shares if not (
+                x["folder"] == folder and x["username"] == username)]
+            shares.append({"folder": folder, "username": username,
+                           "mode": mode, "owner": self._user,
+                           "created_at": int(time.time())})
+            self.log("共享文件夹", "%s -> %s (%s)" % (folder, username, mode))
+            save_meta()
+            return self.send_json({"ok": True})
+
+        if path == "/api/folder-shares" and method == "DELETE":
+            body = self.read_json()
+            folder = norm_folder(body.get("folder", ""))
+            username = str(body.get("username", "")).strip()
+            shares = META["settings"].get("folder_shares", [])
+            kept = [x for x in shares if not (
+                x["folder"] == folder and x["username"] == username
+                and (self.is_admin or x.get("owner") == self._user))]
+            if len(kept) == len(shares):
+                return self.send_json({"error": "共享不存在或无权取消"}, 404)
+            META["settings"]["folder_shares"] = kept
+            self.log("取消共享文件夹", "%s -> %s" % (folder, username))
+            save_meta()
+            return self.send_json({"ok": True})
 
         if path == "/api/shares" and method == "GET":
             items = []
             for token, share in META.get("shares", {}).items():
+                if not self.is_admin and share.get("owner") != self._user:
+                    continue
                 _, err = share_state(token)
                 item = share_public(token, share) if not err else {
                     "token": token, "kind": share.get("kind"),
@@ -577,6 +907,8 @@ class Handler(BaseHTTPRequestHandler):
                     "created_at": share.get("created_at"),
                     "expires_at": share.get("expires_at") or 0,
                     "has_password": bool(share.get("pwd_hash")),
+                    "max_downloads": share.get("max_downloads") or 0,
+                    "downloads": share.get("downloads") or 0,
                     "path": "/s/" + token}
                 item["valid"] = err is None
                 item["invalid_reason"] = err
@@ -591,18 +923,25 @@ class Handler(BaseHTTPRequestHandler):
             if days not in (0, 1, 7, 30):
                 return self.send_json(
                     {"error": "有效期须为永久/1天/7天/30天"}, 400)
+            max_dl = body.get("max_downloads", 0)
+            if not isinstance(max_dl, int) or max_dl < 0 or max_dl > 100000:
+                return self.send_json(
+                    {"error": "下载次数限制须为 0（不限）到 100000 的整数"}, 400)
             share = {"kind": kind, "created_at": int(time.time()),
+                     "owner": self._user, "max_downloads": max_dl,
+                     "downloads": 0,
                      "expires_at": int(time.time()) + days * 86400 if days else 0}
             if kind == "file":
                 rec = META["files"].get(str(body.get("file_id", "")))
-                if not rec or rec["trashed"]:
+                if not rec or rec["trashed"] or not self.rec_ok(rec):
                     return self.send_json({"error": "文件不存在"}, 404)
                 share["file_id"] = rec["id"]
                 share["name"] = rec["name"]
             elif kind == "folder":
                 folder = norm_folder(body.get("folder", ""))
                 probe = {"kind": "folder", "folder": folder}
-                if not folder or share_target(probe) is None:
+                if not folder or not self.folder_ok(folder) \
+                        or share_target(probe) is None:
                     return self.send_json({"error": "文件夹不存在"}, 404)
                 share["folder"] = folder
                 share["name"] = folder.split("/")[-1]
@@ -614,6 +953,7 @@ class Handler(BaseHTTPRequestHandler):
                 share["pwd_salt"], share["pwd_hash"] = salt, digest
             token = secrets.token_urlsafe(24)  # 随机不可猜
             META.setdefault("shares", {})[token] = share
+            self.log("创建分享", share.get("name", ""))
             save_meta()
             return self.send_json({"ok": True,
                                    "share": share_public(token, share)})
@@ -621,14 +961,19 @@ class Handler(BaseHTTPRequestHandler):
         m = re.match(r"^/api/shares/([A-Za-z0-9_-]+)$", path)
         if m and method == "DELETE":  # 撤销分享，链接立即失效
             token = m.group(1)
-            if token not in META.get("shares", {}):
+            share = META.get("shares", {}).get(token)
+            if not share or (not self.is_admin
+                             and share.get("owner") != self._user):
                 return self.send_json({"error": "分享不存在"}, 404)
             del META["shares"][token]
+            self.log("撤销分享", share.get("name", ""))
             save_meta()
             return self.send_json({"ok": True})
 
         if path == "/api/list" and method == "GET":
-            folder = norm_folder(q("folder"))
+            folder = norm_folder(q("folder")) or self.root()
+            if not self.folder_ok(folder):
+                return self.send_json({"error": "超出可访问范围"}, 403)
             subfolders = set()
             for f in META["folders"]:
                 if folder == "" and "/" not in f:
@@ -645,10 +990,14 @@ class Handler(BaseHTTPRequestHandler):
                     subfolders.add(rf.split("/")[0])
                 elif rf.startswith(folder + "/"):
                     subfolders.add(folder + "/" + rf[len(folder) + 1:].split("/")[0])
-            files = [public_rec(r) for r in META["files"].values()
+            files = [public_rec(r) for r in self.visible_files()
                      if not r["trashed"] and r["folder"] == folder
                     ]
             sort_files(files, q("sort", "name"))
+            if folder == self.root() and not self.is_admin:
+                for x in self.shares_for_me():  # 被共享的文件夹出现在自己根目录
+                    subfolders.add(x["folder"])
+            subfolders = {f for f in subfolders if self.folder_ok(f)}
             details = []
             for f in sorted(subfolders):  # 文件夹永远排在文件前面
                 count, size = folder_stats(f)
@@ -659,30 +1008,53 @@ class Handler(BaseHTTPRequestHandler):
                                    "folder_details": details,
                                    "files": files})
 
-        if path == "/api/search" and method == "GET":  # 只按文件名搜，不搜全文
-            needle = q("q").lower()
-            files = [public_rec(r) for r in META["files"].values()
-                     if not r["trashed"] and needle in r["name"].lower()
-                    ]
+        if path == "/api/search" and method == "GET":
+            # 文件名 / 拼音首字母 / 备注 / 标签搜索，可按大小与时间范围筛选
+            needle = q("q").strip().lower()
+            def num(k):
+                try:
+                    return int(q(k)) if q(k) else None
+                except ValueError:
+                    return None
+            min_size, max_size = num("min_size"), num("max_size")
+            after, before = num("after"), num("before")
+            def hit(r):
+                if r["trashed"]:
+                    return False
+                if min_size is not None and r["size"] < min_size:
+                    return False
+                if max_size is not None and r["size"] > max_size:
+                    return False
+                ts = r.get("updated_at") or r["created_at"]
+                if after is not None and ts < after:
+                    return False
+                if before is not None and ts > before:
+                    return False
+                if not needle:
+                    return True
+                hay = (r["name"] + " " + r.get("note", "") + " "
+                       + " ".join(r.get("tags", []))).lower()
+                return needle in hay or needle in pinyin_initials(r["name"])
+            files = [public_rec(r) for r in self.visible_files() if hit(r)]
             sort_files(files, q("sort", "name"))
             return self.send_json({"files": files})
 
         if path == "/api/recent" and method == "GET":
-            files = [public_rec(r) for r in META["files"].values()
+            files = [public_rec(r) for r in self.visible_files()
                      if not r["trashed"] and r.get("last_opened_at")
                     ]
             files.sort(key=lambda r: -r["last_opened_at"])
             return self.send_json({"files": files[:100]})
 
         if path == "/api/starred" and method == "GET":
-            files = [public_rec(r) for r in META["files"].values()
+            files = [public_rec(r) for r in self.visible_files()
                      if not r["trashed"] and r.get("starred")
                     ]
             sort_files(files, q("sort", "name"))
             return self.send_json({"files": files})
 
         if path == "/api/trash" and method == "GET":
-            files = [public_rec(r) for r in META["files"].values()
+            files = [public_rec(r) for r in self.visible_files()
                      if r["trashed"]]
             files.sort(key=lambda r: -(r.get("trashed_at") or 0))
             return self.send_json({"files": files})
@@ -692,7 +1064,8 @@ class Handler(BaseHTTPRequestHandler):
             cutoff = int(time.time()) - 30 * 86400
             purged = []
             for fid, rec in list(META["files"].items()):
-                if rec["trashed"] and (rec.get("trashed_at") or 0) < cutoff:
+                if rec["trashed"] and self.rec_write_ok(rec) \
+                        and (rec.get("trashed_at") or 0) < cutoff:
                     if os.path.exists(blob_path(fid)):
                         os.remove(blob_path(fid))
                     purged.append(public_rec(rec))
@@ -705,11 +1078,12 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/trash/empty" and method == "POST":
             purged = []
             for fid, rec in list(META["files"].items()):
-                if rec["trashed"]:
+                if rec["trashed"] and self.rec_write_ok(rec):
                     if os.path.exists(blob_path(fid)):
                         os.remove(blob_path(fid))
                     purged.append(public_rec(rec))
                     del META["files"][fid]
+            self.log("清空回收站", "%d 个文件" % len(purged))
             save_meta()
             return self.send_json({"ok": True, "purged": purged,
                                    "count": len(purged),
@@ -721,6 +1095,8 @@ class Handler(BaseHTTPRequestHandler):
             name = os.path.basename(body.get("name", "")).strip()
             if not src or not name:
                 return self.send_json({"error": "from/name required"}, 400)
+            if not self.folder_write_ok(src) or src == self.root():
+                return self.send_json({"error": "超出可写范围"}, 403)
             parent = src.rsplit("/", 1)[0] if "/" in src else ""
             dst = (parent + "/" if parent else "") + name
             if dst != src and dst in META["folders"]:
@@ -732,6 +1108,10 @@ class Handler(BaseHTTPRequestHandler):
             for rec in META["files"].values():
                 if rec["folder"] == src or rec["folder"].startswith(src + "/"):
                     rec["folder"] = dst + rec["folder"][len(src):]
+            for x in META["settings"].get("folder_shares", []):
+                if x["folder"] == src or x["folder"].startswith(src + "/"):
+                    x["folder"] = dst + x["folder"][len(src):]
+            self.log("重命名文件夹", "%s -> %s" % (src, dst))
             save_meta()
             return self.send_json({"ok": True, "from": src, "to": dst})
 
@@ -739,6 +1119,8 @@ class Handler(BaseHTTPRequestHandler):
             folder = norm_folder(self.read_json().get("path", ""))
             if not folder:
                 return self.send_json({"error": "path required"}, 400)
+            if not self.folder_write_ok(folder):
+                return self.send_json({"error": "超出可写范围"}, 403)
             # 连同父级一起登记
             parts = folder.split("/")
             for i in range(1, len(parts) + 1):
@@ -753,21 +1135,25 @@ class Handler(BaseHTTPRequestHandler):
             src = norm_folder(body.get("path", ""))
             if not src:
                 return self.send_json({"error": "path required"}, 400)
+            if not self.folder_write_ok(src) or src == self.root():
+                return self.send_json({"error": "超出可写范围"}, 403)
             # 文件夹删除：其中文件进回收站（可恢复），文件夹登记移除
-            trashed = 0
+            trashed_ids = []
             for rec in META["files"].values():
                 if (not rec["trashed"]
                         and (rec["folder"] == src
                              or rec["folder"].startswith(src + "/"))):
                     rec["trashed"] = True
                     rec["trashed_at"] = int(time.time())
-                    trashed += 1
+                    trashed_ids.append(rec["id"])
             META["folders"] = [
                 f for f in META["folders"]
                 if f != src and not f.startswith(src + "/")]
+            self.log("删除文件夹", src)
             save_meta()
             return self.send_json({"ok": True, "path": src,
-                                   "trashed_files": trashed})
+                                   "trashed_files": len(trashed_ids),
+                                   "trashed_ids": trashed_ids})
 
         if path == "/api/folders/move" and method == "POST":
             body = self.read_json()
@@ -775,6 +1161,9 @@ class Handler(BaseHTTPRequestHandler):
             dst_parent = norm_folder(body.get("to", ""))
             if not src:
                 return self.send_json({"error": "from required"}, 400)
+            if not self.folder_write_ok(src) or src == self.root() \
+                    or not self.folder_write_ok(dst_parent):
+                return self.send_json({"error": "超出可写范围"}, 403)
             dst = (dst_parent + "/" if dst_parent else "") + src.split("/")[-1]
             # 环路检查：文件夹不能移进自己或自己的子文件夹
             if dst == src or dst.startswith(src + "/"):
@@ -793,15 +1182,19 @@ class Handler(BaseHTTPRequestHandler):
                 if rec["folder"] == src or rec["folder"].startswith(src + "/"):
                     rec["folder"] = dst + rec["folder"][len(src):]
                     moved += 1
+            for x in META["settings"].get("folder_shares", []):
+                if x["folder"] == src or x["folder"].startswith(src + "/"):
+                    x["folder"] = dst + x["folder"][len(src):]
+            self.log("移动文件夹", "%s -> %s" % (src, dst))
             save_meta()
             return self.send_json({"ok": True, "from": src, "to": dst,
                                    "moved_files": moved})
 
         if path == "/api/capacity" and method == "GET":
-            used = sum(r["size"] for r in META["files"].values()
-                       if True)
+            mine = self.visible_files()
+            used = sum(r["size"] for r in mine)
             by_type = {}
-            for rec in META["files"].values():
+            for rec in mine:
                 if rec["trashed"]:
                     continue
                 t = type_of(rec["name"])
@@ -809,12 +1202,11 @@ class Handler(BaseHTTPRequestHandler):
                 by_type[t]["bytes"] += rec["size"]
                 by_type[t]["count"] += 1
             largest = sorted(
-                (public_rec(r) for r in META["files"].values()
-                 if not r["trashed"]),
+                (public_rec(r) for r in mine if not r["trashed"]),
                 key=lambda r: -r["size"])[:10]
             # 重复组：同名+同扩展名+同大小（跨文件夹也算，供清理参考）
             groups = {}
-            for rec in META["files"].values():
+            for rec in mine:
                 if rec["trashed"]:
                     continue
                 key = (rec["name"], rec["size"])
@@ -823,10 +1215,8 @@ class Handler(BaseHTTPRequestHandler):
                           for k, v in groups.items() if len(v) > 1]
             return self.send_json({
                 "used_bytes": used,
-                "file_count": sum(1 for r in META["files"].values()
-                                  if True),
-                "trashed_count": sum(1 for r in META["files"].values()
-                                     if r["trashed"]),
+                "file_count": len(mine),
+                "trashed_count": sum(1 for r in mine if r["trashed"]),
                 "by_type": by_type,
                 "largest": largest,
                 "duplicates": duplicates,
@@ -840,8 +1230,8 @@ class Handler(BaseHTTPRequestHandler):
             if keep not in ("newest", "oldest"):
                 return self.send_json({"error": "keep 须为 newest/oldest"}, 400)
             groups = {}
-            for rec in META["files"].values():
-                if not rec["trashed"]:
+            for rec in self.visible_files():
+                if not rec["trashed"] and self.rec_write_ok(rec):
                     groups.setdefault((rec["name"], rec["size"]), []).append(rec)
             trashed = []
             for recs in groups.values():
@@ -859,12 +1249,13 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/integrity" and method == "GET":
             bad = []
-            for rec in META["files"].values():
+            for rec in self.visible_files():
                 p = blob_path(rec["id"])
                 if not os.path.exists(p) or sha256_of(p) != rec["sha256"]:
                     bad.append(rec["id"])
-            return self.send_json({"checked": len(META["files"]),
-                                   "intact": len(META["files"]) - len(bad),
+            total = len(self.visible_files())
+            return self.send_json({"checked": total,
+                                   "intact": total - len(bad),
                                    "bad": bad})
 
         if path == "/api/upload/init" and method == "POST":
@@ -874,6 +1265,8 @@ class Handler(BaseHTTPRequestHandler):
             size = int(body.get("size", -1))
             if not name or size < 0:
                 return self.send_json({"error": "name/size required"}, 400)
+            if not self.folder_write_ok(folder):
+                return self.send_json({"error": "超出可写范围"}, 403)
             dup = find_duplicate(name, folder, size)
             if dup:
                 return self.send_json({"status": "skipped",
@@ -945,6 +1338,7 @@ class Handler(BaseHTTPRequestHandler):
                    "updated_at": int(time.time()), "starred": False,
                    "last_opened_at": None, "trashed_at": None}
             META["files"][file_id] = rec
+            self.log("上传", rec["name"])
             save_meta()
             return self.send_json({"status": "done", "file": public_rec(rec)})
 
@@ -962,6 +1356,8 @@ class Handler(BaseHTTPRequestHandler):
             data = self.read_body()
             if not name:
                 return self.send_json({"error": "name required"}, 400)
+            if not self.folder_write_ok(folder):
+                return self.send_json({"error": "超出可写范围"}, 403)
             dup = find_duplicate(name, folder, len(data))
             if dup:
                 return self.send_json({"status": "skipped",
@@ -977,6 +1373,7 @@ class Handler(BaseHTTPRequestHandler):
                    "updated_at": int(time.time()), "starred": False,
                    "last_opened_at": None, "trashed_at": None}
             META["files"][file_id] = rec
+            self.log("上传", rec["name"])
             save_meta()
             return self.send_json({"status": "done", "file": public_rec(rec)})
 
@@ -987,6 +1384,8 @@ class Handler(BaseHTTPRequestHandler):
             content = body.get("content", "")
             if not name:
                 return self.send_json({"error": "name required"}, 400)
+            if not self.folder_write_ok(folder):
+                return self.send_json({"error": "超出可写范围"}, 403)
             if name_conflict(name, folder):
                 return self.send_json(
                     {"error": "同名文件已存在：%s，不静默覆盖" % name}, 409)
@@ -1002,6 +1401,7 @@ class Handler(BaseHTTPRequestHandler):
                    "starred": False, "last_opened_at": None,
                    "trashed_at": None}
             META["files"][file_id] = rec
+            self.log("新建文本", rec["name"])
             save_meta()
             return self.send_json({"status": "done", "file": public_rec(rec)})
 
@@ -1011,15 +1411,20 @@ class Handler(BaseHTTPRequestHandler):
             folder = norm_folder(body.get("folder", ""))
             recs = []
             if folder:
-                recs = [r for r in META["files"].values()
+                if not self.folder_ok(folder):
+                    return self.send_json({"error": "超出可访问范围"}, 403)
+                recs = [r for r in self.visible_files()
                         if not r["trashed"]
                         and (r["folder"] == folder
                              or r["folder"].startswith(folder + "/"))]
                 zip_name = folder.split("/")[-1] + ".zip"
             else:
                 recs = [META["files"][i] for i in ids
-                        if i in META["files"]]
+                        if i in META["files"]
+                        and self.rec_ok(META["files"][i])]
                 zip_name = "files.zip"
+            self.log("打包下载", zip_name)
+            save_meta()
             total = sum(r["size"] for r in recs)
             if total > 512 * 1024 * 1024:
                 return self.send_json(
@@ -1043,8 +1448,13 @@ class Handler(BaseHTTPRequestHandler):
         if m:
             file_id, action = m.group(1), m.group(2)
             rec = META["files"].get(file_id)
-            if not rec:
+            if not rec or not self.rec_ok(rec):
                 return self.send_json({"error": "no such file"}, 404)
+            if action in ("content", "trash", "restore", "rename", "star",
+                          "note", "unzip") or (action is None and method == "DELETE"):
+                if not self.rec_write_ok(rec):
+                    return self.send_json(
+                        {"error": "该文件夹为只读共享，不能修改"}, 403)
             if action in ("download", "preview", "text") and method == "GET":
                 rec["last_opened_at"] = int(time.time())  # 最近使用
                 save_meta()
@@ -1053,21 +1463,107 @@ class Handler(BaseHTTPRequestHandler):
                 d["type"] = type_of(rec["name"])
                 return self.send_json({"file": d})
             if action == "download" and method == "GET":
-                with open(blob_path(file_id), "rb") as f:
-                    data = f.read()
-                return self.send_bytes(data, "application/octet-stream",
-                                       filename=rec["name"])
+                self.log("下载", rec["name"])
+                save_meta()
+                return self.send_file(rec, inline=False)
             if action == "preview" and method == "GET":
-                ctype = mimetypes.guess_type(rec["name"])[0] or "application/octet-stream"
-                with open(blob_path(file_id), "rb") as f:
-                    data = f.read()
-                if ctype.startswith("text/"):
-                    text, _ = decode_text(data)
-                    return self.send_bytes(text.encode("utf-8"),
-                                           "text/plain; charset=utf-8",
-                                           filename=rec["name"], inline=True)
-                return self.send_bytes(data, ctype, filename=rec["name"],
-                                       inline=True)
+                return self.send_file(rec, inline=True)
+            if action == "note" and method == "POST":
+                body = self.read_json()
+                rec["note"] = str(body.get("note", ""))[:2000]
+                tags = body.get("tags", [])
+                if isinstance(tags, str):
+                    tags = re.split(r"[,，\s]+", tags)
+                rec["tags"] = [str(t).strip()[:32] for t in tags
+                               if str(t).strip()][:20]
+                rec["updated_at"] = int(time.time())
+                save_meta()
+                return self.send_json({"ok": True, "file": public_rec(rec)})
+            if action == "ziplist" and method == "GET":
+                if ext_of(rec["name"]) != ".zip":
+                    return self.send_json({"error": "只支持 zip 压缩包预览"}, 400)
+                try:
+                    with zipfile.ZipFile(blob_path(file_id)) as z:
+                        entries = [{"name": i.filename, "size": i.file_size,
+                                    "compressed": i.compress_size,
+                                    "is_dir": i.is_dir()}
+                                   for i in z.infolist()[:2000]]
+                except zipfile.BadZipFile:
+                    return self.send_json({"error": "压缩包损坏或不是 zip"}, 400)
+                return self.send_json({"entries": entries,
+                                       "count": len(entries)})
+            if action == "unzip" and method == "POST":
+                if ext_of(rec["name"]) != ".zip":
+                    return self.send_json({"error": "只支持 zip 解压"}, 400)
+                body = self.read_json()
+                dest = norm_folder(body.get("folder", "")) or norm_folder(
+                    (rec["folder"] + "/" if rec["folder"] else "")
+                    + os.path.splitext(rec["name"])[0])
+                if not self.folder_write_ok(dest):
+                    return self.send_json({"error": "超出可写范围"}, 403)
+                try:
+                    zf = zipfile.ZipFile(blob_path(file_id))
+                except zipfile.BadZipFile:
+                    return self.send_json({"error": "压缩包损坏或不是 zip"}, 400)
+                infos = zf.infolist()
+                if len(infos) > 10000 or sum(
+                        i.file_size for i in infos) > 2 * 1024 ** 3:
+                    return self.send_json(
+                        {"error": "压缩包条目过多或解压后超过 2 GB"}, 413)
+                made, skipped = [], []
+                parts = dest.split("/")
+                for i in range(1, len(parts) + 1):
+                    p = "/".join(parts[:i])
+                    if p not in META["folders"]:
+                        META["folders"].append(p)
+                for info in infos:
+                    # 防路径穿越：拒绝绝对路径与 .. 段
+                    name = info.filename.replace("\\", "/")
+                    segs = [x for x in name.split("/") if x not in ("", ".")]
+                    if not segs or ".." in segs or name.startswith("/"):
+                        skipped.append(info.filename)
+                        continue
+                    if info.is_dir():
+                        p = norm_folder(dest + "/" + "/".join(segs))
+                        if p and p not in META["folders"]:
+                            META["folders"].append(p)
+                        continue
+                    sub = norm_folder(dest + "/" + "/".join(segs[:-1])) \
+                        if len(segs) > 1 else dest
+                    fname = segs[-1]
+                    data = zf.read(info)
+                    if find_duplicate(fname, sub, len(data)):
+                        skipped.append(info.filename)
+                        continue
+                    if name_conflict(fname, sub):
+                        stem, ext = os.path.splitext(fname)
+                        n = 2
+                        while name_conflict("%s (%d)%s" % (stem, n, ext), sub):
+                            n += 1
+                        fname = "%s (%d)%s" % (stem, n, ext)
+                    fid = uuid.uuid4().hex
+                    with open(blob_path(fid), "wb") as f:
+                        f.write(data)
+                    now = int(time.time())
+                    META["files"][fid] = {
+                        "id": fid, "name": fname, "folder": sub,
+                        "size": len(data),
+                        "sha256": hashlib.sha256(data).hexdigest(),
+                        "trashed": False, "created_at": now,
+                        "updated_at": now, "starred": False,
+                        "last_opened_at": None, "trashed_at": None,
+                        "note": "", "tags": []}
+                    pp = sub.split("/") if sub else []
+                    for i in range(1, len(pp) + 1):
+                        p = "/".join(pp[:i])
+                        if p not in META["folders"]:
+                            META["folders"].append(p)
+                    made.append(fname)
+                self.log("解压", "%s -> %s（%d 个）" % (rec["name"], dest, len(made)))
+                save_meta()
+                return self.send_json({"ok": True, "folder": dest,
+                                       "extracted": len(made),
+                                       "skipped": skipped})
             if action == "text" and method == "GET":
                 offset = max(0, int(q("offset", "0")))
                 limit = min(MAX_TEXT_PAGE, max(1, int(q("limit", str(MAX_TEXT_PAGE)))))
@@ -1095,6 +1591,7 @@ class Handler(BaseHTTPRequestHandler):
             if action == "trash" and method == "POST":
                 rec["trashed"] = True
                 rec["trashed_at"] = int(time.time())
+                self.log("删除", rec["name"])
                 save_meta()
                 return self.send_json({"ok": True})
             if action == "restore" and method == "POST":
@@ -1135,6 +1632,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"ok": True})
             if action == "copy" and method == "POST":
                 folder = norm_folder(self.read_json().get("folder", rec["folder"]))
+                if not self.folder_write_ok(folder):
+                    return self.send_json({"error": "超出可写范围"}, 403)
                 dup = find_duplicate(rec["name"], folder, rec["size"])
                 if dup:
                     return self.send_json({"status": "skipped",
@@ -1152,17 +1651,23 @@ class Handler(BaseHTTPRequestHandler):
                                        "file": public_rec(new_rec)})
             if action == "move" and method == "POST":
                 dest = norm_folder(self.read_json().get("folder", ""))
+                if not self.rec_write_ok(rec) or not self.folder_write_ok(dest):
+                    return self.send_json({"error": "超出可写范围"}, 403)
                 if name_conflict(rec["name"], dest, exclude_id=file_id):
                     return self.send_json(
                         {"error": "目标已有同名文件：%s，不静默覆盖"
                                   % rec["name"]}, 409)
+                old_folder = rec["folder"]
                 rec["folder"] = dest
                 rec["updated_at"] = int(time.time())
+                self.log("移动", "%s：%s -> %s" % (rec["name"], old_folder or "/", dest or "/"))
                 save_meta()
-                return self.send_json({"ok": True, "file": public_rec(rec)})
+                return self.send_json({"ok": True, "file": public_rec(rec),
+                                       "from": old_folder})
             if action is None and method == "DELETE":  # 彻底删除
                 if os.path.exists(blob_path(file_id)):
                     os.remove(blob_path(file_id))
+                self.log("彻底删除", rec["name"])
                 del META["files"][file_id]
                 save_meta()
                 return self.send_json({"ok": True})
@@ -1174,6 +1679,11 @@ UI_HTML = r"""<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Muse 文件系统</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#2563eb">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon.svg">
+<meta name="mobile-web-app-capable" content="yes">
 <style>
 :root{--bg:#eef2f7;--card:#fff;--ink:#1f2733;--mut:#7a8699;--line:#e4eaf2;
 --blue:#2563eb;--blue2:#3b82f6;--soft:#e3ecfd;--shadow:0 6px 24px rgba(31,58,104,.10)}
@@ -1272,7 +1782,13 @@ max-height:46vh;overflow:auto}
 #toast{position:fixed;left:50%;bottom:84px;transform:translateX(-50%) translateY(16px);
 background:#1f2733;color:#fff;border-radius:999px;padding:10px 20px;font-size:14px;
 opacity:0;pointer-events:none;transition:.25s;z-index:9;box-shadow:var(--shadow)}
-#toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+#toast.show{opacity:1;transform:translateX(-50%) translateY(0);pointer-events:auto}
+#toast button{background:transparent;border:0;color:#93c5fd;font-weight:700;font-size:14px;cursor:pointer}
+mark{background:#fde68a;color:inherit;border-radius:3px;padding:0 1px}
+tr.selrow,div.selrow{outline:2px solid var(--blue2);outline-offset:-2px}
+.qrbox{background:#fff;padding:10px;border-radius:12px;display:inline-block}
+.qrbox svg{display:block}
+video,audio{width:100%;max-height:70vh;background:#000;border-radius:12px}
 /* 独立登录页：主视觉图 + 登录表单，未登录时整页显示 */
 #loginpage{position:fixed;inset:0;z-index:20;display:none;background:var(--bg);overflow:auto}
 #loginpage.show{display:block}
@@ -1307,9 +1823,19 @@ box-shadow:0 6px 18px rgba(37,99,235,.35)}
 <div class="toprow"><h1>Muse 文件系统</h1>
 <button id="themebtn" title="日夜模式切换">🌙 深色</button>
 <button id="sharesbtn">分享管理</button>
+<button id="logsbtn" style="display:none">操作日志</button>
 <button id="accountbtn">账号设置</button>
 <button id="logoutbtn">退出登录</button></div>
-<input id="search" placeholder="在云盘中搜索（按文件名）">
+<input id="search" placeholder="在云盘中搜索（文件名/拼音首字母/备注/标签，回车搜索）">
+<div class="toolbar" id="searchfilters" style="margin:8px 0 0">
+<label class="mut">大小 <select id="fsize"><option value="">不限</option>
+<option value="0-1048576">1 MB 以内</option><option value="1048576-104857600">1-100 MB</option>
+<option value="104857600-">100 MB 以上</option></select></label>
+<label class="mut">时间 <select id="ftime"><option value="">不限</option>
+<option value="1">最近 1 天</option><option value="7">最近 7 天</option>
+<option value="30">最近 30 天</option><option value="365">最近 1 年</option></select></label>
+<span class="mut">右键文件出菜单 · Ctrl+A 全选 · F2 重命名 · Delete 删除 · Ctrl+C/V 复制粘贴</span>
+</div>
 <nav id="nav">
 <button data-view="list" class="on">我的文件</button>
 <button data-view="recent">最近使用</button>
@@ -1403,8 +1929,10 @@ box-shadow:0 6px 18px rgba(37,99,235,.35)}
 <option value="0">永久</option><option value="1">1 天</option>
 <option value="7">7 天</option><option value="30">30 天</option></select></label>
 <label>提取密码（可空）<input id="sharepwd" placeholder="留空则无需密码"></label>
+<label>下载次数限制（0=不限）<input id="sharemax" type="number" min="0" value="0"></label>
 <div id="shareresult" style="display:none">
 <label>分享链接<input id="sharelink" readonly></label>
+<div id="shareqr" style="text-align:center;margin:10px 0"></div>
 <p class="mut" id="sharenote"></p></div>
 <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:14px">
 <button id="sharecancel">关闭</button>
@@ -1415,17 +1943,2362 @@ box-shadow:0 6px 18px rgba(37,99,235,.35)}
 <h3>分享管理</h3><div id="shareslist"></div>
 <div style="display:flex;justify-content:flex-end;margin-top:14px">
 <button onclick="document.getElementById('sharesdlg').close()">关闭</button></div></dialog>
+<dialog id="playerdlg" style="position:fixed;inset:0;margin:auto;height:fit-content;width:min(760px,94vw)">
+<h3 id="playername"></h3><div id="playerbox"></div>
+<div style="display:flex;justify-content:flex-end;margin-top:12px">
+<button onclick="closePlayer()">关闭</button></div></dialog>
+<dialog id="zipdlg" style="position:fixed;inset:0;margin:auto;height:fit-content;width:min(560px,94vw);max-height:86vh;overflow:auto">
+<h3 id="zipname"></h3><div id="ziplist"></div>
+<div style="display:flex;gap:10px;justify-content:flex-end;margin-top:14px">
+<button onclick="document.getElementById('zipdlg').close()">关闭</button>
+<button id="zipok" style="background:var(--blue);color:#fff;border:0;border-radius:10px;padding:9px 18px;font-weight:600">一键解压</button>
+</div></dialog>
+<dialog id="notedlg" style="position:fixed;inset:0;margin:auto;height:fit-content;width:min(420px,92vw)">
+<h3>备注 / 标签</h3>
+<label>备注<input id="noteinput" placeholder="备注文字，可搜索"></label>
+<label>标签（逗号分隔）<input id="taginput" placeholder="如 重要, 工作"></label>
+<div style="display:flex;gap:10px;justify-content:flex-end;margin-top:14px">
+<button onclick="document.getElementById('notedlg').close()">取消</button>
+<button id="noteok" style="background:var(--blue);color:#fff;border:0;border-radius:10px;padding:9px 18px;font-weight:600">保存</button>
+</div></dialog>
+<dialog id="fshdlg" style="position:fixed;inset:0;margin:auto;height:fit-content;width:min(460px,94vw);max-height:86vh;overflow:auto">
+<h3 id="fshname">共享文件夹</h3>
+<label>共享给子账号<select id="fshuser" style="width:100%;padding:10px 12px;margin-top:5px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)"></select></label>
+<label>权限<select id="fshmode" style="width:100%;padding:10px 12px;margin-top:5px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)">
+<option value="read">只读</option><option value="write">可读写</option></select></label>
+<div id="fshlist" style="margin-top:12px"></div>
+<div style="display:flex;gap:10px;justify-content:flex-end;margin-top:14px">
+<button onclick="document.getElementById('fshdlg').close()">关闭</button>
+<button id="fshok" style="background:var(--blue);color:#fff;border:0;border-radius:10px;padding:9px 18px;font-weight:600">共享</button>
+</div></dialog>
+<dialog id="logsdlg" style="position:fixed;inset:0;margin:auto;height:fit-content;width:min(680px,96vw);max-height:88vh;overflow:auto">
+<h3>操作日志</h3>
+<label class="mut">类型过滤 <select id="logtype"><option value="">全部</option>
+<option>登录</option><option>上传</option><option>下载</option><option>删除</option>
+<option>移动</option><option>分享</option><option>账号</option><option>子账号</option>
+<option>解压</option></select></label>
+<div id="logslist" style="margin-top:10px"></div>
+<div style="display:flex;justify-content:flex-end;margin-top:14px">
+<button onclick="document.getElementById('logsdlg').close()">关闭</button></div></dialog>
 <dialog id="accountdlg" style="position:fixed;inset:0;margin:auto;height:fit-content;width:min(380px,90vw)">
 <h3>账号设置</h3>
 <label>用户名<input id="accuser" autocomplete="username"></label>
 <label>当前密码<input id="acccur" type="password" autocomplete="current-password"></label>
 <label>新密码（至少 6 位）<input id="accnew" type="password" autocomplete="new-password"></label>
 <p class="mut">改后旧用户名密码失效，用新凭据登录；密码只存哈希。</p>
+<div id="usermgmt" style="display:none;border-top:1px solid var(--line);margin-top:14px;padding-top:10px">
+<h4 style="margin:6px 0">子账号管理（管理员）</h4>
+<div id="userslist"></div>
+<label>新子账号用户名<input id="newuser"></label>
+<label>新子账号密码（至少 6 位）<input id="newuserpass" type="password"></label>
+<button id="adduser" style="margin-top:10px">创建子账号</button>
+<p class="mut">子账号有独立根文件夹，只能看自己的；被共享的文件夹另行可见。</p>
+</div>
 <div style="display:flex;gap:10px;justify-content:flex-end">
 <button id="acclogout" style="margin-right:auto">退出登录</button>
 <button id="acccancel">取消</button>
 <button id="accok" style="background:var(--blue);color:#fff;border:0;border-radius:10px;padding:9px 18px;font-weight:600">保存</button>
 </div></dialog>
+<script>
+//---------------------------------------------------------------------
+//
+// QR Code Generator for JavaScript
+//
+// Copyright (c) 2009 Kazuhiko Arase
+//
+// URL: http://www.d-project.com/
+//
+// Licensed under the MIT license:
+//  http://www.opensource.org/licenses/mit-license.php
+//
+// The word 'QR Code' is registered trademark of
+// DENSO WAVE INCORPORATED
+//  http://www.denso-wave.com/qrcode/faqpatent-e.html
+//
+//---------------------------------------------------------------------
+
+var qrcode = function() {
+
+  //---------------------------------------------------------------------
+  // qrcode
+  //---------------------------------------------------------------------
+
+  /**
+   * qrcode
+   * @param typeNumber 1 to 40
+   * @param errorCorrectionLevel 'L','M','Q','H'
+   */
+  var qrcode = function(typeNumber, errorCorrectionLevel) {
+
+    var PAD0 = 0xEC;
+    var PAD1 = 0x11;
+
+    var _typeNumber = typeNumber;
+    var _errorCorrectionLevel = QRErrorCorrectionLevel[errorCorrectionLevel];
+    var _modules = null;
+    var _moduleCount = 0;
+    var _dataCache = null;
+    var _dataList = [];
+
+    var _this = {};
+
+    var makeImpl = function(test, maskPattern) {
+
+      _moduleCount = _typeNumber * 4 + 17;
+      _modules = function(moduleCount) {
+        var modules = new Array(moduleCount);
+        for (var row = 0; row < moduleCount; row += 1) {
+          modules[row] = new Array(moduleCount);
+          for (var col = 0; col < moduleCount; col += 1) {
+            modules[row][col] = null;
+          }
+        }
+        return modules;
+      }(_moduleCount);
+
+      setupPositionProbePattern(0, 0);
+      setupPositionProbePattern(_moduleCount - 7, 0);
+      setupPositionProbePattern(0, _moduleCount - 7);
+      setupPositionAdjustPattern();
+      setupTimingPattern();
+      setupTypeInfo(test, maskPattern);
+
+      if (_typeNumber >= 7) {
+        setupTypeNumber(test);
+      }
+
+      if (_dataCache == null) {
+        _dataCache = createData(_typeNumber, _errorCorrectionLevel, _dataList);
+      }
+
+      mapData(_dataCache, maskPattern);
+    };
+
+    var setupPositionProbePattern = function(row, col) {
+
+      for (var r = -1; r <= 7; r += 1) {
+
+        if (row + r <= -1 || _moduleCount <= row + r) continue;
+
+        for (var c = -1; c <= 7; c += 1) {
+
+          if (col + c <= -1 || _moduleCount <= col + c) continue;
+
+          if ( (0 <= r && r <= 6 && (c == 0 || c == 6) )
+              || (0 <= c && c <= 6 && (r == 0 || r == 6) )
+              || (2 <= r && r <= 4 && 2 <= c && c <= 4) ) {
+            _modules[row + r][col + c] = true;
+          } else {
+            _modules[row + r][col + c] = false;
+          }
+        }
+      }
+    };
+
+    var getBestMaskPattern = function() {
+
+      var minLostPoint = 0;
+      var pattern = 0;
+
+      for (var i = 0; i < 8; i += 1) {
+
+        makeImpl(true, i);
+
+        var lostPoint = QRUtil.getLostPoint(_this);
+
+        if (i == 0 || minLostPoint > lostPoint) {
+          minLostPoint = lostPoint;
+          pattern = i;
+        }
+      }
+
+      return pattern;
+    };
+
+    var setupTimingPattern = function() {
+
+      for (var r = 8; r < _moduleCount - 8; r += 1) {
+        if (_modules[r][6] != null) {
+          continue;
+        }
+        _modules[r][6] = (r % 2 == 0);
+      }
+
+      for (var c = 8; c < _moduleCount - 8; c += 1) {
+        if (_modules[6][c] != null) {
+          continue;
+        }
+        _modules[6][c] = (c % 2 == 0);
+      }
+    };
+
+    var setupPositionAdjustPattern = function() {
+
+      var pos = QRUtil.getPatternPosition(_typeNumber);
+
+      for (var i = 0; i < pos.length; i += 1) {
+
+        for (var j = 0; j < pos.length; j += 1) {
+
+          var row = pos[i];
+          var col = pos[j];
+
+          if (_modules[row][col] != null) {
+            continue;
+          }
+
+          for (var r = -2; r <= 2; r += 1) {
+
+            for (var c = -2; c <= 2; c += 1) {
+
+              if (r == -2 || r == 2 || c == -2 || c == 2
+                  || (r == 0 && c == 0) ) {
+                _modules[row + r][col + c] = true;
+              } else {
+                _modules[row + r][col + c] = false;
+              }
+            }
+          }
+        }
+      }
+    };
+
+    var setupTypeNumber = function(test) {
+
+      var bits = QRUtil.getBCHTypeNumber(_typeNumber);
+
+      for (var i = 0; i < 18; i += 1) {
+        var mod = (!test && ( (bits >> i) & 1) == 1);
+        _modules[Math.floor(i / 3)][i % 3 + _moduleCount - 8 - 3] = mod;
+      }
+
+      for (var i = 0; i < 18; i += 1) {
+        var mod = (!test && ( (bits >> i) & 1) == 1);
+        _modules[i % 3 + _moduleCount - 8 - 3][Math.floor(i / 3)] = mod;
+      }
+    };
+
+    var setupTypeInfo = function(test, maskPattern) {
+
+      var data = (_errorCorrectionLevel << 3) | maskPattern;
+      var bits = QRUtil.getBCHTypeInfo(data);
+
+      // vertical
+      for (var i = 0; i < 15; i += 1) {
+
+        var mod = (!test && ( (bits >> i) & 1) == 1);
+
+        if (i < 6) {
+          _modules[i][8] = mod;
+        } else if (i < 8) {
+          _modules[i + 1][8] = mod;
+        } else {
+          _modules[_moduleCount - 15 + i][8] = mod;
+        }
+      }
+
+      // horizontal
+      for (var i = 0; i < 15; i += 1) {
+
+        var mod = (!test && ( (bits >> i) & 1) == 1);
+
+        if (i < 8) {
+          _modules[8][_moduleCount - i - 1] = mod;
+        } else if (i < 9) {
+          _modules[8][15 - i - 1 + 1] = mod;
+        } else {
+          _modules[8][15 - i - 1] = mod;
+        }
+      }
+
+      // fixed module
+      _modules[_moduleCount - 8][8] = (!test);
+    };
+
+    var mapData = function(data, maskPattern) {
+
+      var inc = -1;
+      var row = _moduleCount - 1;
+      var bitIndex = 7;
+      var byteIndex = 0;
+      var maskFunc = QRUtil.getMaskFunction(maskPattern);
+
+      for (var col = _moduleCount - 1; col > 0; col -= 2) {
+
+        if (col == 6) col -= 1;
+
+        while (true) {
+
+          for (var c = 0; c < 2; c += 1) {
+
+            if (_modules[row][col - c] == null) {
+
+              var dark = false;
+
+              if (byteIndex < data.length) {
+                dark = ( ( (data[byteIndex] >>> bitIndex) & 1) == 1);
+              }
+
+              var mask = maskFunc(row, col - c);
+
+              if (mask) {
+                dark = !dark;
+              }
+
+              _modules[row][col - c] = dark;
+              bitIndex -= 1;
+
+              if (bitIndex == -1) {
+                byteIndex += 1;
+                bitIndex = 7;
+              }
+            }
+          }
+
+          row += inc;
+
+          if (row < 0 || _moduleCount <= row) {
+            row -= inc;
+            inc = -inc;
+            break;
+          }
+        }
+      }
+    };
+
+    var createBytes = function(buffer, rsBlocks) {
+
+      var offset = 0;
+
+      var maxDcCount = 0;
+      var maxEcCount = 0;
+
+      var dcdata = new Array(rsBlocks.length);
+      var ecdata = new Array(rsBlocks.length);
+
+      for (var r = 0; r < rsBlocks.length; r += 1) {
+
+        var dcCount = rsBlocks[r].dataCount;
+        var ecCount = rsBlocks[r].totalCount - dcCount;
+
+        maxDcCount = Math.max(maxDcCount, dcCount);
+        maxEcCount = Math.max(maxEcCount, ecCount);
+
+        dcdata[r] = new Array(dcCount);
+
+        for (var i = 0; i < dcdata[r].length; i += 1) {
+          dcdata[r][i] = 0xff & buffer.getBuffer()[i + offset];
+        }
+        offset += dcCount;
+
+        var rsPoly = QRUtil.getErrorCorrectPolynomial(ecCount);
+        var rawPoly = qrPolynomial(dcdata[r], rsPoly.getLength() - 1);
+
+        var modPoly = rawPoly.mod(rsPoly);
+        ecdata[r] = new Array(rsPoly.getLength() - 1);
+        for (var i = 0; i < ecdata[r].length; i += 1) {
+          var modIndex = i + modPoly.getLength() - ecdata[r].length;
+          ecdata[r][i] = (modIndex >= 0)? modPoly.getAt(modIndex) : 0;
+        }
+      }
+
+      var totalCodeCount = 0;
+      for (var i = 0; i < rsBlocks.length; i += 1) {
+        totalCodeCount += rsBlocks[i].totalCount;
+      }
+
+      var data = new Array(totalCodeCount);
+      var index = 0;
+
+      for (var i = 0; i < maxDcCount; i += 1) {
+        for (var r = 0; r < rsBlocks.length; r += 1) {
+          if (i < dcdata[r].length) {
+            data[index] = dcdata[r][i];
+            index += 1;
+          }
+        }
+      }
+
+      for (var i = 0; i < maxEcCount; i += 1) {
+        for (var r = 0; r < rsBlocks.length; r += 1) {
+          if (i < ecdata[r].length) {
+            data[index] = ecdata[r][i];
+            index += 1;
+          }
+        }
+      }
+
+      return data;
+    };
+
+    var createData = function(typeNumber, errorCorrectionLevel, dataList) {
+
+      var rsBlocks = QRRSBlock.getRSBlocks(typeNumber, errorCorrectionLevel);
+
+      var buffer = qrBitBuffer();
+
+      for (var i = 0; i < dataList.length; i += 1) {
+        var data = dataList[i];
+        buffer.put(data.getMode(), 4);
+        buffer.put(data.getLength(), QRUtil.getLengthInBits(data.getMode(), typeNumber) );
+        data.write(buffer);
+      }
+
+      // calc num max data.
+      var totalDataCount = 0;
+      for (var i = 0; i < rsBlocks.length; i += 1) {
+        totalDataCount += rsBlocks[i].dataCount;
+      }
+
+      if (buffer.getLengthInBits() > totalDataCount * 8) {
+        throw 'code length overflow. ('
+          + buffer.getLengthInBits()
+          + '>'
+          + totalDataCount * 8
+          + ')';
+      }
+
+      // end code
+      if (buffer.getLengthInBits() + 4 <= totalDataCount * 8) {
+        buffer.put(0, 4);
+      }
+
+      // padding
+      while (buffer.getLengthInBits() % 8 != 0) {
+        buffer.putBit(false);
+      }
+
+      // padding
+      while (true) {
+
+        if (buffer.getLengthInBits() >= totalDataCount * 8) {
+          break;
+        }
+        buffer.put(PAD0, 8);
+
+        if (buffer.getLengthInBits() >= totalDataCount * 8) {
+          break;
+        }
+        buffer.put(PAD1, 8);
+      }
+
+      return createBytes(buffer, rsBlocks);
+    };
+
+    _this.addData = function(data, mode) {
+
+      mode = mode || 'Byte';
+
+      var newData = null;
+
+      switch(mode) {
+      case 'Numeric' :
+        newData = qrNumber(data);
+        break;
+      case 'Alphanumeric' :
+        newData = qrAlphaNum(data);
+        break;
+      case 'Byte' :
+        newData = qr8BitByte(data);
+        break;
+      case 'Kanji' :
+        newData = qrKanji(data);
+        break;
+      default :
+        throw 'mode:' + mode;
+      }
+
+      _dataList.push(newData);
+      _dataCache = null;
+    };
+
+    _this.isDark = function(row, col) {
+      if (row < 0 || _moduleCount <= row || col < 0 || _moduleCount <= col) {
+        throw row + ',' + col;
+      }
+      return _modules[row][col];
+    };
+
+    _this.getModuleCount = function() {
+      return _moduleCount;
+    };
+
+    _this.make = function() {
+      if (_typeNumber < 1) {
+        var typeNumber = 1;
+
+        for (; typeNumber < 40; typeNumber++) {
+          var rsBlocks = QRRSBlock.getRSBlocks(typeNumber, _errorCorrectionLevel);
+          var buffer = qrBitBuffer();
+
+          for (var i = 0; i < _dataList.length; i++) {
+            var data = _dataList[i];
+            buffer.put(data.getMode(), 4);
+            buffer.put(data.getLength(), QRUtil.getLengthInBits(data.getMode(), typeNumber) );
+            data.write(buffer);
+          }
+
+          var totalDataCount = 0;
+          for (var i = 0; i < rsBlocks.length; i++) {
+            totalDataCount += rsBlocks[i].dataCount;
+          }
+
+          if (buffer.getLengthInBits() <= totalDataCount * 8) {
+            break;
+          }
+        }
+
+        _typeNumber = typeNumber;
+      }
+
+      makeImpl(false, getBestMaskPattern() );
+    };
+
+    _this.createTableTag = function(cellSize, margin) {
+
+      cellSize = cellSize || 2;
+      margin = (typeof margin == 'undefined')? cellSize * 4 : margin;
+
+      var qrHtml = '';
+
+      qrHtml += '<table style="';
+      qrHtml += ' border-width: 0px; border-style: none;';
+      qrHtml += ' border-collapse: collapse;';
+      qrHtml += ' padding: 0px; margin: ' + margin + 'px;';
+      qrHtml += '">';
+      qrHtml += '<tbody>';
+
+      for (var r = 0; r < _this.getModuleCount(); r += 1) {
+
+        qrHtml += '<tr>';
+
+        for (var c = 0; c < _this.getModuleCount(); c += 1) {
+          qrHtml += '<td style="';
+          qrHtml += ' border-width: 0px; border-style: none;';
+          qrHtml += ' border-collapse: collapse;';
+          qrHtml += ' padding: 0px; margin: 0px;';
+          qrHtml += ' width: ' + cellSize + 'px;';
+          qrHtml += ' height: ' + cellSize + 'px;';
+          qrHtml += ' background-color: ';
+          qrHtml += _this.isDark(r, c)? '#000000' : '#ffffff';
+          qrHtml += ';';
+          qrHtml += '"/>';
+        }
+
+        qrHtml += '</tr>';
+      }
+
+      qrHtml += '</tbody>';
+      qrHtml += '</table>';
+
+      return qrHtml;
+    };
+
+    _this.createSvgTag = function(cellSize, margin, alt, title) {
+
+      var opts = {};
+      if (typeof arguments[0] == 'object') {
+        // Called by options.
+        opts = arguments[0];
+        // overwrite cellSize and margin.
+        cellSize = opts.cellSize;
+        margin = opts.margin;
+        alt = opts.alt;
+        title = opts.title;
+      }
+
+      cellSize = cellSize || 2;
+      margin = (typeof margin == 'undefined')? cellSize * 4 : margin;
+
+      // Compose alt property surrogate
+      alt = (typeof alt === 'string') ? {text: alt} : alt || {};
+      alt.text = alt.text || null;
+      alt.id = (alt.text) ? alt.id || 'qrcode-description' : null;
+
+      // Compose title property surrogate
+      title = (typeof title === 'string') ? {text: title} : title || {};
+      title.text = title.text || null;
+      title.id = (title.text) ? title.id || 'qrcode-title' : null;
+
+      var size = _this.getModuleCount() * cellSize + margin * 2;
+      var c, mc, r, mr, qrSvg='', rect;
+
+      rect = 'l' + cellSize + ',0 0,' + cellSize +
+        ' -' + cellSize + ',0 0,-' + cellSize + 'z ';
+
+      qrSvg += '<svg version="1.1" xmlns="http://www.w3.org/2000/svg"';
+      qrSvg += !opts.scalable ? ' width="' + size + 'px" height="' + size + 'px"' : '';
+      qrSvg += ' viewBox="0 0 ' + size + ' ' + size + '" ';
+      qrSvg += ' preserveAspectRatio="xMinYMin meet"';
+      qrSvg += (title.text || alt.text) ? ' role="img" aria-labelledby="' +
+          escapeXml([title.id, alt.id].join(' ').trim() ) + '"' : '';
+      qrSvg += '>';
+      qrSvg += (title.text) ? '<title id="' + escapeXml(title.id) + '">' +
+          escapeXml(title.text) + '</title>' : '';
+      qrSvg += (alt.text) ? '<description id="' + escapeXml(alt.id) + '">' +
+          escapeXml(alt.text) + '</description>' : '';
+      qrSvg += '<rect width="100%" height="100%" fill="white" cx="0" cy="0"/>';
+      qrSvg += '<path d="';
+
+      for (r = 0; r < _this.getModuleCount(); r += 1) {
+        mr = r * cellSize + margin;
+        for (c = 0; c < _this.getModuleCount(); c += 1) {
+          if (_this.isDark(r, c) ) {
+            mc = c*cellSize+margin;
+            qrSvg += 'M' + mc + ',' + mr + rect;
+          }
+        }
+      }
+
+      qrSvg += '" stroke="transparent" fill="black"/>';
+      qrSvg += '</svg>';
+
+      return qrSvg;
+    };
+
+    _this.createDataURL = function(cellSize, margin) {
+
+      cellSize = cellSize || 2;
+      margin = (typeof margin == 'undefined')? cellSize * 4 : margin;
+
+      var size = _this.getModuleCount() * cellSize + margin * 2;
+      var min = margin;
+      var max = size - margin;
+
+      return createDataURL(size, size, function(x, y) {
+        if (min <= x && x < max && min <= y && y < max) {
+          var c = Math.floor( (x - min) / cellSize);
+          var r = Math.floor( (y - min) / cellSize);
+          return _this.isDark(r, c)? 0 : 1;
+        } else {
+          return 1;
+        }
+      } );
+    };
+
+    _this.createImgTag = function(cellSize, margin, alt) {
+
+      cellSize = cellSize || 2;
+      margin = (typeof margin == 'undefined')? cellSize * 4 : margin;
+
+      var size = _this.getModuleCount() * cellSize + margin * 2;
+
+      var img = '';
+      img += '<img';
+      img += '\u0020src="';
+      img += _this.createDataURL(cellSize, margin);
+      img += '"';
+      img += '\u0020width="';
+      img += size;
+      img += '"';
+      img += '\u0020height="';
+      img += size;
+      img += '"';
+      if (alt) {
+        img += '\u0020alt="';
+        img += escapeXml(alt);
+        img += '"';
+      }
+      img += '/>';
+
+      return img;
+    };
+
+    var escapeXml = function(s) {
+      var escaped = '';
+      for (var i = 0; i < s.length; i += 1) {
+        var c = s.charAt(i);
+        switch(c) {
+        case '<': escaped += '&lt;'; break;
+        case '>': escaped += '&gt;'; break;
+        case '&': escaped += '&amp;'; break;
+        case '"': escaped += '&quot;'; break;
+        default : escaped += c; break;
+        }
+      }
+      return escaped;
+    };
+
+    var _createHalfASCII = function(margin) {
+      var cellSize = 1;
+      margin = (typeof margin == 'undefined')? cellSize * 2 : margin;
+
+      var size = _this.getModuleCount() * cellSize + margin * 2;
+      var min = margin;
+      var max = size - margin;
+
+      var y, x, r1, r2, p;
+
+      var blocks = {
+        '██': '█',
+        '█ ': '▀',
+        ' █': '▄',
+        '  ': ' '
+      };
+
+      var blocksLastLineNoMargin = {
+        '██': '▀',
+        '█ ': '▀',
+        ' █': ' ',
+        '  ': ' '
+      };
+
+      var ascii = '';
+      for (y = 0; y < size; y += 2) {
+        r1 = Math.floor((y - min) / cellSize);
+        r2 = Math.floor((y + 1 - min) / cellSize);
+        for (x = 0; x < size; x += 1) {
+          p = '█';
+
+          if (min <= x && x < max && min <= y && y < max && _this.isDark(r1, Math.floor((x - min) / cellSize))) {
+            p = ' ';
+          }
+
+          if (min <= x && x < max && min <= y+1 && y+1 < max && _this.isDark(r2, Math.floor((x - min) / cellSize))) {
+            p += ' ';
+          }
+          else {
+            p += '█';
+          }
+
+          // Output 2 characters per pixel, to create full square. 1 character per pixels gives only half width of square.
+          ascii += (margin < 1 && y+1 >= max) ? blocksLastLineNoMargin[p] : blocks[p];
+        }
+
+        ascii += '\n';
+      }
+
+      if (size % 2 && margin > 0) {
+        return ascii.substring(0, ascii.length - size - 1) + Array(size+1).join('▀');
+      }
+
+      return ascii.substring(0, ascii.length-1);
+    };
+
+    _this.createASCII = function(cellSize, margin) {
+      cellSize = cellSize || 1;
+
+      if (cellSize < 2) {
+        return _createHalfASCII(margin);
+      }
+
+      cellSize -= 1;
+      margin = (typeof margin == 'undefined')? cellSize * 2 : margin;
+
+      var size = _this.getModuleCount() * cellSize + margin * 2;
+      var min = margin;
+      var max = size - margin;
+
+      var y, x, r, p;
+
+      var white = Array(cellSize+1).join('██');
+      var black = Array(cellSize+1).join('  ');
+
+      var ascii = '';
+      var line = '';
+      for (y = 0; y < size; y += 1) {
+        r = Math.floor( (y - min) / cellSize);
+        line = '';
+        for (x = 0; x < size; x += 1) {
+          p = 1;
+
+          if (min <= x && x < max && min <= y && y < max && _this.isDark(r, Math.floor((x - min) / cellSize))) {
+            p = 0;
+          }
+
+          // Output 2 characters per pixel, to create full square. 1 character per pixels gives only half width of square.
+          line += p ? white : black;
+        }
+
+        for (r = 0; r < cellSize; r += 1) {
+          ascii += line + '\n';
+        }
+      }
+
+      return ascii.substring(0, ascii.length-1);
+    };
+
+    _this.renderTo2dContext = function(context, cellSize) {
+      cellSize = cellSize || 2;
+      var length = _this.getModuleCount();
+      for (var row = 0; row < length; row++) {
+        for (var col = 0; col < length; col++) {
+          context.fillStyle = _this.isDark(row, col) ? 'black' : 'white';
+          context.fillRect(col * cellSize, row * cellSize, cellSize, cellSize);
+        }
+      }
+    }
+
+    return _this;
+  };
+
+  //---------------------------------------------------------------------
+  // qrcode.stringToBytes
+  //---------------------------------------------------------------------
+
+  qrcode.stringToBytesFuncs = {
+    'default' : function(s) {
+      var bytes = [];
+      for (var i = 0; i < s.length; i += 1) {
+        var c = s.charCodeAt(i);
+        bytes.push(c & 0xff);
+      }
+      return bytes;
+    }
+  };
+
+  qrcode.stringToBytes = qrcode.stringToBytesFuncs['default'];
+
+  //---------------------------------------------------------------------
+  // qrcode.createStringToBytes
+  //---------------------------------------------------------------------
+
+  /**
+   * @param unicodeData base64 string of byte array.
+   * [16bit Unicode],[16bit Bytes], ...
+   * @param numChars
+   */
+  qrcode.createStringToBytes = function(unicodeData, numChars) {
+
+    // create conversion map.
+
+    var unicodeMap = function() {
+
+      var bin = base64DecodeInputStream(unicodeData);
+      var read = function() {
+        var b = bin.read();
+        if (b == -1) throw 'eof';
+        return b;
+      };
+
+      var count = 0;
+      var unicodeMap = {};
+      while (true) {
+        var b0 = bin.read();
+        if (b0 == -1) break;
+        var b1 = read();
+        var b2 = read();
+        var b3 = read();
+        var k = String.fromCharCode( (b0 << 8) | b1);
+        var v = (b2 << 8) | b3;
+        unicodeMap[k] = v;
+        count += 1;
+      }
+      if (count != numChars) {
+        throw count + ' != ' + numChars;
+      }
+
+      return unicodeMap;
+    }();
+
+    var unknownChar = '?'.charCodeAt(0);
+
+    return function(s) {
+      var bytes = [];
+      for (var i = 0; i < s.length; i += 1) {
+        var c = s.charCodeAt(i);
+        if (c < 128) {
+          bytes.push(c);
+        } else {
+          var b = unicodeMap[s.charAt(i)];
+          if (typeof b == 'number') {
+            if ( (b & 0xff) == b) {
+              // 1byte
+              bytes.push(b);
+            } else {
+              // 2bytes
+              bytes.push(b >>> 8);
+              bytes.push(b & 0xff);
+            }
+          } else {
+            bytes.push(unknownChar);
+          }
+        }
+      }
+      return bytes;
+    };
+  };
+
+  //---------------------------------------------------------------------
+  // QRMode
+  //---------------------------------------------------------------------
+
+  var QRMode = {
+    MODE_NUMBER :    1 << 0,
+    MODE_ALPHA_NUM : 1 << 1,
+    MODE_8BIT_BYTE : 1 << 2,
+    MODE_KANJI :     1 << 3
+  };
+
+  //---------------------------------------------------------------------
+  // QRErrorCorrectionLevel
+  //---------------------------------------------------------------------
+
+  var QRErrorCorrectionLevel = {
+    L : 1,
+    M : 0,
+    Q : 3,
+    H : 2
+  };
+
+  //---------------------------------------------------------------------
+  // QRMaskPattern
+  //---------------------------------------------------------------------
+
+  var QRMaskPattern = {
+    PATTERN000 : 0,
+    PATTERN001 : 1,
+    PATTERN010 : 2,
+    PATTERN011 : 3,
+    PATTERN100 : 4,
+    PATTERN101 : 5,
+    PATTERN110 : 6,
+    PATTERN111 : 7
+  };
+
+  //---------------------------------------------------------------------
+  // QRUtil
+  //---------------------------------------------------------------------
+
+  var QRUtil = function() {
+
+    var PATTERN_POSITION_TABLE = [
+      [],
+      [6, 18],
+      [6, 22],
+      [6, 26],
+      [6, 30],
+      [6, 34],
+      [6, 22, 38],
+      [6, 24, 42],
+      [6, 26, 46],
+      [6, 28, 50],
+      [6, 30, 54],
+      [6, 32, 58],
+      [6, 34, 62],
+      [6, 26, 46, 66],
+      [6, 26, 48, 70],
+      [6, 26, 50, 74],
+      [6, 30, 54, 78],
+      [6, 30, 56, 82],
+      [6, 30, 58, 86],
+      [6, 34, 62, 90],
+      [6, 28, 50, 72, 94],
+      [6, 26, 50, 74, 98],
+      [6, 30, 54, 78, 102],
+      [6, 28, 54, 80, 106],
+      [6, 32, 58, 84, 110],
+      [6, 30, 58, 86, 114],
+      [6, 34, 62, 90, 118],
+      [6, 26, 50, 74, 98, 122],
+      [6, 30, 54, 78, 102, 126],
+      [6, 26, 52, 78, 104, 130],
+      [6, 30, 56, 82, 108, 134],
+      [6, 34, 60, 86, 112, 138],
+      [6, 30, 58, 86, 114, 142],
+      [6, 34, 62, 90, 118, 146],
+      [6, 30, 54, 78, 102, 126, 150],
+      [6, 24, 50, 76, 102, 128, 154],
+      [6, 28, 54, 80, 106, 132, 158],
+      [6, 32, 58, 84, 110, 136, 162],
+      [6, 26, 54, 82, 110, 138, 166],
+      [6, 30, 58, 86, 114, 142, 170]
+    ];
+    var G15 = (1 << 10) | (1 << 8) | (1 << 5) | (1 << 4) | (1 << 2) | (1 << 1) | (1 << 0);
+    var G18 = (1 << 12) | (1 << 11) | (1 << 10) | (1 << 9) | (1 << 8) | (1 << 5) | (1 << 2) | (1 << 0);
+    var G15_MASK = (1 << 14) | (1 << 12) | (1 << 10) | (1 << 4) | (1 << 1);
+
+    var _this = {};
+
+    var getBCHDigit = function(data) {
+      var digit = 0;
+      while (data != 0) {
+        digit += 1;
+        data >>>= 1;
+      }
+      return digit;
+    };
+
+    _this.getBCHTypeInfo = function(data) {
+      var d = data << 10;
+      while (getBCHDigit(d) - getBCHDigit(G15) >= 0) {
+        d ^= (G15 << (getBCHDigit(d) - getBCHDigit(G15) ) );
+      }
+      return ( (data << 10) | d) ^ G15_MASK;
+    };
+
+    _this.getBCHTypeNumber = function(data) {
+      var d = data << 12;
+      while (getBCHDigit(d) - getBCHDigit(G18) >= 0) {
+        d ^= (G18 << (getBCHDigit(d) - getBCHDigit(G18) ) );
+      }
+      return (data << 12) | d;
+    };
+
+    _this.getPatternPosition = function(typeNumber) {
+      return PATTERN_POSITION_TABLE[typeNumber - 1];
+    };
+
+    _this.getMaskFunction = function(maskPattern) {
+
+      switch (maskPattern) {
+
+      case QRMaskPattern.PATTERN000 :
+        return function(i, j) { return (i + j) % 2 == 0; };
+      case QRMaskPattern.PATTERN001 :
+        return function(i, j) { return i % 2 == 0; };
+      case QRMaskPattern.PATTERN010 :
+        return function(i, j) { return j % 3 == 0; };
+      case QRMaskPattern.PATTERN011 :
+        return function(i, j) { return (i + j) % 3 == 0; };
+      case QRMaskPattern.PATTERN100 :
+        return function(i, j) { return (Math.floor(i / 2) + Math.floor(j / 3) ) % 2 == 0; };
+      case QRMaskPattern.PATTERN101 :
+        return function(i, j) { return (i * j) % 2 + (i * j) % 3 == 0; };
+      case QRMaskPattern.PATTERN110 :
+        return function(i, j) { return ( (i * j) % 2 + (i * j) % 3) % 2 == 0; };
+      case QRMaskPattern.PATTERN111 :
+        return function(i, j) { return ( (i * j) % 3 + (i + j) % 2) % 2 == 0; };
+
+      default :
+        throw 'bad maskPattern:' + maskPattern;
+      }
+    };
+
+    _this.getErrorCorrectPolynomial = function(errorCorrectLength) {
+      var a = qrPolynomial([1], 0);
+      for (var i = 0; i < errorCorrectLength; i += 1) {
+        a = a.multiply(qrPolynomial([1, QRMath.gexp(i)], 0) );
+      }
+      return a;
+    };
+
+    _this.getLengthInBits = function(mode, type) {
+
+      if (1 <= type && type < 10) {
+
+        // 1 - 9
+
+        switch(mode) {
+        case QRMode.MODE_NUMBER    : return 10;
+        case QRMode.MODE_ALPHA_NUM : return 9;
+        case QRMode.MODE_8BIT_BYTE : return 8;
+        case QRMode.MODE_KANJI     : return 8;
+        default :
+          throw 'mode:' + mode;
+        }
+
+      } else if (type < 27) {
+
+        // 10 - 26
+
+        switch(mode) {
+        case QRMode.MODE_NUMBER    : return 12;
+        case QRMode.MODE_ALPHA_NUM : return 11;
+        case QRMode.MODE_8BIT_BYTE : return 16;
+        case QRMode.MODE_KANJI     : return 10;
+        default :
+          throw 'mode:' + mode;
+        }
+
+      } else if (type < 41) {
+
+        // 27 - 40
+
+        switch(mode) {
+        case QRMode.MODE_NUMBER    : return 14;
+        case QRMode.MODE_ALPHA_NUM : return 13;
+        case QRMode.MODE_8BIT_BYTE : return 16;
+        case QRMode.MODE_KANJI     : return 12;
+        default :
+          throw 'mode:' + mode;
+        }
+
+      } else {
+        throw 'type:' + type;
+      }
+    };
+
+    _this.getLostPoint = function(qrcode) {
+
+      var moduleCount = qrcode.getModuleCount();
+
+      var lostPoint = 0;
+
+      // LEVEL1
+
+      for (var row = 0; row < moduleCount; row += 1) {
+        for (var col = 0; col < moduleCount; col += 1) {
+
+          var sameCount = 0;
+          var dark = qrcode.isDark(row, col);
+
+          for (var r = -1; r <= 1; r += 1) {
+
+            if (row + r < 0 || moduleCount <= row + r) {
+              continue;
+            }
+
+            for (var c = -1; c <= 1; c += 1) {
+
+              if (col + c < 0 || moduleCount <= col + c) {
+                continue;
+              }
+
+              if (r == 0 && c == 0) {
+                continue;
+              }
+
+              if (dark == qrcode.isDark(row + r, col + c) ) {
+                sameCount += 1;
+              }
+            }
+          }
+
+          if (sameCount > 5) {
+            lostPoint += (3 + sameCount - 5);
+          }
+        }
+      };
+
+      // LEVEL2
+
+      for (var row = 0; row < moduleCount - 1; row += 1) {
+        for (var col = 0; col < moduleCount - 1; col += 1) {
+          var count = 0;
+          if (qrcode.isDark(row, col) ) count += 1;
+          if (qrcode.isDark(row + 1, col) ) count += 1;
+          if (qrcode.isDark(row, col + 1) ) count += 1;
+          if (qrcode.isDark(row + 1, col + 1) ) count += 1;
+          if (count == 0 || count == 4) {
+            lostPoint += 3;
+          }
+        }
+      }
+
+      // LEVEL3
+
+      for (var row = 0; row < moduleCount; row += 1) {
+        for (var col = 0; col < moduleCount - 6; col += 1) {
+          if (qrcode.isDark(row, col)
+              && !qrcode.isDark(row, col + 1)
+              &&  qrcode.isDark(row, col + 2)
+              &&  qrcode.isDark(row, col + 3)
+              &&  qrcode.isDark(row, col + 4)
+              && !qrcode.isDark(row, col + 5)
+              &&  qrcode.isDark(row, col + 6) ) {
+            lostPoint += 40;
+          }
+        }
+      }
+
+      for (var col = 0; col < moduleCount; col += 1) {
+        for (var row = 0; row < moduleCount - 6; row += 1) {
+          if (qrcode.isDark(row, col)
+              && !qrcode.isDark(row + 1, col)
+              &&  qrcode.isDark(row + 2, col)
+              &&  qrcode.isDark(row + 3, col)
+              &&  qrcode.isDark(row + 4, col)
+              && !qrcode.isDark(row + 5, col)
+              &&  qrcode.isDark(row + 6, col) ) {
+            lostPoint += 40;
+          }
+        }
+      }
+
+      // LEVEL4
+
+      var darkCount = 0;
+
+      for (var col = 0; col < moduleCount; col += 1) {
+        for (var row = 0; row < moduleCount; row += 1) {
+          if (qrcode.isDark(row, col) ) {
+            darkCount += 1;
+          }
+        }
+      }
+
+      var ratio = Math.abs(100 * darkCount / moduleCount / moduleCount - 50) / 5;
+      lostPoint += ratio * 10;
+
+      return lostPoint;
+    };
+
+    return _this;
+  }();
+
+  //---------------------------------------------------------------------
+  // QRMath
+  //---------------------------------------------------------------------
+
+  var QRMath = function() {
+
+    var EXP_TABLE = new Array(256);
+    var LOG_TABLE = new Array(256);
+
+    // initialize tables
+    for (var i = 0; i < 8; i += 1) {
+      EXP_TABLE[i] = 1 << i;
+    }
+    for (var i = 8; i < 256; i += 1) {
+      EXP_TABLE[i] = EXP_TABLE[i - 4]
+        ^ EXP_TABLE[i - 5]
+        ^ EXP_TABLE[i - 6]
+        ^ EXP_TABLE[i - 8];
+    }
+    for (var i = 0; i < 255; i += 1) {
+      LOG_TABLE[EXP_TABLE[i] ] = i;
+    }
+
+    var _this = {};
+
+    _this.glog = function(n) {
+
+      if (n < 1) {
+        throw 'glog(' + n + ')';
+      }
+
+      return LOG_TABLE[n];
+    };
+
+    _this.gexp = function(n) {
+
+      while (n < 0) {
+        n += 255;
+      }
+
+      while (n >= 256) {
+        n -= 255;
+      }
+
+      return EXP_TABLE[n];
+    };
+
+    return _this;
+  }();
+
+  //---------------------------------------------------------------------
+  // qrPolynomial
+  //---------------------------------------------------------------------
+
+  function qrPolynomial(num, shift) {
+
+    if (typeof num.length == 'undefined') {
+      throw num.length + '/' + shift;
+    }
+
+    var _num = function() {
+      var offset = 0;
+      while (offset < num.length && num[offset] == 0) {
+        offset += 1;
+      }
+      var _num = new Array(num.length - offset + shift);
+      for (var i = 0; i < num.length - offset; i += 1) {
+        _num[i] = num[i + offset];
+      }
+      return _num;
+    }();
+
+    var _this = {};
+
+    _this.getAt = function(index) {
+      return _num[index];
+    };
+
+    _this.getLength = function() {
+      return _num.length;
+    };
+
+    _this.multiply = function(e) {
+
+      var num = new Array(_this.getLength() + e.getLength() - 1);
+
+      for (var i = 0; i < _this.getLength(); i += 1) {
+        for (var j = 0; j < e.getLength(); j += 1) {
+          num[i + j] ^= QRMath.gexp(QRMath.glog(_this.getAt(i) ) + QRMath.glog(e.getAt(j) ) );
+        }
+      }
+
+      return qrPolynomial(num, 0);
+    };
+
+    _this.mod = function(e) {
+
+      if (_this.getLength() - e.getLength() < 0) {
+        return _this;
+      }
+
+      var ratio = QRMath.glog(_this.getAt(0) ) - QRMath.glog(e.getAt(0) );
+
+      var num = new Array(_this.getLength() );
+      for (var i = 0; i < _this.getLength(); i += 1) {
+        num[i] = _this.getAt(i);
+      }
+
+      for (var i = 0; i < e.getLength(); i += 1) {
+        num[i] ^= QRMath.gexp(QRMath.glog(e.getAt(i) ) + ratio);
+      }
+
+      // recursive call
+      return qrPolynomial(num, 0).mod(e);
+    };
+
+    return _this;
+  };
+
+  //---------------------------------------------------------------------
+  // QRRSBlock
+  //---------------------------------------------------------------------
+
+  var QRRSBlock = function() {
+
+    var RS_BLOCK_TABLE = [
+
+      // L
+      // M
+      // Q
+      // H
+
+      // 1
+      [1, 26, 19],
+      [1, 26, 16],
+      [1, 26, 13],
+      [1, 26, 9],
+
+      // 2
+      [1, 44, 34],
+      [1, 44, 28],
+      [1, 44, 22],
+      [1, 44, 16],
+
+      // 3
+      [1, 70, 55],
+      [1, 70, 44],
+      [2, 35, 17],
+      [2, 35, 13],
+
+      // 4
+      [1, 100, 80],
+      [2, 50, 32],
+      [2, 50, 24],
+      [4, 25, 9],
+
+      // 5
+      [1, 134, 108],
+      [2, 67, 43],
+      [2, 33, 15, 2, 34, 16],
+      [2, 33, 11, 2, 34, 12],
+
+      // 6
+      [2, 86, 68],
+      [4, 43, 27],
+      [4, 43, 19],
+      [4, 43, 15],
+
+      // 7
+      [2, 98, 78],
+      [4, 49, 31],
+      [2, 32, 14, 4, 33, 15],
+      [4, 39, 13, 1, 40, 14],
+
+      // 8
+      [2, 121, 97],
+      [2, 60, 38, 2, 61, 39],
+      [4, 40, 18, 2, 41, 19],
+      [4, 40, 14, 2, 41, 15],
+
+      // 9
+      [2, 146, 116],
+      [3, 58, 36, 2, 59, 37],
+      [4, 36, 16, 4, 37, 17],
+      [4, 36, 12, 4, 37, 13],
+
+      // 10
+      [2, 86, 68, 2, 87, 69],
+      [4, 69, 43, 1, 70, 44],
+      [6, 43, 19, 2, 44, 20],
+      [6, 43, 15, 2, 44, 16],
+
+      // 11
+      [4, 101, 81],
+      [1, 80, 50, 4, 81, 51],
+      [4, 50, 22, 4, 51, 23],
+      [3, 36, 12, 8, 37, 13],
+
+      // 12
+      [2, 116, 92, 2, 117, 93],
+      [6, 58, 36, 2, 59, 37],
+      [4, 46, 20, 6, 47, 21],
+      [7, 42, 14, 4, 43, 15],
+
+      // 13
+      [4, 133, 107],
+      [8, 59, 37, 1, 60, 38],
+      [8, 44, 20, 4, 45, 21],
+      [12, 33, 11, 4, 34, 12],
+
+      // 14
+      [3, 145, 115, 1, 146, 116],
+      [4, 64, 40, 5, 65, 41],
+      [11, 36, 16, 5, 37, 17],
+      [11, 36, 12, 5, 37, 13],
+
+      // 15
+      [5, 109, 87, 1, 110, 88],
+      [5, 65, 41, 5, 66, 42],
+      [5, 54, 24, 7, 55, 25],
+      [11, 36, 12, 7, 37, 13],
+
+      // 16
+      [5, 122, 98, 1, 123, 99],
+      [7, 73, 45, 3, 74, 46],
+      [15, 43, 19, 2, 44, 20],
+      [3, 45, 15, 13, 46, 16],
+
+      // 17
+      [1, 135, 107, 5, 136, 108],
+      [10, 74, 46, 1, 75, 47],
+      [1, 50, 22, 15, 51, 23],
+      [2, 42, 14, 17, 43, 15],
+
+      // 18
+      [5, 150, 120, 1, 151, 121],
+      [9, 69, 43, 4, 70, 44],
+      [17, 50, 22, 1, 51, 23],
+      [2, 42, 14, 19, 43, 15],
+
+      // 19
+      [3, 141, 113, 4, 142, 114],
+      [3, 70, 44, 11, 71, 45],
+      [17, 47, 21, 4, 48, 22],
+      [9, 39, 13, 16, 40, 14],
+
+      // 20
+      [3, 135, 107, 5, 136, 108],
+      [3, 67, 41, 13, 68, 42],
+      [15, 54, 24, 5, 55, 25],
+      [15, 43, 15, 10, 44, 16],
+
+      // 21
+      [4, 144, 116, 4, 145, 117],
+      [17, 68, 42],
+      [17, 50, 22, 6, 51, 23],
+      [19, 46, 16, 6, 47, 17],
+
+      // 22
+      [2, 139, 111, 7, 140, 112],
+      [17, 74, 46],
+      [7, 54, 24, 16, 55, 25],
+      [34, 37, 13],
+
+      // 23
+      [4, 151, 121, 5, 152, 122],
+      [4, 75, 47, 14, 76, 48],
+      [11, 54, 24, 14, 55, 25],
+      [16, 45, 15, 14, 46, 16],
+
+      // 24
+      [6, 147, 117, 4, 148, 118],
+      [6, 73, 45, 14, 74, 46],
+      [11, 54, 24, 16, 55, 25],
+      [30, 46, 16, 2, 47, 17],
+
+      // 25
+      [8, 132, 106, 4, 133, 107],
+      [8, 75, 47, 13, 76, 48],
+      [7, 54, 24, 22, 55, 25],
+      [22, 45, 15, 13, 46, 16],
+
+      // 26
+      [10, 142, 114, 2, 143, 115],
+      [19, 74, 46, 4, 75, 47],
+      [28, 50, 22, 6, 51, 23],
+      [33, 46, 16, 4, 47, 17],
+
+      // 27
+      [8, 152, 122, 4, 153, 123],
+      [22, 73, 45, 3, 74, 46],
+      [8, 53, 23, 26, 54, 24],
+      [12, 45, 15, 28, 46, 16],
+
+      // 28
+      [3, 147, 117, 10, 148, 118],
+      [3, 73, 45, 23, 74, 46],
+      [4, 54, 24, 31, 55, 25],
+      [11, 45, 15, 31, 46, 16],
+
+      // 29
+      [7, 146, 116, 7, 147, 117],
+      [21, 73, 45, 7, 74, 46],
+      [1, 53, 23, 37, 54, 24],
+      [19, 45, 15, 26, 46, 16],
+
+      // 30
+      [5, 145, 115, 10, 146, 116],
+      [19, 75, 47, 10, 76, 48],
+      [15, 54, 24, 25, 55, 25],
+      [23, 45, 15, 25, 46, 16],
+
+      // 31
+      [13, 145, 115, 3, 146, 116],
+      [2, 74, 46, 29, 75, 47],
+      [42, 54, 24, 1, 55, 25],
+      [23, 45, 15, 28, 46, 16],
+
+      // 32
+      [17, 145, 115],
+      [10, 74, 46, 23, 75, 47],
+      [10, 54, 24, 35, 55, 25],
+      [19, 45, 15, 35, 46, 16],
+
+      // 33
+      [17, 145, 115, 1, 146, 116],
+      [14, 74, 46, 21, 75, 47],
+      [29, 54, 24, 19, 55, 25],
+      [11, 45, 15, 46, 46, 16],
+
+      // 34
+      [13, 145, 115, 6, 146, 116],
+      [14, 74, 46, 23, 75, 47],
+      [44, 54, 24, 7, 55, 25],
+      [59, 46, 16, 1, 47, 17],
+
+      // 35
+      [12, 151, 121, 7, 152, 122],
+      [12, 75, 47, 26, 76, 48],
+      [39, 54, 24, 14, 55, 25],
+      [22, 45, 15, 41, 46, 16],
+
+      // 36
+      [6, 151, 121, 14, 152, 122],
+      [6, 75, 47, 34, 76, 48],
+      [46, 54, 24, 10, 55, 25],
+      [2, 45, 15, 64, 46, 16],
+
+      // 37
+      [17, 152, 122, 4, 153, 123],
+      [29, 74, 46, 14, 75, 47],
+      [49, 54, 24, 10, 55, 25],
+      [24, 45, 15, 46, 46, 16],
+
+      // 38
+      [4, 152, 122, 18, 153, 123],
+      [13, 74, 46, 32, 75, 47],
+      [48, 54, 24, 14, 55, 25],
+      [42, 45, 15, 32, 46, 16],
+
+      // 39
+      [20, 147, 117, 4, 148, 118],
+      [40, 75, 47, 7, 76, 48],
+      [43, 54, 24, 22, 55, 25],
+      [10, 45, 15, 67, 46, 16],
+
+      // 40
+      [19, 148, 118, 6, 149, 119],
+      [18, 75, 47, 31, 76, 48],
+      [34, 54, 24, 34, 55, 25],
+      [20, 45, 15, 61, 46, 16]
+    ];
+
+    var qrRSBlock = function(totalCount, dataCount) {
+      var _this = {};
+      _this.totalCount = totalCount;
+      _this.dataCount = dataCount;
+      return _this;
+    };
+
+    var _this = {};
+
+    var getRsBlockTable = function(typeNumber, errorCorrectionLevel) {
+
+      switch(errorCorrectionLevel) {
+      case QRErrorCorrectionLevel.L :
+        return RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 0];
+      case QRErrorCorrectionLevel.M :
+        return RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 1];
+      case QRErrorCorrectionLevel.Q :
+        return RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 2];
+      case QRErrorCorrectionLevel.H :
+        return RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 3];
+      default :
+        return undefined;
+      }
+    };
+
+    _this.getRSBlocks = function(typeNumber, errorCorrectionLevel) {
+
+      var rsBlock = getRsBlockTable(typeNumber, errorCorrectionLevel);
+
+      if (typeof rsBlock == 'undefined') {
+        throw 'bad rs block @ typeNumber:' + typeNumber +
+            '/errorCorrectionLevel:' + errorCorrectionLevel;
+      }
+
+      var length = rsBlock.length / 3;
+
+      var list = [];
+
+      for (var i = 0; i < length; i += 1) {
+
+        var count = rsBlock[i * 3 + 0];
+        var totalCount = rsBlock[i * 3 + 1];
+        var dataCount = rsBlock[i * 3 + 2];
+
+        for (var j = 0; j < count; j += 1) {
+          list.push(qrRSBlock(totalCount, dataCount) );
+        }
+      }
+
+      return list;
+    };
+
+    return _this;
+  }();
+
+  //---------------------------------------------------------------------
+  // qrBitBuffer
+  //---------------------------------------------------------------------
+
+  var qrBitBuffer = function() {
+
+    var _buffer = [];
+    var _length = 0;
+
+    var _this = {};
+
+    _this.getBuffer = function() {
+      return _buffer;
+    };
+
+    _this.getAt = function(index) {
+      var bufIndex = Math.floor(index / 8);
+      return ( (_buffer[bufIndex] >>> (7 - index % 8) ) & 1) == 1;
+    };
+
+    _this.put = function(num, length) {
+      for (var i = 0; i < length; i += 1) {
+        _this.putBit( ( (num >>> (length - i - 1) ) & 1) == 1);
+      }
+    };
+
+    _this.getLengthInBits = function() {
+      return _length;
+    };
+
+    _this.putBit = function(bit) {
+
+      var bufIndex = Math.floor(_length / 8);
+      if (_buffer.length <= bufIndex) {
+        _buffer.push(0);
+      }
+
+      if (bit) {
+        _buffer[bufIndex] |= (0x80 >>> (_length % 8) );
+      }
+
+      _length += 1;
+    };
+
+    return _this;
+  };
+
+  //---------------------------------------------------------------------
+  // qrNumber
+  //---------------------------------------------------------------------
+
+  var qrNumber = function(data) {
+
+    var _mode = QRMode.MODE_NUMBER;
+    var _data = data;
+
+    var _this = {};
+
+    _this.getMode = function() {
+      return _mode;
+    };
+
+    _this.getLength = function(buffer) {
+      return _data.length;
+    };
+
+    _this.write = function(buffer) {
+
+      var data = _data;
+
+      var i = 0;
+
+      while (i + 2 < data.length) {
+        buffer.put(strToNum(data.substring(i, i + 3) ), 10);
+        i += 3;
+      }
+
+      if (i < data.length) {
+        if (data.length - i == 1) {
+          buffer.put(strToNum(data.substring(i, i + 1) ), 4);
+        } else if (data.length - i == 2) {
+          buffer.put(strToNum(data.substring(i, i + 2) ), 7);
+        }
+      }
+    };
+
+    var strToNum = function(s) {
+      var num = 0;
+      for (var i = 0; i < s.length; i += 1) {
+        num = num * 10 + chatToNum(s.charAt(i) );
+      }
+      return num;
+    };
+
+    var chatToNum = function(c) {
+      if ('0' <= c && c <= '9') {
+        return c.charCodeAt(0) - '0'.charCodeAt(0);
+      }
+      throw 'illegal char :' + c;
+    };
+
+    return _this;
+  };
+
+  //---------------------------------------------------------------------
+  // qrAlphaNum
+  //---------------------------------------------------------------------
+
+  var qrAlphaNum = function(data) {
+
+    var _mode = QRMode.MODE_ALPHA_NUM;
+    var _data = data;
+
+    var _this = {};
+
+    _this.getMode = function() {
+      return _mode;
+    };
+
+    _this.getLength = function(buffer) {
+      return _data.length;
+    };
+
+    _this.write = function(buffer) {
+
+      var s = _data;
+
+      var i = 0;
+
+      while (i + 1 < s.length) {
+        buffer.put(
+          getCode(s.charAt(i) ) * 45 +
+          getCode(s.charAt(i + 1) ), 11);
+        i += 2;
+      }
+
+      if (i < s.length) {
+        buffer.put(getCode(s.charAt(i) ), 6);
+      }
+    };
+
+    var getCode = function(c) {
+
+      if ('0' <= c && c <= '9') {
+        return c.charCodeAt(0) - '0'.charCodeAt(0);
+      } else if ('A' <= c && c <= 'Z') {
+        return c.charCodeAt(0) - 'A'.charCodeAt(0) + 10;
+      } else {
+        switch (c) {
+        case ' ' : return 36;
+        case '$' : return 37;
+        case '%' : return 38;
+        case '*' : return 39;
+        case '+' : return 40;
+        case '-' : return 41;
+        case '.' : return 42;
+        case '/' : return 43;
+        case ':' : return 44;
+        default :
+          throw 'illegal char :' + c;
+        }
+      }
+    };
+
+    return _this;
+  };
+
+  //---------------------------------------------------------------------
+  // qr8BitByte
+  //---------------------------------------------------------------------
+
+  var qr8BitByte = function(data) {
+
+    var _mode = QRMode.MODE_8BIT_BYTE;
+    var _data = data;
+    var _bytes = qrcode.stringToBytes(data);
+
+    var _this = {};
+
+    _this.getMode = function() {
+      return _mode;
+    };
+
+    _this.getLength = function(buffer) {
+      return _bytes.length;
+    };
+
+    _this.write = function(buffer) {
+      for (var i = 0; i < _bytes.length; i += 1) {
+        buffer.put(_bytes[i], 8);
+      }
+    };
+
+    return _this;
+  };
+
+  //---------------------------------------------------------------------
+  // qrKanji
+  //---------------------------------------------------------------------
+
+  var qrKanji = function(data) {
+
+    var _mode = QRMode.MODE_KANJI;
+    var _data = data;
+
+    var stringToBytes = qrcode.stringToBytesFuncs['SJIS'];
+    if (!stringToBytes) {
+      throw 'sjis not supported.';
+    }
+    !function(c, code) {
+      // self test for sjis support.
+      var test = stringToBytes(c);
+      if (test.length != 2 || ( (test[0] << 8) | test[1]) != code) {
+        throw 'sjis not supported.';
+      }
+    }('\u53cb', 0x9746);
+
+    var _bytes = stringToBytes(data);
+
+    var _this = {};
+
+    _this.getMode = function() {
+      return _mode;
+    };
+
+    _this.getLength = function(buffer) {
+      return ~~(_bytes.length / 2);
+    };
+
+    _this.write = function(buffer) {
+
+      var data = _bytes;
+
+      var i = 0;
+
+      while (i + 1 < data.length) {
+
+        var c = ( (0xff & data[i]) << 8) | (0xff & data[i + 1]);
+
+        if (0x8140 <= c && c <= 0x9FFC) {
+          c -= 0x8140;
+        } else if (0xE040 <= c && c <= 0xEBBF) {
+          c -= 0xC140;
+        } else {
+          throw 'illegal char at ' + (i + 1) + '/' + c;
+        }
+
+        c = ( (c >>> 8) & 0xff) * 0xC0 + (c & 0xff);
+
+        buffer.put(c, 13);
+
+        i += 2;
+      }
+
+      if (i < data.length) {
+        throw 'illegal char at ' + (i + 1);
+      }
+    };
+
+    return _this;
+  };
+
+  //=====================================================================
+  // GIF Support etc.
+  //
+
+  //---------------------------------------------------------------------
+  // byteArrayOutputStream
+  //---------------------------------------------------------------------
+
+  var byteArrayOutputStream = function() {
+
+    var _bytes = [];
+
+    var _this = {};
+
+    _this.writeByte = function(b) {
+      _bytes.push(b & 0xff);
+    };
+
+    _this.writeShort = function(i) {
+      _this.writeByte(i);
+      _this.writeByte(i >>> 8);
+    };
+
+    _this.writeBytes = function(b, off, len) {
+      off = off || 0;
+      len = len || b.length;
+      for (var i = 0; i < len; i += 1) {
+        _this.writeByte(b[i + off]);
+      }
+    };
+
+    _this.writeString = function(s) {
+      for (var i = 0; i < s.length; i += 1) {
+        _this.writeByte(s.charCodeAt(i) );
+      }
+    };
+
+    _this.toByteArray = function() {
+      return _bytes;
+    };
+
+    _this.toString = function() {
+      var s = '';
+      s += '[';
+      for (var i = 0; i < _bytes.length; i += 1) {
+        if (i > 0) {
+          s += ',';
+        }
+        s += _bytes[i];
+      }
+      s += ']';
+      return s;
+    };
+
+    return _this;
+  };
+
+  //---------------------------------------------------------------------
+  // base64EncodeOutputStream
+  //---------------------------------------------------------------------
+
+  var base64EncodeOutputStream = function() {
+
+    var _buffer = 0;
+    var _buflen = 0;
+    var _length = 0;
+    var _base64 = '';
+
+    var _this = {};
+
+    var writeEncoded = function(b) {
+      _base64 += String.fromCharCode(encode(b & 0x3f) );
+    };
+
+    var encode = function(n) {
+      if (n < 0) {
+        // error.
+      } else if (n < 26) {
+        return 0x41 + n;
+      } else if (n < 52) {
+        return 0x61 + (n - 26);
+      } else if (n < 62) {
+        return 0x30 + (n - 52);
+      } else if (n == 62) {
+        return 0x2b;
+      } else if (n == 63) {
+        return 0x2f;
+      }
+      throw 'n:' + n;
+    };
+
+    _this.writeByte = function(n) {
+
+      _buffer = (_buffer << 8) | (n & 0xff);
+      _buflen += 8;
+      _length += 1;
+
+      while (_buflen >= 6) {
+        writeEncoded(_buffer >>> (_buflen - 6) );
+        _buflen -= 6;
+      }
+    };
+
+    _this.flush = function() {
+
+      if (_buflen > 0) {
+        writeEncoded(_buffer << (6 - _buflen) );
+        _buffer = 0;
+        _buflen = 0;
+      }
+
+      if (_length % 3 != 0) {
+        // padding
+        var padlen = 3 - _length % 3;
+        for (var i = 0; i < padlen; i += 1) {
+          _base64 += '=';
+        }
+      }
+    };
+
+    _this.toString = function() {
+      return _base64;
+    };
+
+    return _this;
+  };
+
+  //---------------------------------------------------------------------
+  // base64DecodeInputStream
+  //---------------------------------------------------------------------
+
+  var base64DecodeInputStream = function(str) {
+
+    var _str = str;
+    var _pos = 0;
+    var _buffer = 0;
+    var _buflen = 0;
+
+    var _this = {};
+
+    _this.read = function() {
+
+      while (_buflen < 8) {
+
+        if (_pos >= _str.length) {
+          if (_buflen == 0) {
+            return -1;
+          }
+          throw 'unexpected end of file./' + _buflen;
+        }
+
+        var c = _str.charAt(_pos);
+        _pos += 1;
+
+        if (c == '=') {
+          _buflen = 0;
+          return -1;
+        } else if (c.match(/^\s$/) ) {
+          // ignore if whitespace.
+          continue;
+        }
+
+        _buffer = (_buffer << 6) | decode(c.charCodeAt(0) );
+        _buflen += 6;
+      }
+
+      var n = (_buffer >>> (_buflen - 8) ) & 0xff;
+      _buflen -= 8;
+      return n;
+    };
+
+    var decode = function(c) {
+      if (0x41 <= c && c <= 0x5a) {
+        return c - 0x41;
+      } else if (0x61 <= c && c <= 0x7a) {
+        return c - 0x61 + 26;
+      } else if (0x30 <= c && c <= 0x39) {
+        return c - 0x30 + 52;
+      } else if (c == 0x2b) {
+        return 62;
+      } else if (c == 0x2f) {
+        return 63;
+      } else {
+        throw 'c:' + c;
+      }
+    };
+
+    return _this;
+  };
+
+  //---------------------------------------------------------------------
+  // gifImage (B/W)
+  //---------------------------------------------------------------------
+
+  var gifImage = function(width, height) {
+
+    var _width = width;
+    var _height = height;
+    var _data = new Array(width * height);
+
+    var _this = {};
+
+    _this.setPixel = function(x, y, pixel) {
+      _data[y * _width + x] = pixel;
+    };
+
+    _this.write = function(out) {
+
+      //---------------------------------
+      // GIF Signature
+
+      out.writeString('GIF87a');
+
+      //---------------------------------
+      // Screen Descriptor
+
+      out.writeShort(_width);
+      out.writeShort(_height);
+
+      out.writeByte(0x80); // 2bit
+      out.writeByte(0);
+      out.writeByte(0);
+
+      //---------------------------------
+      // Global Color Map
+
+      // black
+      out.writeByte(0x00);
+      out.writeByte(0x00);
+      out.writeByte(0x00);
+
+      // white
+      out.writeByte(0xff);
+      out.writeByte(0xff);
+      out.writeByte(0xff);
+
+      //---------------------------------
+      // Image Descriptor
+
+      out.writeString(',');
+      out.writeShort(0);
+      out.writeShort(0);
+      out.writeShort(_width);
+      out.writeShort(_height);
+      out.writeByte(0);
+
+      //---------------------------------
+      // Local Color Map
+
+      //---------------------------------
+      // Raster Data
+
+      var lzwMinCodeSize = 2;
+      var raster = getLZWRaster(lzwMinCodeSize);
+
+      out.writeByte(lzwMinCodeSize);
+
+      var offset = 0;
+
+      while (raster.length - offset > 255) {
+        out.writeByte(255);
+        out.writeBytes(raster, offset, 255);
+        offset += 255;
+      }
+
+      out.writeByte(raster.length - offset);
+      out.writeBytes(raster, offset, raster.length - offset);
+      out.writeByte(0x00);
+
+      //---------------------------------
+      // GIF Terminator
+      out.writeString(';');
+    };
+
+    var bitOutputStream = function(out) {
+
+      var _out = out;
+      var _bitLength = 0;
+      var _bitBuffer = 0;
+
+      var _this = {};
+
+      _this.write = function(data, length) {
+
+        if ( (data >>> length) != 0) {
+          throw 'length over';
+        }
+
+        while (_bitLength + length >= 8) {
+          _out.writeByte(0xff & ( (data << _bitLength) | _bitBuffer) );
+          length -= (8 - _bitLength);
+          data >>>= (8 - _bitLength);
+          _bitBuffer = 0;
+          _bitLength = 0;
+        }
+
+        _bitBuffer = (data << _bitLength) | _bitBuffer;
+        _bitLength = _bitLength + length;
+      };
+
+      _this.flush = function() {
+        if (_bitLength > 0) {
+          _out.writeByte(_bitBuffer);
+        }
+      };
+
+      return _this;
+    };
+
+    var getLZWRaster = function(lzwMinCodeSize) {
+
+      var clearCode = 1 << lzwMinCodeSize;
+      var endCode = (1 << lzwMinCodeSize) + 1;
+      var bitLength = lzwMinCodeSize + 1;
+
+      // Setup LZWTable
+      var table = lzwTable();
+
+      for (var i = 0; i < clearCode; i += 1) {
+        table.add(String.fromCharCode(i) );
+      }
+      table.add(String.fromCharCode(clearCode) );
+      table.add(String.fromCharCode(endCode) );
+
+      var byteOut = byteArrayOutputStream();
+      var bitOut = bitOutputStream(byteOut);
+
+      // clear code
+      bitOut.write(clearCode, bitLength);
+
+      var dataIndex = 0;
+
+      var s = String.fromCharCode(_data[dataIndex]);
+      dataIndex += 1;
+
+      while (dataIndex < _data.length) {
+
+        var c = String.fromCharCode(_data[dataIndex]);
+        dataIndex += 1;
+
+        if (table.contains(s + c) ) {
+
+          s = s + c;
+
+        } else {
+
+          bitOut.write(table.indexOf(s), bitLength);
+
+          if (table.size() < 0xfff) {
+
+            if (table.size() == (1 << bitLength) ) {
+              bitLength += 1;
+            }
+
+            table.add(s + c);
+          }
+
+          s = c;
+        }
+      }
+
+      bitOut.write(table.indexOf(s), bitLength);
+
+      // end code
+      bitOut.write(endCode, bitLength);
+
+      bitOut.flush();
+
+      return byteOut.toByteArray();
+    };
+
+    var lzwTable = function() {
+
+      var _map = {};
+      var _size = 0;
+
+      var _this = {};
+
+      _this.add = function(key) {
+        if (_this.contains(key) ) {
+          throw 'dup key:' + key;
+        }
+        _map[key] = _size;
+        _size += 1;
+      };
+
+      _this.size = function() {
+        return _size;
+      };
+
+      _this.indexOf = function(key) {
+        return _map[key];
+      };
+
+      _this.contains = function(key) {
+        return typeof _map[key] != 'undefined';
+      };
+
+      return _this;
+    };
+
+    return _this;
+  };
+
+  var createDataURL = function(width, height, getPixel) {
+    var gif = gifImage(width, height);
+    for (var y = 0; y < height; y += 1) {
+      for (var x = 0; x < width; x += 1) {
+        gif.setPixel(x, y, getPixel(x, y) );
+      }
+    }
+
+    var b = byteArrayOutputStream();
+    gif.write(b);
+
+    var base64 = base64EncodeOutputStream();
+    var bytes = b.toByteArray();
+    for (var i = 0; i < bytes.length; i += 1) {
+      base64.writeByte(bytes[i]);
+    }
+    base64.flush();
+
+    return 'data:image/gif;base64,' + base64;
+  };
+
+  //---------------------------------------------------------------------
+  // returns qrcode function.
+
+  return qrcode;
+}();
+
+// multibyte support
+!function() {
+
+  qrcode.stringToBytesFuncs['UTF-8'] = function(s) {
+    // http://stackoverflow.com/questions/18729405/how-to-convert-utf8-string-to-byte-array
+    function toUTF8Array(str) {
+      var utf8 = [];
+      for (var i=0; i < str.length; i++) {
+        var charcode = str.charCodeAt(i);
+        if (charcode < 0x80) utf8.push(charcode);
+        else if (charcode < 0x800) {
+          utf8.push(0xc0 | (charcode >> 6),
+              0x80 | (charcode & 0x3f));
+        }
+        else if (charcode < 0xd800 || charcode >= 0xe000) {
+          utf8.push(0xe0 | (charcode >> 12),
+              0x80 | ((charcode>>6) & 0x3f),
+              0x80 | (charcode & 0x3f));
+        }
+        // surrogate pair
+        else {
+          i++;
+          // UTF-16 encodes 0x10000-0x10FFFF by
+          // subtracting 0x10000 and splitting the
+          // 20 bits of 0x0-0xFFFFF into two halves
+          charcode = 0x10000 + (((charcode & 0x3ff)<<10)
+            | (str.charCodeAt(i) & 0x3ff));
+          utf8.push(0xf0 | (charcode >>18),
+              0x80 | ((charcode>>12) & 0x3f),
+              0x80 | ((charcode>>6) & 0x3f),
+              0x80 | (charcode & 0x3f));
+        }
+      }
+      return utf8;
+    }
+    return toUTF8Array(s);
+  };
+
+}();
+
+(function (factory) {
+  if (typeof define === 'function' && define.amd) {
+      define([], factory);
+  } else if (typeof exports === 'object') {
+      module.exports = factory();
+  }
+}(function () {
+    return qrcode;
+}));
+
+</script>
 <script>
 // 日夜模式：记住选择，未选时跟随系统
 const themeBtns = document.querySelectorAll('#themebtn,.themebtn2');
@@ -1502,6 +4375,8 @@ document.getElementById('viewtoggle').addEventListener('click', () => {
 document.getElementById('search').addEventListener('keydown', e => {
   if (e.key === 'Enter') { view = 'search'; refresh(); }
 });
+['fsize', 'ftime'].forEach(id => document.getElementById(id)
+  .addEventListener('change', () => { view = 'search'; refresh(); }));
 function confirmBox(title, msg, okLabel) {
   return new Promise(resolve => {
     const dlg = document.getElementById('confirmdlg');
@@ -1518,10 +4393,14 @@ function confirmBox(title, msg, okLabel) {
     dlg.showModal();
   });
 }
-function toast(msg) {
+function toast(msg, undoFn) {
   const t = document.getElementById('toast');
-  t.textContent = msg; t.classList.add('show');
-  clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 3200);
+  t.innerHTML = esc(msg) + (undoFn ? ' <button id="undobtn">撤销</button>' : '');
+  t.classList.add('show');
+  clearTimeout(t._h);
+  t._h = setTimeout(() => t.classList.remove('show'), undoFn ? 8000 : 3200);
+  if (undoFn) document.getElementById('undobtn').onclick = async () => {
+    t.classList.remove('show'); await undoFn(); refresh(); };
 }
 function pickFiles() { document.getElementById('picker').click(); }
 function pickFolder() { document.getElementById('dirpicker').click(); }
@@ -1540,8 +4419,13 @@ async function refresh() {
     folders = d.folder_details; files = d.files;
   } else if (view === 'search') {
     const q = document.getElementById('search').value;
-    files = (await (await api('/api/search?q=' + encodeURIComponent(q)
-      + '&sort=' + sort)).json()).files;
+    let url = '/api/search?q=' + encodeURIComponent(q) + '&sort=' + sort;
+    const fs = document.getElementById('fsize').value;
+    if (fs) { const [a, b] = fs.split('-');
+      if (a) url += '&min_size=' + a; if (b) url += '&max_size=' + b; }
+    const ft = document.getElementById('ftime').value;
+    if (ft) url += '&after=' + Math.floor(Date.now() / 1000 - ft * 86400);
+    files = (await (await api(url)).json()).files;
   } else {
     files = (await (await api('/api/' + view + '?sort=' + sort)).json()).files;
   }
@@ -1567,20 +4451,25 @@ function fileMenu(id) {
   const f = menuFiles[id];
   if (view === 'trash') return showMenu(f.name,
     [['恢复', () => restoreF(id)], ['彻底删除', () => purge(id)]]);
-  showMenu(f.name, [
-    ['预览', () => preview(id)], ['下载', () => download(id, f.name)],
+  const items = [
+    ['预览/播放', () => preview(id)], ['下载', () => download(id, f.name)],
     ['外链分享', () => shareDialog('file', id, f.name)],
+    ['备注/标签', () => noteDialog(id, f)],
     ['详情', () => detail(id)],
     ['编辑文本', () => editText(id, f.name)],
     ['重命名', () => renameF(id, f.name)], ['移动', () => moveF(id)],
     ['复制', () => copyF(id)],
     [f.starred ? '取消星标' : '加星标', () => starF(id, f.starred ? 0 : 1)],
-    ['删除', () => trashFile(id, f.name)]]);
+    ['删除', () => trashFile(id, f.name)]];
+  if (extOf(f.name) === 'zip')
+    items.splice(2, 0, ['查看压缩包/解压', () => zipDialog(id, f.name)]);
+  showMenu(f.name, items);
 }
 function folderMenu(path, name, count) {
   showMenu('文件夹 ' + name, [
     ['打开', () => go(path)], ['打包下载', () => zipFolder(path, name)],
     ['外链分享', () => shareDialog('folder', path, name)],
+    ['共享给子账号', () => folderShareDialog(path, name)],
     ['重命名', () => renameFolder(path, name)],
     ['移动', () => moveFolder(path)],
     ['删除文件夹', () => deleteFolder(path, name, count)]]);
@@ -1590,11 +4479,18 @@ async function deleteFolder(path, name, count) {
   if (!await confirmBox('删除文件夹',
       `确定删除文件夹「${name}」${n}？文件将移入回收站，可恢复。`,
       '移入回收站')) return;
-  await api('/api/folders/delete', {method: 'POST',
+  const d = await (await api('/api/folders/delete', {method: 'POST',
     headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({path})});
+    body: JSON.stringify({path})})).json();
   if (folder === path || folder.startsWith(path + '/')) folder = '';
   refresh();
+  toast('文件夹已移入回收站', async () => {
+    await api('/api/folders', {method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({path})});
+    for (const id of d.trashed_ids || [])
+      await api(`/api/files/${id}/restore`, {method: 'POST'});
+  });
 }
 async function renameFolder(path, old) {
   const name = prompt('重命名文件夹', old); if (!name || name === old) return;
@@ -1652,6 +4548,21 @@ function renderFilters() {
   document.querySelectorAll('#filters button').forEach(b => b.onclick = () => {
     typeFilter = b.dataset.type; renderFilters(); render(lastFolders, lastFiles); });
 }
+function hi(name) {
+  if (view !== 'search') return esc(name);
+  const q = document.getElementById('search').value.trim();
+  if (!q) return esc(name);
+  const i = name.toLowerCase().indexOf(q.toLowerCase());
+  if (i < 0) return esc(name);
+  return esc(name.slice(0, i)) + '<mark>' + esc(name.slice(i, i + q.length))
+    + '</mark>' + esc(name.slice(i + q.length));
+}
+function noteLine(f) {
+  const bits = [];
+  if (f.note) bits.push('备注：' + f.note);
+  if (f.tags && f.tags.length) bits.push('标签：' + f.tags.join(' '));
+  return bits.length ? '<div class="mut">' + esc(bits.join(' · ')) + '</div>' : '';
+}
 function render(folders, files) {
   lastFolders = folders; lastFiles = files;
   if (typeFilter !== 'all') files = files.filter(f => typeOf(f.name) === typeFilter);
@@ -1665,23 +4576,23 @@ function render(folders, files) {
   }
   if (grid) {
     el.innerHTML = extra + '<div class="grid">'
-      + folders.map(f => `<div class="card"><span class="tile folder">📁</span><a onclick="go('${esc(f.path)}')">${esc(f.name)}</a>
+      + folders.map(f => `<div class="card" data-folder="${esc(f.path)}" data-fname="${esc(f.name)}" data-fcount="${f.file_count}"><span class="tile folder">📁</span><a onclick="go('${esc(f.path)}')">${esc(f.name)}</a>
           <div class="mut">${f.file_count} 个文件 · ${fmt(f.size)}</div>
           <button onclick="folderMenu('${esc(f.path)}','${esc(f.name)}',${f.file_count})">⋮</button></div>`).join('')
-      + files.map(f => `<div class="card"><input type="checkbox" class="sel" value="${f.id}" onchange="updateBatch()">
-          <div class="name">${tile(f.name)}${f.starred ? '★ ' : ''}${esc(f.name)}</div>
-          <div class="mut">${fmt(f.size)} · ${when(f.updated_at)}</div>${ops(f)}</div>`).join('')
+      + files.map(f => `<div class="card" data-file="${f.id}"><input type="checkbox" class="sel" value="${f.id}" onchange="updateBatch()">
+          <div class="name">${tile(f.name)}${f.starred ? '★ ' : ''}${hi(f.name)}</div>
+          <div class="mut">${fmt(f.size)} · ${when(f.updated_at)}</div>${noteLine(f)}${ops(f)}</div>`).join('')
       + '</div>';
     return;
   }
   el.innerHTML = extra + `<table><thead><tr>
     <th><input type="checkbox" onchange="toggleAll(this)"></th>
     <th>名称</th><th>大小</th><th>修改时间</th><th>操作</th></tr></thead><tbody>`
-    + folders.map(f => `<tr><td></td><td class="name"><span class="tile folder">📁</span><a onclick="go('${esc(f.path)}')">${esc(f.name)}</a>
+    + folders.map(f => `<tr data-folder="${esc(f.path)}" data-fname="${esc(f.name)}" data-fcount="${f.file_count}"><td></td><td class="name"><span class="tile folder">📁</span><a onclick="go('${esc(f.path)}')">${esc(f.name)}</a>
         <div class="mut">${f.file_count} 个文件</div></td><td>${fmt(f.size)}</td><td></td>
         <td><button onclick="folderMenu('${esc(f.path)}','${esc(f.name)}',${f.file_count})">⋮</button></td></tr>`).join('')
-    + files.map(f => `<tr><td><input type="checkbox" class="sel" value="${f.id}" onchange="updateBatch()"></td>
-        <td class="name">${tile(f.name)}${f.starred ? '★ ' : ''}${esc(f.name)}<div class="mut">${esc(f.folder || '/')}</div></td>
+    + files.map(f => `<tr data-file="${f.id}"><td><input type="checkbox" class="sel" value="${f.id}" onchange="updateBatch()"></td>
+        <td class="name">${tile(f.name)}${f.starred ? '★ ' : ''}${hi(f.name)}<div class="mut">${esc(f.folder || '/')}</div>${noteLine(f)}</td>
         <td>${fmt(f.size)}</td><td class="mut">${when(f.updated_at)}</td><td>${ops(f)}</td></tr>`).join('')
     + '</tbody></table>';
 }
@@ -1746,7 +4657,10 @@ async function batchTrash() {
   let ok = 0, fail = [];
   for (const id of ids) { try { await api(`/api/files/${id}/trash`, {method: 'POST'}); ok++; }
     catch (e) { fail.push(id); } }
-  alert(`删除完成：成功 ${ok}，失败 ${fail.length}`); refresh();
+  refresh();
+  toast(`已删除 ${ok} 个文件` + (fail.length ? `，失败 ${fail.length}` : ''),
+    async () => { for (const id of ids)
+      await api(`/api/files/${id}/restore`, {method: 'POST'}); });
 }
 async function batchStar() {
   for (const id of selected())
@@ -1772,6 +4686,8 @@ async function trashFile(id, name) {
   if (!await confirmBox('删除文件',
       `确定删除「${name}」？文件将移入回收站，可恢复。`, '移入回收站')) return;
   await api(`/api/files/${id}/trash`, {method: 'POST'}); refresh();
+  toast('已移入回收站', async () =>
+    api(`/api/files/${id}/restore`, {method: 'POST'}));
 }
 async function restoreF(id) {
   const d = await (await api(`/api/files/${id}/restore`, {method: 'POST'})).json();
@@ -1813,9 +4729,12 @@ async function renameF(id, old) {
 }
 async function moveF(id) {
   const dest = prompt('移动到文件夹（空=根目录）', folder); if (dest === null) return;
-  await api(`/api/files/${id}/move`, {method: 'POST',
-    headers: {'Content-Type': 'application/json'}, body: JSON.stringify({folder: dest})});
+  const d = await (await api(`/api/files/${id}/move`, {method: 'POST',
+    headers: {'Content-Type': 'application/json'}, body: JSON.stringify({folder: dest})})).json();
   refresh();
+  toast('已移动', async () => api(`/api/files/${id}/move`, {method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({folder: d.from || ''})}));
 }
 async function moveFolder(path) {
   const dest = prompt('把文件夹「' + path + '」移动到（空=根目录，不能移进自己子文件夹）', '');
@@ -1985,8 +4904,23 @@ async function zipFolder(path, name) {
     body: JSON.stringify({folder: path})}, name + '.zip');
 }
 async function preview(id) {
+  const f = menuFiles[id] || lastFiles.find(x => x.id === id) || {};
+  const e = extOf(f.name || '');
+  const url = `/api/files/${id}/preview?token=` + encodeURIComponent(token);
+  if (VIDEO_EXTS.includes(e) || AUDIO_EXTS.includes(e)) {
+    document.getElementById('playername').textContent = f.name || '播放';
+    document.getElementById('playerbox').innerHTML = VIDEO_EXTS.includes(e)
+      ? `<video controls autoplay src="${url}"></video>`
+      : `<audio controls autoplay src="${url}"></audio>`;
+    document.getElementById('playerdlg').showModal();
+    return;
+  }
   const r = await api(`/api/files/${id}/preview`);
   window.open(URL.createObjectURL(await r.blob()), '_blank');
+}
+function closePlayer() {
+  document.getElementById('playerbox').innerHTML = '';
+  document.getElementById('playerdlg').close();
 }
 async function zipSelected() {
   const ids = selected(); if (!ids.length) return alert('先勾选文件');
@@ -2114,13 +5048,57 @@ async function logout() {
 }
 document.getElementById('logoutbtn').onclick = logout;
 document.getElementById('acclogout').onclick = logout;
-document.getElementById('accountbtn').onclick = async () => {
+let isAdmin = false;
+async function loadAccount() {
   const d = await (await api('/api/account')).json();
+  isAdmin = !!d.is_admin;
+  document.getElementById('logsbtn').style.display = isAdmin ? '' : 'none';
+  if (!isAdmin && d.root && !folder) folder = d.root;
+  return d;
+}
+document.getElementById('accountbtn').onclick = async () => {
+  const d = await loadAccount();
   document.getElementById('accuser').value = d.username || 'admin';
+  document.getElementById('accuser').disabled = !isAdmin;
   document.getElementById('acccur').value = '';
   document.getElementById('accnew').value = '';
+  document.getElementById('usermgmt').style.display = isAdmin ? '' : 'none';
+  if (isAdmin) renderUsers();
   document.getElementById('accountdlg').showModal();
 };
+async function renderUsers() {
+  const d = await (await api('/api/users')).json();
+  document.getElementById('userslist').innerHTML = d.users.length
+    ? d.users.map(u => `<div style="border-top:1px solid var(--line);padding:8px 0">
+        <strong>${esc(u.username)}</strong>
+        <span class="mut">根文件夹 ${esc(u.root)}</span><br>
+        <button onclick="resetUser('${esc(u.username)}')">重置密码</button>
+        <button onclick="deleteUser('${esc(u.username)}')">删除子账号</button></div>`).join('')
+    : '<p class="mut">暂无子账号</p>';
+}
+document.getElementById('adduser').onclick = async () => {
+  await api('/api/users', {method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({username: document.getElementById('newuser').value.trim(),
+      password: document.getElementById('newuserpass').value})});
+  document.getElementById('newuser').value = '';
+  document.getElementById('newuserpass').value = '';
+  toast('子账号已创建'); renderUsers();
+};
+async function resetUser(name) {
+  const password = prompt('给子账号「' + name + '」设置新密码（至少 6 位）');
+  if (!password) return;
+  await api('/api/users/' + encodeURIComponent(name) + '/reset',
+    {method: 'POST', headers: {'Content-Type': 'application/json'},
+     body: JSON.stringify({password})});
+  toast('密码已重置，该子账号需重新登录');
+}
+async function deleteUser(name) {
+  if (!await confirmBox('删除子账号',
+      `确定删除子账号「${name}」？账号删除，其文件保留在原文件夹。`, '删除')) return;
+  await api('/api/users/' + encodeURIComponent(name), {method: 'DELETE'});
+  toast('子账号已删除'); renderUsers();
+}
 document.getElementById('acccancel').onclick = () =>
   document.getElementById('accountdlg').close();
 document.getElementById('accok').onclick = async () => {
@@ -2150,6 +5128,7 @@ document.getElementById('sharecancel').onclick = () =>
 document.getElementById('shareok').onclick = async () => {
   const body = {kind: shareTarget.kind,
     days: +document.getElementById('sharedays').value,
+    max_downloads: +document.getElementById('sharemax').value || 0,
     password: document.getElementById('sharepwd').value};
   if (shareTarget.kind === 'file') body.file_id = shareTarget.target;
   else body.folder = shareTarget.target;
@@ -2161,7 +5140,9 @@ document.getElementById('shareok').onclick = async () => {
   document.getElementById('sharenote').textContent =
     (d.share.expires_at ? '有效期至 ' + when(d.share.expires_at) : '永久有效')
     + (d.share.has_password ? ' · 需提取密码' : ' · 无需密码')
-    + ' · 打开无需登录';
+    + (d.share.max_downloads ? ` · 限下载 ${d.share.max_downloads} 次` : '')
+    + ' · 打开无需登录，扫码也可打开';
+  document.getElementById('shareqr').innerHTML = qrSvg(link);
   document.getElementById('shareresult').style.display = '';
   document.getElementById('sharecopy').style.display = '';
   document.getElementById('shareok').style.display = 'none';
@@ -2181,7 +5162,10 @@ async function showShares() {
       <div class="name">${s.kind === 'folder' ? '📁' : '📄'} ${esc(s.name)}
       ${s.valid ? '' : '<span class="badge">已失效：' + esc(s.invalid_reason || '') + '</span>'}</div>
       <div class="mut">${s.expires_at ? '有效期至 ' + when(s.expires_at) : '永久有效'}
-      · ${s.has_password ? '需提取密码' : '无需密码'} · 创建于 ${when(s.created_at)}</div>
+      · ${s.has_password ? '需提取密码' : '无需密码'}
+      · 已下载 ${s.downloads || 0}${s.max_downloads ? ' / ' + s.max_downloads + ' 次' : ' 次'}
+      · 创建于 ${when(s.created_at)}</div>
+      <div style="margin:6px 0">${qrSvg(location.origin + s.path)}</div>
       <input readonly value="${esc(location.origin + s.path)}" style="width:100%;padding:8px 10px;margin:6px 0;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)">
       <button onclick="copyShare(this)">复制链接</button>
       <button onclick="revokeShare('${s.token}')">撤销链接</button></div>`).join('');
@@ -2199,8 +5183,163 @@ async function revokeShare(token) {
   document.getElementById('sharesdlg').close(); showShares();
 }
 document.getElementById('sharesbtn').onclick = showShares;
+// 二维码（qrcode-generator, MIT）
+function qrSvg(text) {
+  try {
+    qrcode.stringToBytes = qrcode.stringToBytesFuncs['UTF-8'];
+    const qr = qrcode(0, 'M');
+    qr.addData(text); qr.make();
+    return '<span class="qrbox">' + qr.createSvgTag(4, 8) + '</span>';
+  } catch (e) { return ''; }
+}
+// 压缩包预览/解压
+let zipTarget = null;
+async function zipDialog(id, name) {
+  zipTarget = id;
+  document.getElementById('zipname').textContent = '压缩包「' + name + '」';
+  const d = await (await api(`/api/files/${id}/ziplist`)).json();
+  document.getElementById('ziplist').innerHTML =
+    `<p class="mut">共 ${d.count} 个条目，解压到同名文件夹</p>`
+    + '<table><tr><th>名称</th><th>大小</th></tr>'
+    + d.entries.map(e => `<tr><td class="name">${e.is_dir ? '📁 ' : ''}${esc(e.name)}</td><td>${e.is_dir ? '' : fmt(e.size)}</td></tr>`).join('')
+    + '</table>';
+  document.getElementById('zipdlg').showModal();
+}
+document.getElementById('zipok').onclick = async () => {
+  const d = await (await api(`/api/files/${zipTarget}/unzip`,
+    {method: 'POST', headers: {'Content-Type': 'application/json'},
+     body: '{}'})).json();
+  document.getElementById('zipdlg').close();
+  toast(`解压完成：${d.extracted} 个文件到 ${d.folder}`
+    + (d.skipped.length ? `，跳过 ${d.skipped.length}` : ''));
+  go(d.folder);
+};
+// 备注/标签
+let noteTarget = null;
+function noteDialog(id, f) {
+  noteTarget = id;
+  document.getElementById('noteinput').value = f.note || '';
+  document.getElementById('taginput').value = (f.tags || []).join(', ');
+  document.getElementById('notedlg').showModal();
+}
+document.getElementById('noteok').onclick = async () => {
+  await api(`/api/files/${noteTarget}/note`, {method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({note: document.getElementById('noteinput').value,
+      tags: document.getElementById('taginput').value})});
+  document.getElementById('notedlg').close(); toast('备注已保存'); refresh();
+};
+// 共享文件夹给子账号
+let fshTarget = null;
+async function folderShareDialog(path, name) {
+  fshTarget = path;
+  document.getElementById('fshname').textContent = '共享文件夹「' + name + '」给子账号';
+  const d = await (await api('/api/folder-shares')).json();
+  const sel = document.getElementById('fshuser');
+  sel.innerHTML = d.users.length
+    ? d.users.map(u => `<option>${esc(u)}</option>`).join('')
+    : '<option value="">（暂无子账号，先在账号设置里创建）</option>';
+  renderFolderShares(d.shares);
+  document.getElementById('fshdlg').showModal();
+}
+function renderFolderShares(shares) {
+  const mine = shares.filter(x => x.folder === fshTarget);
+  document.getElementById('fshlist').innerHTML = mine.length
+    ? mine.map(x => `<div style="border-top:1px solid var(--line);padding:8px 0">
+        ${esc(x.username)} · ${x.mode === 'write' ? '可读写' : '只读'}
+        <button onclick="unshareFolder('${esc(x.username)}')">取消共享</button></div>`).join('')
+    : '<p class="mut">这个文件夹还没共享给任何子账号</p>';
+}
+document.getElementById('fshok').onclick = async () => {
+  const username = document.getElementById('fshuser').value;
+  if (!username) return alert('先创建子账号');
+  await api('/api/folder-shares', {method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({folder: fshTarget, username,
+      mode: document.getElementById('fshmode').value})});
+  toast('已共享');
+  const d = await (await api('/api/folder-shares')).json();
+  renderFolderShares(d.shares);
+};
+async function unshareFolder(username) {
+  await api('/api/folder-shares', {method: 'DELETE',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({folder: fshTarget, username})});
+  toast('已取消共享');
+  const d = await (await api('/api/folder-shares')).json();
+  renderFolderShares(d.shares);
+}
+// 操作日志（管理员）
+async function showLogs() {
+  const type = document.getElementById('logtype').value;
+  const d = await (await api('/api/logs?type=' + encodeURIComponent(type))).json();
+  document.getElementById('logslist').innerHTML = d.logs.length
+    ? '<table><tr><th>时间</th><th>用户</th><th>操作</th><th>详情</th></tr>'
+      + d.logs.map(x => `<tr><td class="mut">${when(x.ts)}</td><td>${esc(x.user)}</td>
+          <td>${esc(x.action)}</td><td class="name">${esc(x.detail)}</td></tr>`).join('')
+      + '</table>'
+    : '<p class="mut">暂无日志</p>';
+}
+document.getElementById('logsbtn').onclick = () => {
+  showLogs(); document.getElementById('logsdlg').showModal(); };
+document.getElementById('logtype').addEventListener('change', showLogs);
+// 右键菜单 + 快捷键
+document.getElementById('content').addEventListener('contextmenu', e => {
+  const row = e.target.closest('[data-file],[data-folder]');
+  if (!row) return;
+  e.preventDefault();
+  if (row.dataset.file) {
+    const box = row.querySelector('.sel');
+    if (box && !box.checked) { box.checked = true; updateBatch(); }
+    fileMenu(row.dataset.file);
+  } else {
+    folderMenu(row.dataset.folder, row.dataset.fname, +row.dataset.fcount);
+  }
+});
+let clipboard = [];
+document.addEventListener('keydown', e => {
+  const tag = (e.target.tagName || '').toLowerCase();
+  if (['input', 'textarea', 'select'].includes(tag)
+      || document.querySelector('dialog[open]')) {
+    if (e.key === 'Escape') clearSel();
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+    e.preventDefault();
+    document.querySelectorAll('.sel').forEach(x => x.checked = true);
+    updateBatch();
+  } else if (e.key === 'F2') {
+    const id = selected()[0]; if (!id) return;
+    e.preventDefault();
+    const f = lastFiles.find(x => x.id === id);
+    if (f) renameF(id, f.name);
+  } else if (e.key === 'Delete') {
+    if (selected().length) { e.preventDefault(); batchTrash(); }
+  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') {
+    clipboard = selected();
+    if (clipboard.length) toast('已复制 ' + clipboard.length + ' 个文件，到目标文件夹按 Ctrl+V 粘贴');
+  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
+    if (!clipboard.length) return;
+    e.preventDefault();
+    (async () => {
+      let ok = 0, skip = 0;
+      for (const id of clipboard) {
+        const d = await (await api(`/api/files/${id}/copy`, {method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({folder})})).json();
+        if (d.status === 'skipped') skip++; else ok++;
+      }
+      toast(`粘贴完成：${ok} 个` + (skip ? `，重复跳过 ${skip}` : ''));
+      refresh();
+    })();
+  } else if (e.key === 'Escape') {
+    clearSel();
+  }
+});
+if ('serviceWorker' in navigator)
+  navigator.serviceWorker.register('/sw.js').catch(() => {});
 renderFilters();
-ensureLogin().then(refresh);
+ensureLogin().then(loadAccount).then(refresh);
 </script></body></html>
 """
 
@@ -2312,7 +5451,7 @@ async function renderFolder(folder) {
     + d.folder_details.map(f => `<tr><td class="name">📁 <a onclick="renderFolder('${esc(f.path)}')">${esc(f.name)}</a>
         <div class="mut">${f.file_count} 个文件</div></td><td>${fmt(f.size)}</td><td></td></tr>`).join('')
     + d.files.map(f => `<tr><td class="name">📄 ${esc(f.name)}</td><td>${fmt(f.size)}</td>
-        <td><button onclick="preview('${f.id}')">预览</button>
+        <td><button onclick="preview('${f.id}','${esc(f.name)}')">预览</button>
         <button onclick="dl('/download?file_id=${f.id}','${esc(f.name)}')">下载</button></td></tr>`).join('')
     + '</table><div id="preview"></div>';
 }
@@ -2323,7 +5462,20 @@ async function dl(path, name) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(await r.blob()); a.download = name; a.click();
 }
-async function preview(fileId) {
+async function preview(fileId, name) {
+  const ext = (name || info.name || '').split('.').pop().toLowerCase();
+  const url = '/api/share/' + token + '/preview'
+    + (fileId ? '?file_id=' + fileId : '?')
+    + (pwd ? (fileId ? '&' : '') + 'pwd=' + encodeURIComponent(pwd) : '');
+  const el0 = document.getElementById('preview');
+  if (['mp4','mov','webm','m4v','mpg','mpeg','3gp'].includes(ext)) {
+    el0.innerHTML = '<video controls autoplay style="width:100%;max-height:70vh;background:#000;border-radius:12px" src="' + url + '"></video>';
+    return;
+  }
+  if (['mp3','wav','ogg','m4a','aac','flac'].includes(ext)) {
+    el0.innerHTML = '<audio controls autoplay style="width:100%" src="' + url + '"></audio>';
+    return;
+  }
   const r = await sapi('/preview' + (fileId ? '?file_id=' + fileId : ''));
   if (!r.ok) { const d = await r.json().catch(() => ({}));
     alert('预览失败：' + (d.error || r.status)); return; }
@@ -2336,6 +5488,32 @@ async function preview(fileId) {
 }
 load();
 </script></body></html>
+"""
+
+
+ICON_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+<stop offset="0" stop-color="#60a5fa"/><stop offset=".55" stop-color="#2563eb"/>
+<stop offset="1" stop-color="#7c3aed"/></linearGradient></defs>
+<rect width="512" height="512" rx="110" fill="url(#g)"/>
+<path d="M140 330a74 74 0 0 1 10-147 100 100 0 0 1 191-26 84 84 0 0 1 76 62 67 67 0 0 1-17 133H162a65 65 0 0 1-22-22z" fill="#fff"/>
+<path d="M256 215v105M215 282l41 42 41-42" stroke="#2563eb" stroke-width="26" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>"""
+
+SW_JS = """
+const CACHE = 'muse-file-space-v1';
+self.addEventListener('install', e => { self.skipWaiting(); });
+self.addEventListener('activate', e => { e.waitUntil(clients.claim()); });
+self.addEventListener('fetch', e => {
+  if (e.request.method !== 'GET') return;
+  const url = new URL(e.request.url);
+  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/s/')) return;
+  e.respondWith(fetch(e.request).then(r => {
+    const copy = r.clone();
+    caches.open(CACHE).then(c => c.put(e.request, copy));
+    return r;
+  }).catch(() => caches.match(e.request)));
+});
 """
 
 
