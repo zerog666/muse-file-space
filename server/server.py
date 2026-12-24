@@ -2,7 +2,7 @@
 """Muse 文件系统 · 独立参考实现（Python 3 标准库，零依赖）。
 
 一套私人文件系统：搜索、我的文件/最近使用/已加星标/回收站/存储空间、
-排序、列表/网格、文件夹文件数、悬浮新建（上传文件/整个文件夹/新建文件夹/
+排序、列表/网格、文件夹文件数、顶部新建（上传文件/整个文件夹/新建文件夹/
 新建文本）、拖拽/点击/粘贴上传、分片断点续传、去重自动跳过、预览、下载、
 多文件/文件夹 ZIP 打包下载（下载进度弹窗可暂停/继续/取消）、重命名、移动/复制、星标、批量操作、完整性检查，
 协作者权限可按全局/文件夹/单文件三级单独授权（单文件 > 文件夹 > 全局），
@@ -1097,10 +1097,17 @@ h1{font-size:19px;margin:0 0 12px;letter-spacing:.02em}
 #search{width:100%;padding:12px 18px;border:1px solid var(--line);border-radius:999px;
 font-size:15px;background:var(--card);color:var(--ink);box-shadow:var(--shadow);outline:none}
 #search:focus{border-color:var(--blue2)}
-nav{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+nav{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px}
 nav button{border:1px solid transparent;border-radius:999px;background:transparent;
-color:var(--ink);padding:7px 16px;cursor:pointer;font-size:14px}
+color:var(--ink);padding:7px 16px;cursor:pointer;font-size:14px;white-space:nowrap}
 nav button.on{background:var(--soft);color:var(--blue);font-weight:600}
+nav .acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-left:auto}
+nav button.act{border:1px solid var(--line);background:var(--card);padding:7px 14px}
+nav button.act:hover{border-color:var(--blue2);color:var(--blue)}
+nav button.act.primary{background:linear-gradient(135deg,var(--blue2),var(--blue));
+color:#fff;border:0;font-weight:600;box-shadow:0 4px 14px rgba(37,99,235,.35)}
+@media (max-width:640px){nav{gap:6px}nav button{padding:6px 11px;font-size:13px}
+nav .acts{margin-left:0;gap:6px}nav button.act{padding:6px 11px}}
 button{border:1px solid var(--line);border-radius:10px;background:var(--card);
 color:var(--ink);padding:6px 12px;cursor:pointer}
 button:hover{border-color:var(--blue2)}
@@ -1133,15 +1140,6 @@ a{color:var(--blue);text-decoration:none;cursor:pointer}
 word-break:break-all;font-size:14px;box-shadow:var(--shadow);
 transition:transform .15s ease,box-shadow .15s ease}
 .card:hover{transform:translateY(-3px);box-shadow:0 12px 28px rgba(31,58,104,.16)}
-#fab{position:fixed;right:22px;bottom:88px;background:linear-gradient(135deg,var(--blue2),var(--blue));
-color:#fff;border:0;border-radius:18px;padding:15px 24px;font-size:16px;font-weight:600;
-box-shadow:0 10px 26px rgba(37,99,235,.4);z-index:6}
-#fabmenu{position:fixed;right:22px;bottom:156px;background:var(--card);
-border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);
-padding:8px;display:none;z-index:6;min-width:190px}
-#fabmenu button{display:block;width:100%;border:0;text-align:left;padding:11px 14px;
-background:transparent;border-radius:10px;font-size:14px}
-#fabmenu button:hover{background:var(--soft)}
 #batch{position:fixed;left:50%;transform:translateX(-50%);bottom:20px;background:var(--card);
 color:var(--ink);border:1px solid var(--line);border-radius:999px;padding:9px 18px;
 display:none;gap:10px;align-items:center;z-index:6;box-shadow:var(--shadow)}
@@ -1189,6 +1187,12 @@ opacity:0;pointer-events:none;transition:.25s;z-index:9;box-shadow:var(--shadow)
 <button data-view="starred">已加星标</button>
 <button data-view="trash">回收站</button>
 <button data-view="storage">存储空间</button>
+<span class="acts">
+<button class="act primary" onclick="pickFiles()">上传文件</button>
+<button class="act" onclick="pickFolder()">上传整个文件夹</button>
+<button class="act" onclick="newFolder()">新建文件夹</button>
+<button class="act" onclick="newText()">新建文本文件</button>
+</span>
 </nav>
 </header>
 <main>
@@ -1218,13 +1222,6 @@ opacity:0;pointer-events:none;transition:.25s;z-index:9;box-shadow:var(--shadow)
 <span id="qpillpct">0%</span></button>
 </div>
 <div id="toast"></div>
-<button id="fab">+ 新建</button>
-<div id="fabmenu">
-<button onclick="pickFiles()">上传文件</button>
-<button onclick="pickFolder()">上传整个文件夹</button>
-<button onclick="newFolder()">新建文件夹</button>
-<button onclick="newText()">新建文本文件</button>
-</div>
 <input id="picker" type="file" multiple hidden>
 <input id="dirpicker" type="file" webkitdirectory hidden>
 <div id="batch"><span id="batchn"></span>
@@ -1310,14 +1307,8 @@ function toast(msg) {
   t.textContent = msg; t.classList.add('show');
   clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 3200);
 }
-document.getElementById('fab').addEventListener('click', () => {
-  const m = document.getElementById('fabmenu');
-  m.style.display = m.style.display === 'block' ? 'none' : 'block';
-});
-function pickFiles() { document.getElementById('fabmenu').style.display = 'none';
-  document.getElementById('picker').click(); }
-function pickFolder() { document.getElementById('fabmenu').style.display = 'none';
-  document.getElementById('dirpicker').click(); }
+function pickFiles() { document.getElementById('picker').click(); }
+function pickFolder() { document.getElementById('dirpicker').click(); }
 
 async function refresh() {
   document.querySelectorAll('#nav button').forEach(b =>
@@ -1476,7 +1467,7 @@ function render(folders, files) {
     ? '<div class="toolbar"><button onclick="purgeOld()">清理超过 30 天的</button>'
       + '<button onclick="emptyTrash()">清空回收站</button></div>' : '';
   if (!folders.length && !files.length) {
-    el.innerHTML = extra + '<div class="empty"><span class="badge2">☁</span><br>这里是空的<br><span class="mut">点右下角「+ 新建」上传文件，上传在后台进行</span></div>';
+    el.innerHTML = extra + '<div class="empty"><span class="badge2">☁</span><br>这里是空的<br><span class="mut">点顶部「上传文件」，上传在后台进行</span></div>';
     return;
   }
   if (grid) {
@@ -1572,14 +1563,12 @@ async function batchStar() {
   refresh();
 }
 async function newFolder() {
-  document.getElementById('fabmenu').style.display = 'none';
   const name = prompt('文件夹名'); if (!name) return;
   await api('/api/folders', {method: 'POST', headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({path: folder ? folder + '/' + name : name})});
   view = 'list'; refresh();
 }
 async function newText() {
-  document.getElementById('fabmenu').style.display = 'none';
   const name = prompt('文本文件名（如 笔记.txt）'); if (!name) return;
   const content = prompt('内容（可空）', '') ?? '';
   await api('/api/text-files', {method: 'POST', headers: {'Content-Type': 'application/json'},
