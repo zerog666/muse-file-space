@@ -2154,42 +2154,52 @@ box-shadow:0 6px 18px rgba(37,99,235,.35)}
 .loginform{padding:20px 18px 44px}}
 
 .meta-mobile{display:none}
-/* 移动端布局：顶栏紧凑横排、整块不粘性遮挡列表、文件行名称优先 */
+/* 移动端布局：顶部紧凑、导航与操作行单行横滑、首屏至少露出 5 行完整文件 */
 @media (max-width:640px){
-header{position:static;padding:10px 12px}
-.toprow{flex-wrap:nowrap;gap:5px;margin-bottom:8px}
+header{position:static;padding:8px 10px 6px}
+.toprow{flex-wrap:nowrap;gap:5px;margin-bottom:6px}
 .toprow h1{font-size:15px;white-space:nowrap;flex:none;letter-spacing:0}
-.toprow button{flex:1 1 0;min-width:0;padding:6px 2px;font-size:0;white-space:nowrap}
+.toprow button{flex:1 1 0;min-width:0;height:28px;padding:0 2px;font-size:0;white-space:nowrap}
 .toprow button::after{font-size:12px}
 #themebtn::after{content:"日夜"}
 #sharesbtn::after{content:"分享"}
 #logsbtn::after{content:"日志"}
 #accountbtn::after{content:"账号"}
 #logoutbtn::after{content:"退出"}
-#search{padding:9px 14px;font-size:14px}
-#searchfilters{margin-top:6px!important;gap:6px}
-#searchfilters select{padding:4px 6px}
-nav{margin-top:8px;gap:5px}
-nav button{padding:5px 10px;font-size:13px}
-nav .acts{flex:1 1 100%;margin-left:0;gap:5px}
-nav button.act{flex:1 1 40%;padding:7px 6px;text-align:center}
-main{padding:10px 10px 110px}
-.toolbar{gap:6px;margin:8px 0}
-#filters{gap:5px;margin-bottom:8px}
-#filters button,#ttabs button{padding:4px 11px}
-#drop{padding:10px;font-size:13px;margin-bottom:8px}
+#search{height:34px;padding:6px 12px;font-size:13px}
+#searchfilters{flex-wrap:nowrap;overflow-x:auto;margin-top:5px!important;gap:6px;scrollbar-width:none}
+#searchfilters::-webkit-scrollbar,nav::-webkit-scrollbar,#filters::-webkit-scrollbar,#ttabs::-webkit-scrollbar{display:none}
+#searchfilters label{flex:0 0 auto;font-size:12px;white-space:nowrap}
+#searchfilters select{height:26px;padding:2px 4px;font-size:12px}
+nav{flex-wrap:nowrap;overflow-x:auto;margin-top:6px;gap:5px;padding-bottom:2px;scrollbar-width:none}
+nav button{flex:0 0 auto;padding:5px 10px;font-size:13px}
+nav .acts{display:contents}
+nav button.act{flex:0 0 auto;padding:5px 10px;text-align:center}
+main{padding:8px 10px calc(104px + env(safe-area-inset-bottom))}
+main>.toolbar{gap:4px 6px;margin:2px 0 6px}
+main>.toolbar>span:nth-child(2){display:none}
+#crumbs{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:16px;font-weight:600}
+main>.toolbar label.mut{flex:0 0 auto;white-space:nowrap}
+main>.toolbar select{height:30px;padding:3px 6px}
+#viewtoggle{flex:0 0 auto;height:30px;padding:3px 10px}
+#cap{flex:1 1 100%;order:4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;line-height:1.3}
+#filters,#ttabs{flex-wrap:nowrap;overflow-x:auto;gap:5px;margin:0 0 6px;padding-bottom:2px;scrollbar-width:none}
+#filters button,#ttabs button{flex:0 0 auto;height:28px;padding:4px 11px}
+#drop{display:none}
 .filetable thead{display:none}
-.filetable td{padding:10px 8px}
+.filetable td{padding:7px 8px}
 .filetable td:nth-child(3),.filetable td:nth-child(4){display:none}
 .filetable td:first-child{width:30px;padding-right:0}
 .filetable td:last-child{width:44px;text-align:right;padding-left:0}
 .filetable .name{word-break:normal;overflow-wrap:anywhere}
-.meta-mobile{display:block}
-.tile{width:30px;height:30px;margin-right:8px}
+.meta-mobile{display:block;font-size:11px;line-height:1.3;margin-top:1px}
+.filetable .name{font-size:14px;line-height:1.25}
+.tile{width:28px;height:28px;margin-right:8px}
 .grid{grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px}
 .card{padding:12px;overflow-wrap:anywhere}
-#batch{max-width:94vw;flex-wrap:wrap;justify-content:center;border-radius:18px;bottom:12px;padding:8px 12px}
-#queue{left:10px;bottom:12px}
+#batch{max-width:94vw;flex-wrap:wrap;justify-content:center;border-radius:18px;bottom:calc(10px + env(safe-area-inset-bottom));padding:8px 12px}
+#queue{left:10px;bottom:calc(10px + env(safe-area-inset-bottom))}
+#toast{bottom:calc(76px + env(safe-area-inset-bottom))}
 dialog{max-width:94vw;padding:16px}
 }
 .treerow{display:flex;align-items:center;gap:6px;padding:7px 8px;border-radius:9px;cursor:pointer;white-space:nowrap}
