@@ -360,6 +360,12 @@ class Handler(BaseHTTPRequestHandler):
     def api(self, method, path, query):
         q = lambda k, d="": query.get(k, [d])[0]
 
+        if path == "/api/logout" and method == "POST":
+            auth = self.headers.get("Authorization", "")
+            given = auth[7:] if auth.startswith("Bearer ") else q("token")
+            SESSIONS.discard(given)  # 当前会话失效，需重新登录
+            return self.send_json({"ok": True})
+
         if path == "/api/account" and method == "GET":
             return self.send_json({"username": account().get("username", "admin")})
 
@@ -1031,7 +1037,8 @@ opacity:0;pointer-events:none;transition:.25s;z-index:9;box-shadow:var(--shadow)
 <header>
 <div class="toprow"><h1>文件系统</h1>
 <button id="themebtn" title="日夜模式切换">🌙 深色</button>
-<button id="accountbtn">账号设置</button></div>
+<button id="accountbtn">账号设置</button>
+<button id="logoutbtn">退出登录</button></div>
 <input id="search" placeholder="在云盘中搜索（按文件名）">
 <nav id="nav">
 <button data-view="list" class="on">我的文件</button>
@@ -1103,6 +1110,7 @@ opacity:0;pointer-events:none;transition:.25s;z-index:9;box-shadow:var(--shadow)
 <label>新密码（至少 6 位）<input id="accnew" type="password" autocomplete="new-password"></label>
 <p class="mut">改后旧用户名密码失效，用新凭据登录；密码只存哈希。</p>
 <div style="display:flex;gap:10px;justify-content:flex-end">
+<button id="acclogout" style="margin-right:auto">退出登录</button>
 <button id="acccancel">取消</button>
 <button id="accok" style="background:var(--blue);color:#fff;border:0;border-radius:10px;padding:9px 18px;font-weight:600">保存</button>
 </div></dialog>
@@ -1674,6 +1682,16 @@ document.getElementById('dirpicker').addEventListener('change', e =>
   })));
 document.addEventListener('paste', e => { if (e.clipboardData.files.length)
   enqueue([...e.clipboardData.files].map(file => ({file, folder}))); });
+async function logout() {
+  try { await fetch('/api/logout', {method: 'POST', headers: H()}); } catch (e) {}
+  token = ''; localStorage.removeItem('fs_token');
+  document.getElementById('accountdlg').close();
+  document.getElementById('loginpass').value = '';
+  document.getElementById('loginerr').textContent = '';
+  ensureLogin().then(refresh);  // 回到登录页面，重新输入用户名密码
+}
+document.getElementById('logoutbtn').onclick = logout;
+document.getElementById('acclogout').onclick = logout;
 document.getElementById('accountbtn').onclick = async () => {
   const d = await (await api('/api/account')).json();
   document.getElementById('accuser').value = d.username || 'admin';
