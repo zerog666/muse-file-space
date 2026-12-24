@@ -1209,6 +1209,24 @@ class Handler(BaseHTTPRequestHandler):
                                    "folder_details": details,
                                    "files": files})
 
+        if path == "/api/folders/tree" and method == "GET":
+            # 树形目录选择器：返回可写范围内的全部文件夹路径
+            paths = set()
+            for f in META["folders"]:
+                paths.add(norm_folder(f))
+            for rec in META["files"].values():
+                if not rec["trashed"] and rec["folder"]:
+                    paths.add(norm_folder(rec["folder"]))
+            for x in self.shares_for_me():
+                paths.add(norm_folder(x["folder"]))
+            out = set()
+            for f in paths:
+                parts = f.split("/") if f else []
+                for i in range(1, len(parts) + 1):
+                    out.add("/".join(parts[:i]))
+            folders = sorted(f for f in out if f and self.folder_write_ok(f))
+            return self.send_json({"root": self.root(), "folders": folders})
+
         if path == "/api/search" and method == "GET":
             # 文件名 / 拼音首字母 / 备注 / 标签搜索，可按大小与时间范围筛选
             needle = q("q").strip().lower()
@@ -2119,6 +2137,11 @@ box-shadow:0 6px 18px rgba(37,99,235,.35)}
 .loginhero h2{font-size:30px}.loginhero svg{max-width:340px}
 .loginform{padding:20px 18px 44px}}
 
+.treerow{display:flex;align-items:center;gap:6px;padding:7px 8px;border-radius:9px;cursor:pointer;white-space:nowrap}
+.treerow:hover{background:var(--soft)}
+.treerow.sel{background:var(--blue);color:#fff}
+.treerow.dis{opacity:.4;cursor:not-allowed}
+.treerow .tog{width:20px;text-align:center;flex:none}
 </style></head><body>
 <header>
 <div class="toprow"><h1>Muse 文件系统</h1>
@@ -2179,6 +2202,7 @@ box-shadow:0 6px 18px rgba(37,99,235,.35)}
 <input id="dirpicker" type="file" webkitdirectory hidden>
 <div id="batch"><span id="batchn"></span>
 <button onclick="zipSelected()">打包下载</button>
+<button onclick="batchMove()">移动</button>
 <button onclick="batchStar()">加星标</button>
 <button onclick="batchTrash()">删除</button>
 <button onclick="clearSel()">取消</button></div>
@@ -2188,6 +2212,14 @@ box-shadow:0 6px 18px rgba(37,99,235,.35)}
 <div style="display:flex;gap:10px;justify-content:flex-end">
 <button id="confirmcancel">取消</button>
 <button id="confirmok" style="background:#dc2626;color:#fff;border:0;border-radius:10px;padding:9px 18px;font-weight:600">删除</button>
+</div></dialog>
+<dialog id="treedlg" style="position:fixed;inset:0;margin:auto;height:fit-content;width:min(440px,94vw);max-height:86vh">
+<h3 id="treetitle">选择目标文件夹</h3>
+<div id="treebox" style="overflow:auto;max-height:52vh;border:1px solid var(--line);border-radius:12px;padding:8px"></div>
+<p class="mut" id="treenote"></p>
+<div style="display:flex;gap:10px;justify-content:flex-end;margin-top:10px">
+<button id="treecancel">取消</button>
+<button id="treeok" style="background:var(--blue);color:#fff;border:0;border-radius:10px;padding:9px 18px;font-weight:600">确认</button>
 </div></dialog>
 <dialog id="menu" style="position:fixed;inset:0;margin:auto;height:fit-content;width:min(360px,90vw)"></dialog>
 <dialog id="dl" style="position:fixed;inset:0;margin:auto;height:fit-content;width:min(420px,92vw)">
@@ -5029,8 +5061,99 @@ async function renameF(id, old) {
   if (d.warning) alert(d.warning);
   refresh();
 }
+
+// 树形目录选择器：居中弹窗选目标文件夹，不再手动输入路径
+function pickFolderTree(title, exclude) {
+  return new Promise(async resolve => {
+    let data;
+    try { data = await (await api('/api/folders/tree')).json(); }
+    catch (e) { resolve(null); return; }
+    const root = data.root || '';
+    const all = data.folders || [];
+    const children = {};
+    const rel = p => root && p.startsWith(root + '/') ? p.slice(root.length + 1) : p;
+    for (const f of all) {
+      if (f === root) continue;
+      const parent = f.includes('/') ? f.slice(0, f.lastIndexOf('/')) : '';
+      (children[parent] = children[parent] || []).push(f);
+    }
+    // 被共享文件夹的父级可能不在可写范围，挂到根下显示
+    for (const f of all) {
+      if (f === root) continue;
+      const parent = f.includes('/') ? f.slice(0, f.lastIndexOf('/')) : '';
+      if (parent && parent !== root && !all.includes(parent)
+          && !(children[root] || []).includes(f))
+        (children[root] = children[root] || []).push(f);
+    }
+    Object.values(children).forEach(a => a.sort());
+    const dlg = document.getElementById('treedlg');
+    const box = document.getElementById('treebox');
+    document.getElementById('treetitle').textContent = title;
+    let selected = null;
+    const disabled = p => exclude && (p === exclude || p.startsWith(exclude + '/'));
+    function row(p, label, depth) {
+      const kids = (children[p] || []).filter(k => k !== p);
+      const dis = disabled(p);
+      const div = document.createElement('div');
+      const head = document.createElement('div');
+      head.className = 'treerow' + (dis ? ' dis' : '');
+      head.style.paddingLeft = (8 + depth * 20) + 'px';
+      head.innerHTML = `<span class="tog">${kids.length ? '▸' : ''}</span>📁 ${esc(label)}`;
+      const sub = document.createElement('div'); sub.style.display = 'none';
+      let built = false;
+      head.onclick = e => {
+        if (e.target.classList.contains('tog') && kids.length) {
+          if (!built) { kids.forEach(k =>
+            sub.appendChild(row(k, rel(k).split('/').pop(), depth + 1))); built = true; }
+          const open = sub.style.display === 'none';
+          sub.style.display = open ? '' : 'none';
+          head.querySelector('.tog').textContent = open ? '▾' : '▸';
+          return;
+        }
+        if (dis) { document.getElementById('treenote').textContent =
+          '不能选自己或自己的子文件夹'; return; }
+        selected = p;
+        box.querySelectorAll('.treerow.sel').forEach(x => x.classList.remove('sel'));
+        head.classList.add('sel');
+        document.getElementById('treenote').textContent =
+          '已选：' + (p === root ? '根目录' : rel(p));
+      };
+      div.appendChild(head); div.appendChild(sub);
+      return div;
+    }
+    box.innerHTML = '';
+    document.getElementById('treenote').textContent = '点文件夹名选中，点 ▸ 展开子文件夹';
+    box.appendChild(row(root, '根目录', 0));
+    const ok = document.getElementById('treeok');
+    const done = v => { dlg.close(); ok.onclick = null;
+      document.getElementById('treecancel').onclick = null;
+      dlg.oncancel = null; resolve(v); };
+    ok.onclick = () => {
+      if (selected === null) { document.getElementById('treenote').textContent =
+        '先点选一个目标文件夹'; return; }
+      done(selected);
+    };
+    document.getElementById('treecancel').onclick = () => done(null);
+    dlg.oncancel = () => done(null);
+    dlg.showModal();
+  });
+}
+async function batchMove() {
+  const ids = selected(); if (!ids.length) return;
+  const dest = await pickFolderTree(`把选中的 ${ids.length} 个文件移动到`);
+  if (dest === null) return;
+  let ok = 0, fail = 0;
+  for (const id of ids) {
+    try { await api(`/api/files/${id}/move`, {method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({folder: dest})}); ok++; }
+    catch (e) { fail++; }
+  }
+  toast(`已移动 ${ok} 个` + (fail ? `，失败 ${fail}` : ''));
+  refresh();
+}
 async function moveF(id) {
-  const dest = prompt('移动到文件夹（空=根目录）', folder); if (dest === null) return;
+  const dest = await pickFolderTree('移动到文件夹'); if (dest === null) return;
   const d = await (await api(`/api/files/${id}/move`, {method: 'POST',
     headers: {'Content-Type': 'application/json'}, body: JSON.stringify({folder: dest})})).json();
   refresh();
@@ -5039,7 +5162,7 @@ async function moveF(id) {
     body: JSON.stringify({folder: d.from || ''})}));
 }
 async function moveFolder(path) {
-  const dest = prompt('把文件夹「' + path + '」移动到（空=根目录，不能移进自己子文件夹）', '');
+  const dest = await pickFolderTree('把文件夹「' + path + '」移动到', path);
   if (dest === null) return;
   await api('/api/folders/move', {method: 'POST',
     headers: {'Content-Type': 'application/json'},
@@ -5047,7 +5170,7 @@ async function moveFolder(path) {
   refresh();
 }
 async function copyF(id) {
-  const dest = prompt('复制到文件夹（空=根目录）', folder); if (dest === null) return;
+  const dest = await pickFolderTree('复制到文件夹'); if (dest === null) return;
   const d = await (await api(`/api/files/${id}/copy`, {method: 'POST',
     headers: {'Content-Type': 'application/json'}, body: JSON.stringify({folder: dest})})).json();
   if (d.status === 'skipped') alert('目标已有重复文件，已跳过');
