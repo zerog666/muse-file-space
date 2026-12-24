@@ -1999,17 +1999,18 @@ UI_HTML = r"""<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Muse 文件系统</title>
 <link rel="manifest" href="/manifest.webmanifest">
-<meta name="theme-color" content="#2563eb">
+<meta name="theme-color" content="#f0ede6">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/icon.svg">
 <meta name="mobile-web-app-capable" content="yes">
 <style>
-:root{--bg:#eef2f7;--card:#fff;--ink:#1f2733;--mut:#7a8699;--line:#e4eaf2;
---blue:#2563eb;--blue2:#3b82f6;--soft:#e3ecfd;--shadow:0 6px 24px rgba(31,58,104,.10)}
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#12161d;--card:#1c222c;--ink:#e8edf5;
---mut:#93a1b5;--line:#2a333f;--soft:#22365c;--shadow:0 6px 24px rgba(0,0,0,.45)}}
-:root[data-theme="dark"]{--bg:#12161d;--card:#1c222c;--ink:#e8edf5;
---mut:#93a1b5;--line:#2a333f;--soft:#22365c;--shadow:0 6px 24px rgba(0,0,0,.45)}
+:root{--bg:#f0ede6;--card:#fbfaf6;--ink:#2b2b2e;--mut:#6e6e73;--line:#ded9cd;
+--blue:#0071e3;--blue2:#0a84ff;--soft:#e6eefb;--header:rgba(251,250,246,.82);
+--markbg:#ffdf7e;--markink:#3d3200;--shadow:0 4px 20px rgba(80,70,50,.10),0 1px 3px rgba(80,70,50,.08)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#1c1c1e;--card:#2c2c2e;--ink:#f5f5f7;
+--mut:#98989f;--line:#3a3a3c;--soft:#1c3557;--header:rgba(28,28,30,.82);--markbg:#7a5c00;--markink:#fff3c4;--shadow:0 6px 24px rgba(0,0,0,.45)}}
+:root[data-theme="dark"]{--bg:#1c1c1e;--card:#2c2c2e;--ink:#f5f5f7;
+--mut:#98989f;--line:#3a3a3c;--soft:#1c3557;--header:rgba(28,28,30,.82);--markbg:#7a5c00;--markink:#fff3c4;--shadow:0 6px 24px rgba(0,0,0,.45)}
 .toprow{display:flex;align-items:center;gap:10px;margin-bottom:12px}
 .toprow h1{margin:0;flex:1}
 .toprow button{border-radius:999px;padding:7px 14px;font-size:14px}
@@ -2017,10 +2018,10 @@ dialog label{display:block;margin:10px 0;font-size:14px}
 dialog input{width:100%;padding:10px 12px;margin-top:5px;border:1px solid var(--line);
 border-radius:10px;background:var(--card);color:var(--ink)}
 *{box-sizing:border-box}
-body{font-family:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
 margin:0;background:var(--bg);color:var(--ink)}
-header{padding:16px 20px 12px;background:var(--card);border-bottom:1px solid var(--line);
-position:sticky;top:0;z-index:4}
+header{padding:16px 20px 12px;background:var(--header);border-bottom:1px solid var(--line);
+position:sticky;top:0;z-index:4;backdrop-filter:saturate(160%) blur(18px);-webkit-backdrop-filter:saturate(160%) blur(18px)}
 h1{font-size:19px;margin:0 0 12px;letter-spacing:.02em}
 #search{width:100%;padding:12px 18px;border:1px solid var(--line);border-radius:999px;
 font-size:15px;background:var(--card);color:var(--ink);box-shadow:var(--shadow);outline:none}
@@ -2103,7 +2104,7 @@ background:#1f2733;color:#fff;border-radius:999px;padding:10px 20px;font-size:14
 opacity:0;pointer-events:none;transition:.25s;z-index:9;box-shadow:var(--shadow)}
 #toast.show{opacity:1;transform:translateX(-50%) translateY(0);pointer-events:auto}
 #toast button{background:transparent;border:0;color:#93c5fd;font-weight:700;font-size:14px;cursor:pointer}
-mark{background:#fde68a;color:inherit;border-radius:3px;padding:0 1px}
+mark{background:var(--markbg);color:var(--markink);border-radius:3px;padding:0 1px;font-weight:600}
 tr.selrow,div.selrow{outline:2px solid var(--blue2);outline-offset:-2px}
 .qrbox{background:#fff;padding:10px;border-radius:12px;display:inline-block}
 .qrbox svg{display:block}
@@ -2113,9 +2114,9 @@ video,audio{width:100%;max-height:70vh;background:#000;border-radius:12px}
 #loginpage.show{display:block}
 .loginwrap{min-height:100%;display:grid;grid-template-columns:1.15fr 1fr;max-width:1180px;margin:0 auto}
 .loginhero{padding:56px 48px;display:flex;flex-direction:column;justify-content:center;gap:18px;
-background:linear-gradient(150deg,#dbeafe,#eef2f7 55%,#ede9fe)}
-:root[data-theme="dark"] .loginhero{background:linear-gradient(150deg,#16263f,#12161d 55%,#241a3d)}
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .loginhero{background:linear-gradient(150deg,#16263f,#12161d 55%,#241a3d)}}
+background:linear-gradient(150deg,#e9e2d2,#f0ede6 55%,#e3e9f2)}
+:root[data-theme="dark"] .loginhero{background:linear-gradient(150deg,#2c2c2e,#1c1c1e 55%,#1c3557)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .loginhero{background:linear-gradient(150deg,#2c2c2e,#1c1c1e 55%,#1c3557)}}
 .loginhero h2{font-size:40px;margin:0;letter-spacing:.02em}
 .loginhero p{color:var(--mut);font-size:16px;line-height:1.7;margin:0;max-width:440px}
 .loginhero svg{width:100%;max-width:520px;height:auto;filter:drop-shadow(0 18px 34px rgba(37,99,235,.25))}
@@ -2158,7 +2159,6 @@ box-shadow:0 6px 18px rgba(37,99,235,.35)}
 <label class="mut">时间 <select id="ftime"><option value="">不限</option>
 <option value="1">最近 1 天</option><option value="7">最近 7 天</option>
 <option value="30">最近 30 天</option><option value="365">最近 1 年</option></select></label>
-<span class="mut">右键文件出菜单 · Ctrl+A 全选 · F2 重命名 · Delete 删除 · Ctrl+C/V 复制粘贴</span>
 </div>
 <nav id="nav">
 <button data-view="list" class="on">我的文件</button>
@@ -5865,10 +5865,11 @@ SHARE_HTML = r"""<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>外链分享 · Muse 文件系统</title>
 <style>
-:root{--bg:#eef2f7;--card:#fff;--ink:#1f2733;--mut:#7a8699;--line:#e4eaf2;
---blue:#2563eb;--blue2:#3b82f6;--soft:#e3ecfd;--shadow:0 6px 24px rgba(31,58,104,.10)}
-@media (prefers-color-scheme:dark){:root{--bg:#12161d;--card:#1c222c;--ink:#e8edf5;
---mut:#93a1b5;--line:#2a333f;--soft:#22365c;--shadow:0 6px 24px rgba(0,0,0,.45)}}
+:root{--bg:#f0ede6;--card:#fbfaf6;--ink:#2b2b2e;--mut:#6e6e73;--line:#ded9cd;
+--blue:#0071e3;--blue2:#0a84ff;--soft:#e6eefb;--header:rgba(251,250,246,.82);
+--markbg:#ffdf7e;--markink:#3d3200;--shadow:0 4px 20px rgba(80,70,50,.10),0 1px 3px rgba(80,70,50,.08)}
+@media (prefers-color-scheme:dark){:root{--bg:#1c1c1e;--card:#2c2c2e;--ink:#f5f5f7;
+--mut:#98989f;--line:#3a3a3c;--soft:#1c3557;--header:rgba(28,28,30,.82);--markbg:#7a5c00;--markink:#fff3c4;--shadow:0 6px 24px rgba(0,0,0,.45)}}
 *{box-sizing:border-box}
 body{font-family:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
 margin:0;background:var(--bg);color:var(--ink)}
