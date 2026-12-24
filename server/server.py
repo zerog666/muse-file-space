@@ -2138,6 +2138,45 @@ box-shadow:0 6px 18px rgba(37,99,235,.35)}
 .loginhero h2{font-size:30px}.loginhero svg{max-width:340px}
 .loginform{padding:20px 18px 44px}}
 
+.meta-mobile{display:none}
+/* 移动端布局：顶栏紧凑横排、整块不粘性遮挡列表、文件行名称优先 */
+@media (max-width:640px){
+header{position:static;padding:10px 12px}
+.toprow{flex-wrap:nowrap;gap:5px;margin-bottom:8px}
+.toprow h1{font-size:15px;white-space:nowrap;flex:none;letter-spacing:0}
+.toprow button{flex:1 1 0;min-width:0;padding:6px 2px;font-size:0;white-space:nowrap}
+.toprow button::after{font-size:12px}
+#themebtn::after{content:"日夜"}
+#sharesbtn::after{content:"分享"}
+#logsbtn::after{content:"日志"}
+#accountbtn::after{content:"账号"}
+#logoutbtn::after{content:"退出"}
+#search{padding:9px 14px;font-size:14px}
+#searchfilters{margin-top:6px!important;gap:6px}
+#searchfilters select{padding:4px 6px}
+nav{margin-top:8px;gap:5px}
+nav button{padding:5px 10px;font-size:13px}
+nav .acts{flex:1 1 100%;margin-left:0;gap:5px}
+nav button.act{flex:1 1 40%;padding:7px 6px;text-align:center}
+main{padding:10px 10px 110px}
+.toolbar{gap:6px;margin:8px 0}
+#filters{gap:5px;margin-bottom:8px}
+#filters button,#ttabs button{padding:4px 11px}
+#drop{padding:10px;font-size:13px;margin-bottom:8px}
+.filetable thead{display:none}
+.filetable td{padding:10px 8px}
+.filetable td:nth-child(3),.filetable td:nth-child(4){display:none}
+.filetable td:first-child{width:30px;padding-right:0}
+.filetable td:last-child{width:44px;text-align:right;padding-left:0}
+.filetable .name{word-break:normal;overflow-wrap:anywhere}
+.meta-mobile{display:block}
+.tile{width:30px;height:30px;margin-right:8px}
+.grid{grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px}
+.card{padding:12px;overflow-wrap:anywhere}
+#batch{max-width:94vw;flex-wrap:wrap;justify-content:center;border-radius:18px;bottom:12px;padding:8px 12px}
+#queue{left:10px;bottom:12px}
+dialog{max-width:94vw;padding:16px}
+}
 .treerow{display:flex;align-items:center;gap:6px;padding:7px 8px;border-radius:9px;cursor:pointer;white-space:nowrap}
 .treerow:hover{background:var(--soft)}
 .treerow.sel{background:var(--blue);color:#fff}
@@ -4919,14 +4958,14 @@ function render(folders, files) {
       + '</div>';
     return;
   }
-  el.innerHTML = extra + `<table><thead><tr>
+  el.innerHTML = extra + `<table class="filetable"><thead><tr>
     <th><input type="checkbox" onchange="toggleAll(this)"></th>
     <th>名称</th><th>大小</th><th>修改时间</th><th>操作</th></tr></thead><tbody>`
     + folders.map(f => `<tr data-folder="${esc(f.path)}" data-fname="${esc(f.name)}" data-fcount="${f.file_count}"><td></td><td class="name"><span class="tile folder">📁</span><a onclick="go('${esc(f.path)}')">${esc(f.name)}</a>
-        <div class="mut">${f.file_count} 个文件</div></td><td>${fmt(f.size)}</td><td></td>
+        <div class="mut">${f.file_count} 个文件</div><div class="mut meta-mobile">${fmt(f.size)}</div></td><td>${fmt(f.size)}</td><td></td>
         <td><button onclick="folderMenu('${esc(f.path)}','${esc(f.name)}',${f.file_count})">⋮</button></td></tr>`).join('')
     + files.map(f => `<tr data-file="${f.id}"><td><input type="checkbox" class="sel" value="${f.id}" onchange="updateBatch()"></td>
-        <td class="name">${tile(f.name)}${f.starred ? '★ ' : ''}${hi(f.name)}<div class="mut">${esc(f.folder || '/')}</div>${noteLine(f)}</td>
+        <td class="name">${tile(f.name)}${f.starred ? '★ ' : ''}${hi(f.name)}<div class="mut meta-mobile">${fmt(f.size)} · ${when(f.updated_at)}</div><div class="mut">${esc(f.folder || '/')}</div>${noteLine(f)}</td>
         <td>${fmt(f.size)}</td><td class="mut">${when(f.updated_at)}</td><td>${ops(f)}</td></tr>`).join('')
     + '</tbody></table>';
 }
@@ -5893,6 +5932,9 @@ a{color:var(--blue);text-decoration:none;cursor:pointer}
 #preview pre{white-space:pre-wrap;word-break:break-all;background:var(--bg);
 border-radius:12px;padding:16px;max-height:60vh;overflow:auto}
 .err{color:#dc2626}
+@media (max-width:640px){main{padding:14px 10px 60px}.card{padding:16px}
+h1{font-size:18px;word-break:normal;overflow-wrap:anywhere}
+td,th{padding:9px 6px}.name{word-break:normal;overflow-wrap:anywhere}}
 </style></head><body><main>
 <div class="card" id="box"><p class="mut">正在打开分享…</p></div>
 </main><script>
