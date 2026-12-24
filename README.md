@@ -35,8 +35,12 @@
   多文件/文件夹 ZIP 打包下载（下载进度弹窗可暂停/继续/取消）、重命名（同名冲突明说不覆盖、改扩展名提醒）、移动、复制、
   星标、文件详情（大小/时间/类型）
 - **批量**：全选 + 底部操作栏（打包下载/加星标/删除），逐个报告成功失败
+- **删除确认**：单文件、文件夹、批量删除、重复清理、回收站彻底删除/
+  清空/清理超过 30 天，删除前都弹居中确认框（名称或数量、大小，
+  并说明进回收站还是彻底删除），确认才删、取消不删
 - **回收站**：恢复（同名自动改名「(已恢复)」并报告）、彻底删除、
-  超过 30 天一键清理（不自动删）
+  清空回收站、超过 30 天一键清理（不自动删）；文件夹删除时其中文件
+  进回收站
 - **存储空间**：实测已用、按类型占用、最大的文件、
   重复清理删旧/删新（经回收站）
 - **完整性**：逐个 SHA-256 校验并报告完好数
@@ -119,14 +123,14 @@ FILE_SPACE_TOKEN=部署者口令 FILE_SPACE_COLLAB_TOKEN=协作者口令 \
 | `GET /api/list?folder=&sort=name\|time\|time_asc\|size` | 列文件夹（含递归文件数）与文件 |
 | `GET /api/search?q=&sort=` | 按文件名搜索 |
 | `GET /api/recent` / `GET /api/starred` | 最近使用 / 已加星标 |
-| `GET /api/trash`，`POST /api/trash/purge-old` | 回收站 / 清理超过 30 天 |
+| `GET /api/trash`，`POST /api/trash/purge-old`，`POST /api/trash/empty` | 回收站 / 清理超过 30 天 / 清空回收站（仅部署者） |
 | `GET /api/settings`，`POST /api/settings` | 协作者全局权限开关（仅部署者可改） |
 | `POST /api/folders/access` `{path,mode}` | 文件夹单独授权（仅部署者） |
 | `POST /api/files/<id>/access` `{mode}` | 单文件单独授权（仅部署者） |
 | `POST /api/folders/rename` | 文件夹重命名 |
 | `POST /api/files/<id>/content` `{content}` | 编辑文本文件 |
 | `POST /api/text-files` | 新建文本文件 |
-| `POST /api/folders`，`POST /api/folders/move` | 新建 / 移动文件夹（环路检查） |
+| `POST /api/folders`，`POST /api/folders/move`，`POST /api/folders/delete` | 新建 / 移动文件夹（环路检查）/ 删除文件夹（文件进回收站） |
 | `POST /api/duplicates/cleanup` `{keep:newest\|oldest}` | 重复清理（经回收站） |
 | `POST /api/upload/init` → `PUT /api/upload/<id>?offset=` → `POST /api/upload/<id>/complete` | 分片断点续传；重复文件 init 直接返回 `skipped` |
 | `POST /api/files?name=&folder=` | 小文件直传（raw body） |

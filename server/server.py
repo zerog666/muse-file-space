@@ -483,6 +483,23 @@ class Handler(BaseHTTPRequestHandler):
                                    "count": len(purged),
                                    "bytes": sum(p["size"] for p in purged)})
 
+        if path == "/api/trash/empty" and method == "POST":
+            if self._role != "owner":
+                self.drain_body()
+                return self.send_json(
+                    {"error": "forbidden：只有部署者能清空回收站"}, 403)
+            purged = []
+            for fid, rec in list(META["files"].items()):
+                if rec["trashed"]:
+                    if os.path.exists(blob_path(fid)):
+                        os.remove(blob_path(fid))
+                    purged.append(public_rec(rec))
+                    del META["files"][fid]
+            save_meta()
+            return self.send_json({"ok": True, "purged": purged,
+                                   "count": len(purged),
+                                   "bytes": sum(p["size"] for p in purged)})
+
         if path == "/api/settings" and method == "GET":
             return self.send_json({
                 "collaborator_access": META["settings"]["collaborator_access"],
@@ -567,6 +584,35 @@ class Handler(BaseHTTPRequestHandler):
                     META["folders"].append(p)
             save_meta()
             return self.send_json({"ok": True, "folder": folder})
+
+        if path == "/api/folders/delete" and method == "POST":
+            body = self.read_json()
+            src = norm_folder(body.get("path", ""))
+            if not src:
+                return self.send_json({"error": "path required"}, 400)
+            denied = self.deny(effective_folder_mode(src), write=True)
+            if denied:
+                return denied
+            # 文件夹删除：其中文件进回收站（可恢复），文件夹登记移除；
+            # 协作者看不到（单独关闭）的文件不删，文件夹会因其存在而保留
+            trashed = 0
+            for rec in META["files"].values():
+                if (not rec["trashed"] and self.visible(rec)
+                        and (rec["folder"] == src
+                             or rec["folder"].startswith(src + "/"))):
+                    rec["trashed"] = True
+                    rec["trashed_at"] = int(time.time())
+                    trashed += 1
+            META["folders"] = [
+                f for f in META["folders"]
+                if f != src and not f.startswith(src + "/")]
+            access = META["settings"].setdefault("folder_access", {})
+            for key in list(access):
+                if key == src or key.startswith(src + "/"):
+                    del access[key]
+            save_meta()
+            return self.send_json({"ok": True, "path": src,
+                                   "trashed_files": trashed})
 
         if path == "/api/folders/move" and method == "POST":
             body = self.read_json()
@@ -1187,6 +1233,12 @@ opacity:0;pointer-events:none;transition:.25s;z-index:9;box-shadow:var(--shadow)
 <button onclick="batchTrash()">删除</button>
 <button onclick="clearSel()">取消</button></div>
 <dialog id="detail"></dialog>
+<dialog id="confirmdlg" style="position:fixed;inset:0;margin:auto;height:fit-content;width:min(380px,90vw)">
+<h3 id="confirmtitle">确认删除</h3><p id="confirmmsg"></p>
+<div style="display:flex;gap:10px;justify-content:flex-end">
+<button id="confirmcancel">取消</button>
+<button id="confirmok" style="background:#dc2626;color:#fff;border:0;border-radius:10px;padding:9px 18px;font-weight:600">删除</button>
+</div></dialog>
 <dialog id="menu" style="position:fixed;inset:0;margin:auto;height:fit-content;width:min(360px,90vw)"></dialog>
 <dialog id="dl" style="position:fixed;inset:0;margin:auto;height:fit-content;width:min(420px,92vw)">
 <h3 id="dlname">下载</h3><progress id="dlbar" max="100" value="0" style="width:100%"></progress>
@@ -1237,6 +1289,22 @@ document.getElementById('collabseg').addEventListener('click', async e => {
   toast('协作者权限已保存');
   refresh();
 });
+function confirmBox(title, msg, okLabel) {
+  return new Promise(resolve => {
+    const dlg = document.getElementById('confirmdlg');
+    document.getElementById('confirmtitle').textContent = title;
+    document.getElementById('confirmmsg').textContent = msg;
+    const ok = document.getElementById('confirmok');
+    ok.textContent = okLabel || '删除';
+    const done = v => { dlg.close(); ok.onclick = null;
+      document.getElementById('confirmcancel').onclick = null;
+      dlg.oncancel = null; resolve(v); };
+    ok.onclick = () => done(true);
+    document.getElementById('confirmcancel').onclick = () => done(false);
+    dlg.oncancel = () => done(false);
+    dlg.showModal();
+  });
+}
 function toast(msg) {
   const t = document.getElementById('toast');
   t.textContent = msg; t.classList.add('show');
@@ -1322,15 +1390,27 @@ function fileMenu(id) {
     ['重命名', () => renameF(id, f.name)], ['移动', () => moveF(id)],
     ['复制', () => copyF(id)],
     [f.starred ? '取消星标' : '加星标', () => starF(id, f.starred ? 0 : 1)],
-    ['删除', () => act(id, 'trash')]]);
+    ['删除', () => trashFile(id, f.name)]]);
 }
-function folderMenu(path, name, mode, eff) {
+function folderMenu(path, name, mode, eff, count) {
   showMenu('文件夹 ' + name, [
     ['打开', () => go(path)], ['打包下载', () => zipFolder(path, name)],
     ['协作者权限：' + modeName(mode) + '（生效 ' + modeName(eff) + '）',
      () => accessMenu('folder', path, mode)],
     ['重命名', () => renameFolder(path, name)],
-    ['移动', () => moveFolder(path)]]);
+    ['移动', () => moveFolder(path)],
+    ['删除文件夹', () => deleteFolder(path, name, count)]]);
+}
+async function deleteFolder(path, name, count) {
+  const n = count == null ? '' : `，其中 ${count} 个文件`;
+  if (!await confirmBox('删除文件夹',
+      `确定删除文件夹「${name}」${n}？文件将移入回收站，可恢复。`,
+      '移入回收站')) return;
+  await api('/api/folders/delete', {method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({path})});
+  if (folder === path || folder.startsWith(path + '/')) folder = '';
+  refresh();
 }
 async function renameFolder(path, old) {
   const name = prompt('重命名文件夹', old); if (!name || name === old) return;
@@ -1393,7 +1473,8 @@ function render(folders, files) {
   if (typeFilter !== 'all') files = files.filter(f => typeOf(f.name) === typeFilter);
   const el = document.getElementById('content');
   let extra = view === 'trash'
-    ? '<div class="toolbar"><button onclick="purgeOld()">清理超过 30 天的</button></div>' : '';
+    ? '<div class="toolbar"><button onclick="purgeOld()">清理超过 30 天的</button>'
+      + '<button onclick="emptyTrash()">清空回收站</button></div>' : '';
   if (!folders.length && !files.length) {
     el.innerHTML = extra + '<div class="empty"><span class="badge2">☁</span><br>这里是空的<br><span class="mut">点右下角「+ 新建」上传文件，上传在后台进行</span></div>';
     return;
@@ -1403,7 +1484,7 @@ function render(folders, files) {
       + folders.map(f => `<div class="card"><span class="tile folder">📁</span><a onclick="go('${esc(f.path)}')">${esc(f.name)}</a>
           <div class="mut">${f.file_count} 个文件 · ${fmt(f.size)}</div>
           <span class="badge">协作者${modeName(f.effective_collab_mode)}</span>
-          <button onclick="folderMenu('${esc(f.path)}','${esc(f.name)}','${f.collab_mode}','${f.effective_collab_mode}')">⋮</button></div>`).join('')
+          <button onclick="folderMenu('${esc(f.path)}','${esc(f.name)}','${f.collab_mode}','${f.effective_collab_mode}',${f.file_count})">⋮</button></div>`).join('')
       + files.map(f => `<div class="card"><input type="checkbox" class="sel" value="${f.id}" onchange="updateBatch()">
           <div class="name">${tile(f.name)}${f.starred ? '★ ' : ''}${esc(f.name)}</div>
           <div class="mut">${fmt(f.size)} · ${when(f.updated_at)}</div>${ops(f)}</div>`).join('')
@@ -1415,7 +1496,7 @@ function render(folders, files) {
     <th>名称</th><th>大小</th><th>修改时间</th><th>操作</th></tr></thead><tbody>`
     + folders.map(f => `<tr><td></td><td class="name"><span class="tile folder">📁</span><a onclick="go('${esc(f.path)}')">${esc(f.name)}</a>
         <div class="mut">${f.file_count} 个文件 · <span class="badge">协作者${modeName(f.effective_collab_mode)}</span></div></td><td>${fmt(f.size)}</td><td></td>
-        <td><button onclick="folderMenu('${esc(f.path)}','${esc(f.name)}','${f.collab_mode}','${f.effective_collab_mode}')">⋮</button></td></tr>`).join('')
+        <td><button onclick="folderMenu('${esc(f.path)}','${esc(f.name)}','${f.collab_mode}','${f.effective_collab_mode}',${f.file_count})">⋮</button></td></tr>`).join('')
     + files.map(f => `<tr><td><input type="checkbox" class="sel" value="${f.id}" onchange="updateBatch()"></td>
         <td class="name">${tile(f.name)}${f.starred ? '★ ' : ''}${esc(f.name)}<div class="mut">${esc(f.folder || '/')}</div></td>
         <td>${fmt(f.size)}</td><td class="mut">${when(f.updated_at)}</td><td>${ops(f)}</td></tr>`).join('')
@@ -1438,6 +1519,10 @@ async function showStorage() {
     <button onclick="dupClean('oldest')">删新留旧</button>`;
 }
 async function dupClean(keep) {
+  if (!await confirmBox('清理重复文件',
+      keep === 'newest' ? '确定删旧留新？多余的重复文件将移入回收站，可恢复。'
+                        : '确定删新留旧？多余的重复文件将移入回收站，可恢复。',
+      '移入回收站')) return;
   const d = await (await api('/api/duplicates/cleanup', {method: 'POST',
     headers: {'Content-Type': 'application/json'}, body: JSON.stringify({keep})})).json();
   alert('已移入回收站 ' + d.count + ' 个重复文件'); refresh();
@@ -1459,7 +1544,23 @@ function updateBatch() {
 }
 function clearSel() { document.querySelectorAll('.sel').forEach(x => x.checked = false); updateBatch(); }
 async function batchTrash() {
-  const ids = selected(); let ok = 0, fail = [];
+  const ids = selected(); if (!ids.length) return;
+  const picked = lastFiles.filter(f => ids.includes(f.id));
+  const bytes = picked.reduce((a, f) => a + f.size, 0);
+  if (view === 'trash') {
+    if (!await confirmBox('彻底删除',
+        `确定彻底删除选中的 ${ids.length} 个文件（共 ${fmt(bytes)}）？不可恢复。`,
+        '彻底删除')) return;
+    let ok = 0, fail = [];
+    for (const id of ids) { try { await api(`/api/files/${id}`, {method: 'DELETE'}); ok++; }
+      catch (e) { fail.push(id); } }
+    alert(`彻底删除完成：成功 ${ok}，失败 ${fail.length}`); refresh();
+    return;
+  }
+  if (!await confirmBox('批量删除',
+      `确定删除选中的 ${ids.length} 个文件（共 ${fmt(bytes)}）？文件将移入回收站，可恢复。`,
+      '移入回收站')) return;
+  let ok = 0, fail = [];
   for (const id of ids) { try { await api(`/api/files/${id}/trash`, {method: 'POST'}); ok++; }
     catch (e) { fail.push(id); } }
   alert(`删除完成：成功 ${ok}，失败 ${fail.length}`); refresh();
@@ -1486,17 +1587,39 @@ async function newText() {
   view = 'list'; refresh();
 }
 async function act(id, what) { await api(`/api/files/${id}/${what}`, {method: 'POST'}); refresh(); }
+async function trashFile(id, name) {
+  if (!await confirmBox('删除文件',
+      `确定删除「${name}」？文件将移入回收站，可恢复。`, '移入回收站')) return;
+  await api(`/api/files/${id}/trash`, {method: 'POST'}); refresh();
+}
 async function restoreF(id) {
   const d = await (await api(`/api/files/${id}/restore`, {method: 'POST'})).json();
   if (d.renamed) alert('原位置有同名文件，已改名恢复为：' + d.file.name);
   refresh();
 }
-async function purge(id) { if (confirm('彻底删除？不可恢复')) {
-  await api(`/api/files/${id}`, {method: 'DELETE'}); refresh(); } }
+async function purge(id) {
+  const f = menuFiles[id];
+  if (!await confirmBox('彻底删除',
+      `确定彻底删除「${f ? f.name : id}」？不可恢复。`, '彻底删除')) return;
+  await api(`/api/files/${id}`, {method: 'DELETE'}); refresh();
+}
 async function purgeOld() {
-  if (!confirm('彻底删除回收站里超过 30 天的文件？')) return;
+  const cutoff = Date.now() / 1000 - 30 * 86400;
+  const old = lastFiles.filter(f => (f.trashed_at || 0) < cutoff);
+  const bytes = old.reduce((a, f) => a + f.size, 0);
+  if (!await confirmBox('清理超过 30 天的',
+      `确定彻底删除回收站里超过 30 天的 ${old.length} 个文件（共 ${fmt(bytes)}）？不可恢复。`,
+      '彻底删除')) return;
   const d = await (await api('/api/trash/purge-old', {method: 'POST'})).json();
   alert(`已清理 ${d.count} 个，释放 ${fmt(d.bytes)}`); refresh();
+}
+async function emptyTrash() {
+  const bytes = lastFiles.reduce((a, f) => a + f.size, 0);
+  if (!await confirmBox('清空回收站',
+      `确定清空回收站？其中 ${lastFiles.length} 个文件（共 ${fmt(bytes)}）将彻底删除，不可恢复。`,
+      '清空回收站')) return;
+  const d = await (await api('/api/trash/empty', {method: 'POST'})).json();
+  alert(`已清空 ${d.count} 个，释放 ${fmt(d.bytes)}`); refresh();
 }
 async function renameF(id, old) {
   const stem = old.includes('.') ? old.slice(0, old.lastIndexOf('.')) : old;
