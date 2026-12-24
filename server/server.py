@@ -1214,9 +1214,11 @@ main{max-width:1020px;margin:0 auto;padding:16px 16px 120px}
 .toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0}
 .toolbar select{border:1px solid var(--line);border-radius:10px;padding:6px 8px;
 background:var(--card);color:var(--ink)}
-#filters{display:flex;gap:8px;flex-wrap:wrap;margin:4px 0 12px}
-#filters button{border-radius:999px;padding:5px 14px;font-size:13px}
-#filters button.on{background:var(--blue);color:#fff;border-color:var(--blue);font-weight:600}
+#filters,#ttabs{display:flex;gap:8px;flex-wrap:wrap;margin:4px 0 12px}
+#filters button,#ttabs button{border-radius:999px;padding:5px 14px;font-size:13px}
+#filters button.on,#ttabs button.on{background:var(--blue);color:#fff;border-color:var(--blue);font-weight:600}
+#ttabs .cnt{display:inline-block;min-width:18px;padding:0 5px;margin-left:6px;border-radius:999px;background:var(--soft);color:var(--mut);font-size:11px;line-height:18px;text-align:center}
+#ttabs button.on .cnt{background:rgba(255,255,255,.25);color:#fff}
 table{width:100%;border-collapse:separate;border-spacing:0;background:var(--card);
 border-radius:16px;overflow:hidden;box-shadow:var(--shadow)}
 td,th{padding:11px 14px;border-bottom:1px solid var(--line);text-align:left;font-size:14px}
@@ -1872,23 +1874,40 @@ function taskFinish(t, status, note) {
   if (status === 'done') t.done = t.size || t.done;
   renderTransfers();
 }
+let transferTab = 'all';
+const TRANSFER_TABS = [['all','全部'],['up','上传'],['down','下载'],
+  ['done','已完成'],['failed','已失败']];
+function taskInTab(t, tab) {
+  const running = ['active','waiting','paused'].includes(t.status);
+  if (tab === 'all') return true;
+  if (tab === 'up') return t.dir === 'up' && running;
+  if (tab === 'down') return t.dir === 'down' && running;
+  if (tab === 'done') return t.status === 'done';
+  return ['failed','cancelled','skipped'].includes(t.status);
+}
+function setTransferTab(tab) { transferTab = tab; renderTransfers(); }
 function showTransfers() {
   document.getElementById('content').innerHTML =
     `<div class="toolbar"><strong>传输</strong><span class="mut">全部上传与下载进程</span>
      <span style="flex:1"></span>
      <button onclick="clearFinished()">清除已完成/失败记录</button></div>
+     <div id="ttabs"></div>
      <div id="tasklist"></div>`;
   renderTransfers();
 }
 function renderTransfers() {
   const el = document.getElementById('tasklist');
   if (!el || view !== 'transfers') return;
-  if (!tasks.length) {
+  const tabs = document.getElementById('ttabs');
+  if (tabs) tabs.innerHTML = TRANSFER_TABS.map(([k, label]) =>
+    `<button class="${transferTab === k ? 'on' : ''}" onclick="setTransferTab('${k}')">${label}<span class="cnt">${tasks.filter(t => taskInTab(t, k)).length}</span></button>`).join('');
+  const shown = tasks.filter(t => taskInTab(t, transferTab));
+  if (!shown.length) {
     el.innerHTML = '<div class="empty"><span class="badge2">⇅</span><br>暂无传输任务<br><span class="mut">上传或下载时这里会列出全部进程</span></div>';
     return;
   }
   el.innerHTML = '<table><thead><tr><th>文件</th><th>方向</th><th>大小</th><th>进度</th><th>速度/状态</th><th>操作</th></tr></thead><tbody>'
-    + tasks.map(t => {
+    + shown.map(t => {
       const pct = t.size ? Math.min(100, Math.round(t.done * 100 / t.size))
         : (t.status === 'done' ? 100 : 0);
       const running = t.status === 'active' || t.status === 'waiting' || t.status === 'paused';
