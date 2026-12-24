@@ -4,17 +4,18 @@
 一套私人文件系统：搜索、我的文件/最近使用/已加星标/回收站/存储空间、
 排序、列表/网格、文件夹文件数、悬浮新建（上传文件/整个文件夹/新建文件夹/
 新建文本）、拖拽/点击/粘贴上传、分片断点续传、去重自动跳过、预览、下载、
-多文件 ZIP、重命名、移动/复制、星标、批量操作、完整性检查，
+多文件/文件夹 ZIP 打包下载（下载进度弹窗可暂停/继续/取消）、重命名、移动/复制、星标、批量操作、完整性检查，
+协作者权限可按全局/文件夹/单文件三级单独授权（单文件 > 文件夹 > 全局），
 以及给助手分页读文本的 /api/files/<id>/text 接口（UTF-8/GB18030）。
 
 用法：
     FILE_SPACE_TOKEN=你的口令 python3 server.py [--host 127.0.0.1] [--port 8765] [--data ./data]
 
-- 主人口令只从环境变量 FILE_SPACE_TOKEN 读；没设则随机生成并在启动时打印一次。
+- 部署者口令只从环境变量 FILE_SPACE_TOKEN 读；没设则随机生成并在启动时打印一次。
 - 可选协作者口令 FILE_SPACE_COLLAB_TOKEN：协作者能做什么由空间内
   「协作者权限」开关决定（全读写/只读/关闭，持久保存）。
   新装默认只读；老部署已有保存设置不变，没有保存设置的升级后按只读。
-  平台层给了协作者权限、空间内部守卫却只认主人，是共享云盘打不开的
+  平台层给了协作者权限、空间内部守卫却只认部署者，是共享云盘打不开的
   常见坑；拒绝时返回 403 并带真实原因，不要伪装成网络错误。
 - 默认只绑 127.0.0.1。要对外提供服务，请放在带 HTTPS 的反向代理后面，
   不要把明文 HTTP 直接暴露到公网。
@@ -81,7 +82,9 @@ def load_meta():
     if META["settings"].get("collaborator_access") not in COLLAB_MODES:
         META["settings"]["collaborator_access"] = "readonly"
     # 老数据兜底：星标/最近/回收站时间等新字段
+    META["settings"].setdefault("folder_access", {})
     for rec in META["files"].values():
+        rec.setdefault("collab_mode", "inherit")
         rec.setdefault("starred", False)
         rec.setdefault("last_opened_at", None)
         rec.setdefault("trashed_at", None)
@@ -126,19 +129,52 @@ def public_rec(rec):
         "last_opened_at": rec.get("last_opened_at"),
         "trashed_at": rec.get("trashed_at"),
         "ext": ext_of(rec["name"]),
+        "collab_mode": rec.get("collab_mode", "inherit"),
+        "effective_collab_mode": effective_file_mode(rec),
     }
 
 
+def effective_folder_mode(path):
+    """文件夹协作者权限：自身 > 最近祖先 > 全局。"""
+    access = META["settings"].get("folder_access", {})
+    cur = norm_folder(path)
+    while True:
+        mode = access.get(cur)
+        if mode in COLLAB_MODES:
+            return mode
+        if not cur:
+            break
+        cur = cur.rsplit("/", 1)[0] if "/" in cur else ""
+    return META["settings"].get("collaborator_access", "readonly")
+
+
+def effective_file_mode(rec):
+    """单文件协作者权限：单文件 > 文件夹 > 全局。"""
+    mode = rec.get("collab_mode", "inherit")
+    if mode in COLLAB_MODES:
+        return mode
+    return effective_folder_mode(rec.get("folder", ""))
+
+
 def sort_files(files, sort):
-    """排序：name（默认）/ time 最新在前 / time_asc 最早在前 / size 大在前。"""
-    if sort == "time":
+    """排序：名称/大小/日期/类型，各升序降序。"""
+    if sort in ("time", "date_desc"):
         files.sort(key=lambda r: (-(r.get("updated_at") or r["created_at"]),
                                   r["name"].lower()))
-    elif sort == "time_asc":
+    elif sort in ("time_asc", "date_asc"):
         files.sort(key=lambda r: ((r.get("updated_at") or r["created_at"]),
                                   r["name"].lower()))
-    elif sort == "size":
+    elif sort in ("size", "size_desc"):
         files.sort(key=lambda r: (-r["size"], r["name"].lower()))
+    elif sort == "size_asc":
+        files.sort(key=lambda r: (r["size"], r["name"].lower()))
+    elif sort == "name_desc":
+        files.sort(key=lambda r: r["name"].lower(), reverse=True)
+    elif sort in ("type", "type_asc"):
+        files.sort(key=lambda r: (ext_of(r["name"]), r["name"].lower()))
+    elif sort == "type_desc":
+        files.sort(key=lambda r: (ext_of(r["name"]), r["name"].lower()),
+                   reverse=True)
     else:
         files.sort(key=lambda r: r["name"].lower())
     return files
@@ -255,6 +291,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def read_body(self):
         length = int(self.headers.get("Content-Length") or 0)
+        self._body_read = True
         return self.rfile.read(length) if length else b""
 
     def read_json(self):
@@ -291,13 +328,16 @@ class Handler(BaseHTTPRequestHandler):
                 # 协作者守卫与空间内权限开关一致；拒绝返回 403+真实原因，
                 # 不要伪装成网络错误（共享云盘打不开的常见坑）。
                 if role == "collaborator":
+                    # 全局关闭且无单独放行时整体拒绝；有文件夹/单文件
+                    # 单独授权时由各接口按有效档位判定
                     mode = META["settings"]["collaborator_access"]
-                    if mode == "off":
+                    has_override = bool(
+                        META["settings"].get("folder_access")) or any(
+                        r.get("collab_mode") in COLLAB_MODES
+                        for r in META["files"].values())
+                    if mode == "off" and not has_override:
                         return self.send_json(
                             {"error": "forbidden：协作者权限已关闭"}, 403)
-                    if mode == "readonly" and method != "GET":
-                        return self.send_json(
-                            {"error": "forbidden：协作者为只读，不能修改"}, 403)
                 self._role = role
                 return self.api(method, path, query)
         except BrokenPipeError:
@@ -308,11 +348,46 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 pass
 
+    # --- 协作者权限判定（单文件 > 文件夹 > 全局）---
+    def drain_body(self):
+        # 拒绝前读掉请求体，避免 HTTP/1.1 长连接把残留 body 当下一请求
+        if getattr(self, "_body_read", False):
+            return
+        self._body_read = True
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            if 0 < length <= 16 * 1024 * 1024:
+                self.rfile.read(length)
+        except Exception:
+            pass
+
+    def deny(self, mode, write=False):
+        if self._role != "collaborator":
+            return None
+        if mode == "off" or (write and mode != "full"):
+            self.drain_body()
+        if mode == "off":
+            self.send_json({"error": "forbidden：协作者权限已关闭"}, 403)
+            return True
+        if write and mode != "full":
+            self.send_json(
+                {"error": "forbidden：协作者为只读，不能修改"}, 403)
+            return True
+        return None
+
+    def visible(self, rec):
+        return (self._role != "collaborator"
+                or effective_file_mode(rec) != "off")
+
     def api(self, method, path, query):
         q = lambda k, d="": query.get(k, [d])[0]
 
         if path == "/api/list" and method == "GET":
             folder = norm_folder(q("folder"))
+            if folder:
+                denied = self.deny(effective_folder_mode(folder))
+                if denied:
+                    return denied
             subfolders = set()
             for f in META["folders"]:
                 if folder == "" and "/" not in f:
@@ -330,43 +405,59 @@ class Handler(BaseHTTPRequestHandler):
                 elif rf.startswith(folder + "/"):
                     subfolders.add(folder + "/" + rf[len(folder) + 1:].split("/")[0])
             files = [public_rec(r) for r in META["files"].values()
-                     if not r["trashed"] and r["folder"] == folder]
+                     if not r["trashed"] and r["folder"] == folder
+                     and self.visible(r)]
             sort_files(files, q("sort", "name"))
             details = []
             for f in sorted(subfolders):  # 文件夹永远排在文件前面
+                if (self._role == "collaborator"
+                        and effective_folder_mode(f) == "off"):
+                    continue
                 count, size = folder_stats(f)
                 details.append({"path": f, "name": f.split("/")[-1],
-                                "file_count": count, "size": size})
+                                "file_count": count, "size": size,
+                                "collab_mode": META["settings"].get(
+                                    "folder_access", {}).get(f, "inherit"),
+                                "effective_collab_mode":
+                                    effective_folder_mode(f)})
             return self.send_json({"folder": folder,
-                                   "folders": sorted(subfolders),
+                                   "folders": [d["path"] for d in details],
                                    "folder_details": details,
                                    "files": files})
 
         if path == "/api/search" and method == "GET":  # 只按文件名搜，不搜全文
             needle = q("q").lower()
             files = [public_rec(r) for r in META["files"].values()
-                     if not r["trashed"] and needle in r["name"].lower()]
+                     if not r["trashed"] and needle in r["name"].lower()
+                     and self.visible(r)]
             sort_files(files, q("sort", "name"))
             return self.send_json({"files": files})
 
         if path == "/api/recent" and method == "GET":
             files = [public_rec(r) for r in META["files"].values()
-                     if not r["trashed"] and r.get("last_opened_at")]
+                     if not r["trashed"] and r.get("last_opened_at")
+                     and self.visible(r)]
             files.sort(key=lambda r: -r["last_opened_at"])
             return self.send_json({"files": files[:100]})
 
         if path == "/api/starred" and method == "GET":
             files = [public_rec(r) for r in META["files"].values()
-                     if not r["trashed"] and r.get("starred")]
+                     if not r["trashed"] and r.get("starred")
+                     and self.visible(r)]
             sort_files(files, q("sort", "name"))
             return self.send_json({"files": files})
 
         if path == "/api/trash" and method == "GET":
-            files = [public_rec(r) for r in META["files"].values() if r["trashed"]]
+            files = [public_rec(r) for r in META["files"].values()
+                     if r["trashed"] and self.visible(r)]
             files.sort(key=lambda r: -(r.get("trashed_at") or 0))
             return self.send_json({"files": files})
 
         if path == "/api/trash/purge-old" and method == "POST":
+            if self._role != "owner":
+                self.drain_body()
+                return self.send_json(
+                    {"error": "forbidden：只有部署者能彻底清理回收站"}, 403)
             # 一键清理回收站里超过 30 天的；不自动删，必须手动触发
             cutoff = int(time.time()) - 30 * 86400
             purged = []
@@ -385,12 +476,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({
                 "collaborator_access": META["settings"]["collaborator_access"],
                 "role": self._role,
+                "folder_access": META["settings"].get("folder_access", {}),
                 "collaborator_token_set": bool(COLLAB_TOKEN)})
 
         if path == "/api/settings" and method == "POST":
             if self._role != "owner":
+                self.drain_body()
                 return self.send_json(
-                    {"error": "forbidden：只有主人能改协作者权限"}, 403)
+                    {"error": "forbidden：只有部署者能改协作者权限"}, 403)
             mode = self.read_json().get("collaborator_access")
             if mode not in COLLAB_MODES:
                 return self.send_json(
@@ -399,10 +492,62 @@ class Handler(BaseHTTPRequestHandler):
             save_meta()  # 持久保存，重启不丢
             return self.send_json({"ok": True, "collaborator_access": mode})
 
+        if path == "/api/folders/access" and method == "POST":
+            if self._role != "owner":
+                self.drain_body()
+                return self.send_json(
+                    {"error": "forbidden：只有部署者能改协作者权限"}, 403)
+            body = self.read_json()
+            folder = norm_folder(body.get("path", ""))
+            mode = body.get("mode", "inherit")
+            if not folder or mode not in COLLAB_MODES + ("inherit",):
+                return self.send_json(
+                    {"error": "path 必填，mode 须为 inherit/full/readonly/off"},
+                    400)
+            access = META["settings"].setdefault("folder_access", {})
+            if mode == "inherit":
+                access.pop(folder, None)
+            else:
+                access[folder] = mode
+            save_meta()
+            return self.send_json({"ok": True, "path": folder, "mode": mode,
+                                   "effective_collab_mode":
+                                       effective_folder_mode(folder)})
+
+        if path == "/api/folders/rename" and method == "POST":
+            body = self.read_json()
+            src = norm_folder(body.get("from", ""))
+            name = os.path.basename(body.get("name", "")).strip()
+            if not src or not name:
+                return self.send_json({"error": "from/name required"}, 400)
+            denied = self.deny(effective_folder_mode(src), write=True)
+            if denied:
+                return denied
+            parent = src.rsplit("/", 1)[0] if "/" in src else ""
+            dst = (parent + "/" if parent else "") + name
+            if dst != src and dst in META["folders"]:
+                return self.send_json(
+                    {"error": "目标已存在同名文件夹：%s" % dst}, 409)
+            META["folders"] = [
+                dst + f[len(src):] if f == src or f.startswith(src + "/") else f
+                for f in META["folders"]]
+            access = META["settings"].setdefault("folder_access", {})
+            for key in list(access):
+                if key == src or key.startswith(src + "/"):
+                    access[dst + key[len(src):]] = access.pop(key)
+            for rec in META["files"].values():
+                if rec["folder"] == src or rec["folder"].startswith(src + "/"):
+                    rec["folder"] = dst + rec["folder"][len(src):]
+            save_meta()
+            return self.send_json({"ok": True, "from": src, "to": dst})
+
         if path == "/api/folders" and method == "POST":
             folder = norm_folder(self.read_json().get("path", ""))
             if not folder:
                 return self.send_json({"error": "path required"}, 400)
+            denied = self.deny(effective_folder_mode(folder), write=True)
+            if denied:
+                return denied
             # 连同父级一起登记
             parts = folder.split("/")
             for i in range(1, len(parts) + 1):
@@ -426,9 +571,18 @@ class Handler(BaseHTTPRequestHandler):
             if dst in META["folders"]:
                 return self.send_json(
                     {"error": "目标已存在同名文件夹：%s" % dst}, 409)
+            denied = (self.deny(effective_folder_mode(src), write=True)
+                      or self.deny(effective_folder_mode(dst_parent),
+                                   write=True))
+            if denied:
+                return denied
             META["folders"] = [
                 dst + f[len(src):] if f == src or f.startswith(src + "/") else f
                 for f in META["folders"]]
+            access = META["settings"].setdefault("folder_access", {})
+            for key in list(access):
+                if key == src or key.startswith(src + "/"):
+                    access[dst + key[len(src):]] = access.pop(key)
             if dst not in META["folders"]:
                 META["folders"].append(dst)
             moved = 0
@@ -441,10 +595,11 @@ class Handler(BaseHTTPRequestHandler):
                                    "moved_files": moved})
 
         if path == "/api/capacity" and method == "GET":
-            used = sum(r["size"] for r in META["files"].values())
+            used = sum(r["size"] for r in META["files"].values()
+                       if self.visible(r))
             by_type = {}
             for rec in META["files"].values():
-                if rec["trashed"]:
+                if rec["trashed"] or not self.visible(rec):
                     continue
                 t = type_of(rec["name"])
                 by_type.setdefault(t, {"bytes": 0, "count": 0})
@@ -452,12 +607,12 @@ class Handler(BaseHTTPRequestHandler):
                 by_type[t]["count"] += 1
             largest = sorted(
                 (public_rec(r) for r in META["files"].values()
-                 if not r["trashed"]),
+                 if not r["trashed"] and self.visible(r)),
                 key=lambda r: -r["size"])[:10]
             # 重复组：同名+同扩展名+同大小（跨文件夹也算，供清理参考）
             groups = {}
             for rec in META["files"].values():
-                if rec["trashed"]:
+                if rec["trashed"] or not self.visible(rec):
                     continue
                 key = (rec["name"], rec["size"])
                 groups.setdefault(key, []).append(public_rec(rec))
@@ -465,9 +620,10 @@ class Handler(BaseHTTPRequestHandler):
                           for k, v in groups.items() if len(v) > 1]
             return self.send_json({
                 "used_bytes": used,
-                "file_count": len(META["files"]),
+                "file_count": sum(1 for r in META["files"].values()
+                                  if self.visible(r)),
                 "trashed_count": sum(1 for r in META["files"].values()
-                                     if r["trashed"]),
+                                     if r["trashed"] and self.visible(r)),
                 "by_type": by_type,
                 "largest": largest,
                 "duplicates": duplicates,
@@ -475,6 +631,10 @@ class Handler(BaseHTTPRequestHandler):
             })
 
         if path == "/api/duplicates/cleanup" and method == "POST":
+            denied = self.deny(
+                META["settings"]["collaborator_access"], write=True)
+            if denied:
+                return denied
             # 批量清理重复：keep=newest 删旧留新 / keep=oldest 删新留旧，
             # 删除都进回收站，不直接永久删
             keep = self.read_json().get("keep", "newest")
@@ -515,6 +675,9 @@ class Handler(BaseHTTPRequestHandler):
             size = int(body.get("size", -1))
             if not name or size < 0:
                 return self.send_json({"error": "name/size required"}, 400)
+            denied = self.deny(effective_folder_mode(folder), write=True)
+            if denied:
+                return denied
             dup = find_duplicate(name, folder, size)
             if dup:
                 return self.send_json({"status": "skipped",
@@ -584,7 +747,8 @@ class Handler(BaseHTTPRequestHandler):
                    "size": mta["size"], "sha256": sha256_of(blob_path(file_id)),
                    "trashed": False, "created_at": int(time.time()),
                    "updated_at": int(time.time()), "starred": False,
-                   "last_opened_at": None, "trashed_at": None}
+                   "last_opened_at": None, "trashed_at": None,
+                   "collab_mode": "inherit"}
             META["files"][file_id] = rec
             save_meta()
             return self.send_json({"status": "done", "file": public_rec(rec)})
@@ -603,6 +767,9 @@ class Handler(BaseHTTPRequestHandler):
             data = self.read_body()
             if not name:
                 return self.send_json({"error": "name required"}, 400)
+            denied = self.deny(effective_folder_mode(folder), write=True)
+            if denied:
+                return denied
             dup = find_duplicate(name, folder, len(data))
             if dup:
                 return self.send_json({"status": "skipped",
@@ -616,7 +783,8 @@ class Handler(BaseHTTPRequestHandler):
                    "sha256": hashlib.sha256(data).hexdigest(),
                    "trashed": False, "created_at": int(time.time()),
                    "updated_at": int(time.time()), "starred": False,
-                   "last_opened_at": None, "trashed_at": None}
+                   "last_opened_at": None, "trashed_at": None,
+                   "collab_mode": "inherit"}
             META["files"][file_id] = rec
             save_meta()
             return self.send_json({"status": "done", "file": public_rec(rec)})
@@ -628,6 +796,9 @@ class Handler(BaseHTTPRequestHandler):
             content = body.get("content", "")
             if not name:
                 return self.send_json({"error": "name required"}, 400)
+            denied = self.deny(effective_folder_mode(folder), write=True)
+            if denied:
+                return denied
             if name_conflict(name, folder):
                 return self.send_json(
                     {"error": "同名文件已存在：%s，不静默覆盖" % name}, 409)
@@ -641,25 +812,50 @@ class Handler(BaseHTTPRequestHandler):
                    "sha256": hashlib.sha256(data).hexdigest(),
                    "trashed": False, "created_at": now, "updated_at": now,
                    "starred": False, "last_opened_at": None,
-                   "trashed_at": None}
+                   "trashed_at": None, "collab_mode": "inherit"}
             META["files"][file_id] = rec
             save_meta()
             return self.send_json({"status": "done", "file": public_rec(rec)})
 
         if path == "/api/zip" and method == "POST":
-            ids = self.read_json().get("ids", [])
+            body = self.read_json()
+            ids = body.get("ids", [])
+            folder = norm_folder(body.get("folder", ""))
+            recs = []
+            if folder:
+                denied = self.deny(effective_folder_mode(folder))
+                if denied:
+                    return denied
+                recs = [r for r in META["files"].values()
+                        if not r["trashed"] and self.visible(r)
+                        and (r["folder"] == folder
+                             or r["folder"].startswith(folder + "/"))]
+                zip_name = folder.split("/")[-1] + ".zip"
+            else:
+                recs = [META["files"][i] for i in ids
+                        if i in META["files"] and self.visible(META["files"][i])]
+                zip_name = "files.zip"
+            total = sum(r["size"] for r in recs)
+            if total > 512 * 1024 * 1024:
+                return self.send_json(
+                    {"error": "文件夹超过 512 MB，请分子文件夹打包下载"}, 413)
             buf = io.BytesIO()
             with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-                for fid in ids:
-                    rec = META["files"].get(fid)
-                    if rec and os.path.exists(blob_path(fid)):
-                        # 防 ZIP 路径穿越：文件夹规范化、文件名只取 basename
-                        folder = norm_folder(rec["folder"])
-                        arc = (folder + "/" if folder else "") + \
+                if folder:  # 空文件夹也保留目录结构
+                    for f in META["folders"]:
+                        if f == folder or f.startswith(folder + "/"):
+                            if (self._role == "collaborator"
+                                    and effective_folder_mode(f) == "off"):
+                                continue
+                            z.writestr(f + "/", "")
+                for rec in recs:
+                    if os.path.exists(blob_path(rec["id"])):
+                        arc_folder = norm_folder(rec["folder"])
+                        arc = (arc_folder + "/" if arc_folder else "") + \
                             os.path.basename(rec["name"])
-                        z.write(blob_path(fid), arc)
+                        z.write(blob_path(rec["id"]), arc)
             return self.send_bytes(buf.getvalue(), "application/zip",
-                                   filename="files.zip")
+                                   filename=zip_name)
 
         m = re.match(r"^/api/files/([0-9a-f]+)(?:/(\w+))?$", path)
         if m:
@@ -667,9 +863,37 @@ class Handler(BaseHTTPRequestHandler):
             rec = META["files"].get(file_id)
             if not rec:
                 return self.send_json({"error": "no such file"}, 404)
-            if action in ("download", "preview", "text") and method == "GET":
-                rec["last_opened_at"] = int(time.time())  # 最近使用
+            if action == "access" and method == "POST":
+                if self._role != "owner":
+                    self.drain_body()
+                    return self.send_json(
+                        {"error": "forbidden：只有部署者能改协作者权限"}, 403)
+                mode = self.read_json().get("mode", "inherit")
+                if mode not in COLLAB_MODES + ("inherit",):
+                    return self.send_json(
+                        {"error": "mode 须为 inherit/full/readonly/off"}, 400)
+                rec["collab_mode"] = mode
                 save_meta()
+                return self.send_json({"ok": True, "file": public_rec(rec)})
+            write_actions = ("trash", "restore", "rename", "star", "copy",
+                             "move", "content")
+            if action in write_actions or (action is None
+                                           and method == "DELETE"):
+                if action is None and self._role != "owner":
+                    return self.send_json(
+                        {"error": "forbidden：只有部署者能彻底删除"}, 403)
+                denied = self.deny(effective_file_mode(rec), write=True)
+                if denied:
+                    return denied
+            elif action != "touch":
+                denied = self.deny(effective_file_mode(rec))
+                if denied:
+                    return denied
+            if action in ("download", "preview", "text") and method == "GET":
+                if (self._role == "owner"
+                        or effective_file_mode(rec) == "full"):
+                    rec["last_opened_at"] = int(time.time())  # 最近使用
+                    save_meta()
             if action == "detail" and method == "GET":
                 d = public_rec(rec)
                 d["type"] = type_of(rec["name"])
@@ -704,6 +928,16 @@ class Handler(BaseHTTPRequestHandler):
                     "next_offset": offset + len(page)
                     if offset + len(page) < len(text) else None,
                 })
+            if action == "content" and method == "POST":
+                content = self.read_json().get("content", "")
+                data = content.encode("utf-8")
+                with open(blob_path(file_id), "wb") as f:
+                    f.write(data)
+                rec["size"] = len(data)
+                rec["sha256"] = hashlib.sha256(data).hexdigest()
+                rec["updated_at"] = int(time.time())
+                save_meta()
+                return self.send_json({"ok": True, "file": public_rec(rec)})
             if action == "trash" and method == "POST":
                 rec["trashed"] = True
                 rec["trashed_at"] = int(time.time())
@@ -747,6 +981,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"ok": True})
             if action == "copy" and method == "POST":
                 folder = norm_folder(self.read_json().get("folder", rec["folder"]))
+                denied = self.deny(effective_folder_mode(folder), write=True)
+                if denied:
+                    return denied
                 dup = find_duplicate(rec["name"], folder, rec["size"])
                 if dup:
                     return self.send_json({"status": "skipped",
@@ -764,6 +1001,9 @@ class Handler(BaseHTTPRequestHandler):
                                        "file": public_rec(new_rec)})
             if action == "move" and method == "POST":
                 dest = norm_folder(self.read_json().get("folder", ""))
+                denied = self.deny(effective_folder_mode(dest), write=True)
+                if denied:
+                    return denied
                 if name_conflict(rec["name"], dest, exclude_id=file_id):
                     return self.send_json(
                         {"error": "目标已有同名文件：%s，不静默覆盖"
@@ -818,6 +1058,9 @@ a{color:#2563eb;text-decoration:none;cursor:pointer}
 #drop{border:2px dashed #b9c2cc;border-radius:12px;padding:20px;text-align:center;background:#fff;color:#555;margin-bottom:12px}
 #drop.over{border-color:#2563eb;background:#eff4ff}
 dialog{border:0;border-radius:16px;padding:20px;max-width:90vw}
+dialog::backdrop{background:rgba(0,0,0,.35)}
+#menu button{display:block;width:100%;border:0;text-align:left;padding:12px 10px;background:#fff;font-size:15px}
+.badge{color:#1d4ed8;font-size:12px}
 .empty{text-align:center;color:#888;padding:48px 0;background:#fff;border-radius:12px}
 </style></head><body>
 <header>
@@ -837,9 +1080,12 @@ dialog{border:0;border-radius:16px;padding:20px;max-width:90vw}
 <label class="mut">协作者权限
 <select id="collab"><option value="full">全读写</option>
 <option value="readonly">只读</option><option value="off">关闭</option></select></label>
-<select id="sort"><option value="name">名称</option>
-<option value="time">最新在前</option><option value="time_asc">最早在前</option>
-<option value="size">大小</option></select>
+<label class="mut">排序 <select id="sort">
+<option value="name">名称（升序）</option><option value="name_desc">名称（降序）</option>
+<option value="size_asc">大小（升序）</option><option value="size_desc">大小（降序）</option>
+<option value="date_asc">日期（升序）</option><option value="date_desc">日期（降序）</option>
+<option value="type_asc">类型（升序）</option><option value="type_desc">类型（降序）</option>
+</select></label>
 <button id="viewtoggle">网格</button>
 <span class="mut" id="cap"></span>
 </div>
@@ -862,11 +1108,17 @@ dialog{border:0;border-radius:16px;padding:20px;max-width:90vw}
 <button onclick="batchTrash()">删除</button>
 <button onclick="clearSel()">取消</button></div>
 <dialog id="detail"></dialog>
+<dialog id="menu" style="position:fixed;inset:0;margin:auto;height:fit-content;width:min(360px,90vw)"></dialog>
+<dialog id="dl" style="position:fixed;inset:0;margin:auto;height:fit-content;width:min(420px,92vw)">
+<h3 id="dlname">下载</h3><progress id="dlbar" max="100" value="0" style="width:100%"></progress>
+<p class="mut" id="dlnote"></p>
+<button id="dlpause">暂停</button> <button id="dlcancel">取消</button></dialog>
 <script>
 let token = localStorage.getItem('fs_token') || '';
 if (!token) { token = prompt('输入访问口令') || ''; localStorage.setItem('fs_token', token); }
 let folder = '', view = 'list';
 let sort = localStorage.getItem('fs_sort') || 'name';
+sort = {time:'date_desc',time_asc:'date_asc',size:'size_desc',type:'type_asc'}[sort] || sort;
 let grid = localStorage.getItem('fs_grid') === '1';
 document.getElementById('sort').value = sort;
 const H = () => ({'Authorization': 'Bearer ' + token});
@@ -939,14 +1191,74 @@ async function refresh() {
     `已用 ${fmt(c.used_bytes)} · ${c.file_count} 个文件`;
   updateBatch();
 }
-function ops(f) {
-  if (view === 'trash')
-    return `<a onclick="restoreF('${f.id}')">恢复</a> <a onclick="purge('${f.id}')">彻底删除</a>`;
-  return `<a onclick="preview('${f.id}')">预览</a> <a onclick="download('${f.id}')">下载</a>
-    <a onclick="detail('${f.id}')">详情</a> <a onclick="renameF('${f.id}','${esc(f.name)}')">重命名</a>
-    <a onclick="moveF('${f.id}')">移动</a> <a onclick="copyF('${f.id}')">复制</a>
-    <a onclick="starF('${f.id}',${f.starred ? 0 : 1})">${f.starred ? '★' : '☆'}</a>
-    <a onclick="act('${f.id}','trash')">删除</a>`;
+const modeName = m => ({full:'全读写',readonly:'只读',off:'关闭',inherit:'跟随'})[m] || m;
+let menuFiles = {};
+function ops(f) { menuFiles[f.id] = f;
+  return `<button onclick="fileMenu('${f.id}')">⋮</button>`; }
+function showMenu(title, items) {
+  const dlg = document.getElementById('menu');
+  dlg.innerHTML = `<h3>${esc(title)}</h3>` + items.map((it, i) =>
+    `<button data-i="${i}">${esc(it[0])}</button>`).join('')
+    + '<button data-i="-1">取消</button>';
+  dlg.querySelectorAll('button').forEach(b => b.onclick = () => {
+    dlg.close(); const i = +b.dataset.i; if (i >= 0) items[i][1](); });
+  dlg.showModal();
+}
+function accessMenu(kind, target, current) {
+  showMenu('协作者权限（当前：' + modeName(current) + '）',
+    [['跟随', () => setAccess(kind, target, 'inherit')],
+     ['全读写', () => setAccess(kind, target, 'full')],
+     ['只读', () => setAccess(kind, target, 'readonly')],
+     ['关闭', () => setAccess(kind, target, 'off')]]);
+}
+async function setAccess(kind, target, mode) {
+  if (kind === 'file')
+    await api(`/api/files/${target}/access`, {method: 'POST',
+      headers: {'Content-Type': 'application/json'}, body: JSON.stringify({mode})});
+  else
+    await api('/api/folders/access', {method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({path: target, mode})});
+  refresh();
+}
+function fileMenu(id) {
+  const f = menuFiles[id];
+  if (view === 'trash') return showMenu(f.name,
+    [['恢复', () => restoreF(id)], ['彻底删除', () => purge(id)]]);
+  showMenu(f.name, [
+    ['预览', () => preview(id)], ['下载', () => download(id, f.name)],
+    ['详情', () => detail(id)],
+    ['协作者权限：' + modeName(f.collab_mode) +
+      '（生效 ' + modeName(f.effective_collab_mode) + '）',
+     () => accessMenu('file', id, f.collab_mode)],
+    ['编辑文本', () => editText(id, f.name)],
+    ['重命名', () => renameF(id, f.name)], ['移动', () => moveF(id)],
+    ['复制', () => copyF(id)],
+    [f.starred ? '取消星标' : '加星标', () => starF(id, f.starred ? 0 : 1)],
+    ['删除', () => act(id, 'trash')]]);
+}
+function folderMenu(path, name, mode, eff) {
+  showMenu('文件夹 ' + name, [
+    ['打开', () => go(path)], ['打包下载', () => zipFolder(path, name)],
+    ['协作者权限：' + modeName(mode) + '（生效 ' + modeName(eff) + '）',
+     () => accessMenu('folder', path, mode)],
+    ['重命名', () => renameFolder(path, name)],
+    ['移动', () => moveFolder(path)]]);
+}
+async function renameFolder(path, old) {
+  const name = prompt('重命名文件夹', old); if (!name || name === old) return;
+  await api('/api/folders/rename', {method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({from: path, name})});
+  refresh();
+}
+async function editText(id, name) {
+  const d = await (await api(`/api/files/${id}/text?limit=20000`)).json();
+  const content = prompt('编辑文本（保存为 UTF-8）', d.text);
+  if (content === null) return;
+  await api(`/api/files/${id}/content`, {method: 'POST',
+    headers: {'Content-Type': 'application/json'}, body: JSON.stringify({content})});
+  refresh();
 }
 function render(folders, files) {
   const el = document.getElementById('content');
@@ -960,7 +1272,8 @@ function render(folders, files) {
     el.innerHTML = extra + '<div class="grid">'
       + folders.map(f => `<div class="card">📁 <a onclick="go('${esc(f.path)}')">${esc(f.name)}</a>
           <div class="mut">${f.file_count} 个文件 · ${fmt(f.size)}</div>
-          <a onclick="moveFolder('${esc(f.path)}')">移动文件夹</a></div>`).join('')
+          <span class="badge">协作者${modeName(f.effective_collab_mode)}</span>
+          <button onclick="folderMenu('${esc(f.path)}','${esc(f.name)}','${f.collab_mode}','${f.effective_collab_mode}')">⋮</button></div>`).join('')
       + files.map(f => `<div class="card"><input type="checkbox" class="sel" value="${f.id}" onchange="updateBatch()">
           <div class="name">${f.starred ? '★ ' : ''}${esc(f.name)}</div>
           <div class="mut">${fmt(f.size)} · ${when(f.updated_at)}</div>${ops(f)}</div>`).join('')
@@ -971,8 +1284,8 @@ function render(folders, files) {
     <th><input type="checkbox" onchange="toggleAll(this)"></th>
     <th>名称</th><th>大小</th><th>修改时间</th><th>操作</th></tr></thead><tbody>`
     + folders.map(f => `<tr><td></td><td class="name">📁 <a onclick="go('${esc(f.path)}')">${esc(f.name)}</a>
-        <div class="mut">${f.file_count} 个文件</div></td><td>${fmt(f.size)}</td><td></td>
-        <td><a onclick="moveFolder('${esc(f.path)}')">移动</a></td></tr>`).join('')
+        <div class="mut">${f.file_count} 个文件 · <span class="badge">协作者${modeName(f.effective_collab_mode)}</span></div></td><td>${fmt(f.size)}</td><td></td>
+        <td><button onclick="folderMenu('${esc(f.path)}','${esc(f.name)}','${f.collab_mode}','${f.effective_collab_mode}')">⋮</button></td></tr>`).join('')
     + files.map(f => `<tr><td><input type="checkbox" class="sel" value="${f.id}" onchange="updateBatch()"></td>
         <td class="name">${f.starred ? '★ ' : ''}${esc(f.name)}<div class="mut">${esc(f.folder || '/')}</div></td>
         <td>${fmt(f.size)}</td><td class="mut">${when(f.updated_at)}</td><td>${ops(f)}</td></tr>`).join('')
@@ -1101,12 +1414,46 @@ async function detail(id) {
     <button onclick="document.getElementById('detail').close()">关闭</button>`;
   dlg.showModal();
 }
-async function download(id) {
-  const r = await api(`/api/files/${id}/download`);
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(await r.blob());
-  a.download = decodeURIComponent((r.headers.get('Content-Disposition') || '').split("''")[1] || 'file');
-  a.click();
+async function downloadBlob(path, opts, filename) {
+  const dlg = document.getElementById('dl'), bar = document.getElementById('dlbar'),
+    note = document.getElementById('dlnote'), pauseBtn = document.getElementById('dlpause');
+  document.getElementById('dlname').textContent = '下载 ' + filename;
+  bar.value = 0; note.textContent = '准备…'; pauseBtn.textContent = '暂停';
+  let paused = false, cancelled = false;
+  const ctrl = new AbortController();
+  pauseBtn.onclick = () => { paused = !paused;
+    pauseBtn.textContent = paused ? '继续' : '暂停';
+    note.textContent = paused ? '已暂停' : '下载中…'; };
+  document.getElementById('dlcancel').onclick = () => {
+    cancelled = true; ctrl.abort(); dlg.close(); };
+  dlg.showModal();
+  try {
+    const r = await api(path, Object.assign({}, opts, {signal: ctrl.signal}));
+    const total = +r.headers.get('Content-Length') || 0;
+    const reader = r.body.getReader(), chunks = []; let got = 0;
+    while (true) {
+      while (paused && !cancelled) await new Promise(res => setTimeout(res, 200));
+      if (cancelled) return;
+      const {done, value} = await reader.read();
+      if (done) break;
+      chunks.push(value); got += value.length;
+      bar.value = total ? got * 100 / total : 0;
+      note.textContent = fmt(got) + (total ? ' / ' + fmt(total) : '');
+    }
+    if (cancelled) return;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(chunks)); a.download = filename; a.click();
+    note.textContent = '完成';
+  } catch (e) { if (!cancelled) note.textContent = '失败：' + e.message; }
+  finally { if (!cancelled) setTimeout(() => dlg.close(), 600); }
+}
+async function download(id, name) {
+  await downloadBlob(`/api/files/${id}/download`, {}, name || 'file');
+}
+async function zipFolder(path, name) {
+  await downloadBlob('/api/zip', {method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({folder: path})}, name + '.zip');
 }
 async function preview(id) {
   const r = await api(`/api/files/${id}/preview`);
@@ -1114,10 +1461,9 @@ async function preview(id) {
 }
 async function zipSelected() {
   const ids = selected(); if (!ids.length) return alert('先勾选文件');
-  const r = await api('/api/zip', {method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ids})});
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(await r.blob()); a.download = 'files.zip'; a.click();
+  await downloadBlob('/api/zip', {method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ids})}, 'files.zip');
 }
 
 // 上传队列：2 路并发，8 MiB 分片，失败退避重试（2/5/10 秒，最多 3 次），
