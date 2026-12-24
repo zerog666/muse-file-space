@@ -1354,8 +1354,8 @@ const IMAGE_EXTS = ['jpg','jpeg','png','gif','webp','svg','bmp','heic'];
 const ZIP_EXTS = ['zip','rar','7z','tar','gz','xz'];
 const CODE_EXTS = ['py','js','ts','html','css','json','sh','java','c','cpp','go','rs'];
 const TYPE_DEFS = [
-  ['all', '全部'], ['video', '视频'], ['doc', '文档'],
-  ['image', '图片'], ['zip', '压缩包'], ['other', '其他']];
+  ['all', '全部'], ['doc', '文档'], ['image', '图片'],
+  ['video', '视频'], ['zip', '压缩包'], ['other', '其他']];
 let typeFilter = 'all', lastFolders = [], lastFiles = [];
 function extOf(name) { const i = name.lastIndexOf('.');
   return i > 0 ? name.slice(i + 1).toLowerCase() : ''; }
