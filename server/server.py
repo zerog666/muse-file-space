@@ -5693,6 +5693,12 @@ document.getElementById('accok').onclick = async () => {
   toast('账号已更新，旧凭据已失效');
 };
 // 外链分享：生成链接（有效期/提取密码）、复制、分享管理与撤销
+// 私有端口部署时当前 URL 带 ?_token= 平台令牌，生成的分享链接一并带上，
+// 否则对方打开会被平台私有链接拦截；无平台令牌的普通部署链接不变。
+function shareLink(path) {
+  const pt = new URLSearchParams(location.search).get('_token');
+  return location.origin + path + (pt ? '?_token=' + encodeURIComponent(pt) : '');
+}
 let shareTarget = null;
 function shareDialog(kind, target, name) {
   shareTarget = {kind, target};
@@ -5715,7 +5721,7 @@ document.getElementById('shareok').onclick = async () => {
   const d = await (await api('/api/shares', {method: 'POST',
     headers: {'Content-Type': 'application/json'},
     body: JSON.stringify(body)})).json();
-  const link = location.origin + d.share.path;
+  const link = shareLink(d.share.path);
   document.getElementById('sharelink').value = link;
   document.getElementById('sharenote').textContent =
     (d.share.expires_at ? '有效期至 ' + when(d.share.expires_at) : '永久有效')
@@ -5745,8 +5751,8 @@ async function showShares() {
       · ${s.has_password ? '需提取密码' : '无需密码'}
       · 已下载 ${s.downloads || 0}${s.max_downloads ? ' / ' + s.max_downloads + ' 次' : ' 次'}
       · 创建于 ${when(s.created_at)}</div>
-      <div style="margin:6px 0">${qrSvg(location.origin + s.path)}</div>
-      <input readonly value="${esc(location.origin + s.path)}" style="width:100%;padding:8px 10px;margin:6px 0;border:1px solid var(--menu-line);border-radius:10px;background:var(--menu-field);color:var(--menu-ink)">
+      <div style="margin:6px 0">${qrSvg(shareLink(s.path))}</div>
+      <input readonly value="${esc(shareLink(s.path))}" style="width:100%;padding:8px 10px;margin:6px 0;border:1px solid var(--menu-line);border-radius:10px;background:var(--menu-field);color:var(--menu-ink)">
       <button onclick="copyShare(this)">复制链接</button>
       <button class="danger" onclick="revokeShare('${s.token}')">撤销链接</button></div>`).join('');
   }
@@ -5965,6 +5971,12 @@ td,th{padding:9px 6px}.name{word-break:normal;overflow-wrap:anywhere}}
 <div class="card" id="box"><p class="mut">正在打开分享…</p></div>
 </main><script>
 const token = location.pathname.split('/').filter(Boolean).pop();
+// 私有端口部署（如 InstaBox）靠 URL 里的 ?_token= 平台令牌放行，
+// 分享页内的预览/下载/文件夹浏览请求必须透传，否则分项打开会被平台拦截。
+const platformToken = new URLSearchParams(location.search).get('_token') || '';
+const withPlatform = url => platformToken
+  ? url + (url.includes('?') ? '&' : '?') + '_token=' + encodeURIComponent(platformToken)
+  : url;
 let pwd = sessionStorage.getItem('share_pwd_' + token) || '';
 let shareTicket = '';
 let info = null, curFolder = '';
@@ -5972,7 +5984,7 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>'
 const fmt = n => n < 1024 ? n + ' B' : n < 1048576 ? (n/1024).toFixed(1) + ' KB'
   : n < 1073741824 ? (n/1048576).toFixed(1) + ' MB' : (n/1073741824).toFixed(2) + ' GB';
 async function sapi(path) {
-  const r = await fetch('/api/share/' + token + path,
+  const r = await fetch(withPlatform('/api/share/' + token + path),
     {headers: pwd ? {'X-Share-Password': pwd} : {}});
   return r;
 }
@@ -5998,7 +6010,7 @@ function askPassword(err) {
 }
 async function verify() {
   pwd = document.getElementById('pwd').value;
-  const r = await fetch('/api/share/' + token + '/verify', {method: 'POST',
+  const r = await fetch(withPlatform('/api/share/' + token + '/verify'), {method: 'POST',
     headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({password: pwd})});
   if (!r.ok) { const d = await r.json().catch(() => ({}));
@@ -6052,9 +6064,9 @@ async function dl(path, name) {
 }
 async function preview(fileId, name) {
   const ext = (name || info.name || '').split('.').pop().toLowerCase();
-  const url = '/api/share/' + token + '/preview'
+  const url = withPlatform('/api/share/' + token + '/preview'
     + '?ticket=' + encodeURIComponent(shareTicket)
-    + (fileId ? '&file_id=' + fileId : '');
+    + (fileId ? '&file_id=' + fileId : ''));
   const el0 = document.getElementById('preview');
   if (['mp4','mov','webm','m4v','mpg','mpeg','3gp'].includes(ext)) {
     el0.innerHTML = '<video controls autoplay style="width:100%;max-height:70vh;background:#000;border-radius:12px" src="' + url + '"></video>';
