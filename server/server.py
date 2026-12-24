@@ -6,7 +6,8 @@
 新建文本）、拖拽/点击/粘贴上传、分片断点续传、去重自动跳过、预览、下载、
 多文件/文件夹 ZIP 打包下载（下载进度弹窗可暂停/继续/取消）、重命名、移动/复制、星标、批量操作、完整性检查、
 外链分享（随机 token 链接，可设有效期、提取密码与下载次数限制，带二维码，可撤销，打开免登录），
-视频/音频在线播放（Range 拖进度）、压缩包在线预览与解压、右键菜单与快捷键、
+视频/音频在线播放（Range 拖进度）、预览加载进度/取消/重试、压缩包在线预览与解压、右键菜单与快捷键、
+文本在线编辑（分页读全文、超限拒绝防截断）、
 拼音首字母搜索与大小/时间筛选、文件备注/标签、删除/移动撤销、PWA，
 多用户子账号（独立根文件夹隔离，管理员看全部）与操作日志，
 自托管版无协作者权限，只认部署者口令（协作者权限仅 Space 版有），
@@ -2340,10 +2341,22 @@ dialog{max-width:94vw;padding:16px}
 <h3>分享管理</h3><div id="shareslist"></div>
 <div style="display:flex;justify-content:flex-end;margin-top:14px">
 <button onclick="document.getElementById('sharesdlg').close()">关闭</button></div></dialog>
-<dialog id="playerdlg" style="position:fixed;inset:0;margin:auto;height:fit-content;width:min(760px,94vw)">
-<h3 id="playername"></h3><div id="playerbox"></div>
-<div style="display:flex;justify-content:flex-end;margin-top:12px">
+<dialog id="playerdlg" style="position:fixed;inset:0;margin:auto;height:fit-content;width:min(760px,94vw);max-height:90vh;overflow:auto">
+<h3 id="playername"></h3>
+<progress id="pvbar" max="100" value="0" style="width:100%"></progress>
+<p class="mut" id="pvnote">准备预览…</p><div id="playerbox"></div>
+<div style="display:flex;gap:10px;justify-content:flex-end;margin-top:12px">
+<button id="pvretry" style="display:none">重试</button>
+<button id="pvcancel">取消加载</button>
 <button onclick="closePlayer()">关闭</button></div></dialog>
+<dialog id="editdlg" style="position:fixed;inset:0;margin:auto;height:fit-content;width:min(760px,94vw);max-height:90vh">
+<h3 id="editname">编辑文本</h3>
+<textarea id="editarea" style="width:100%;height:52vh;padding:12px;border:1px solid var(--menu-line);border-radius:12px;background:var(--menu-field);color:var(--menu-ink);font-family:ui-monospace,monospace;font-size:14px;line-height:1.6"></textarea>
+<p class="mut" id="editnote"></p>
+<div style="display:flex;gap:10px;justify-content:flex-end;margin-top:10px">
+<button id="editcancel">取消</button>
+<button id="editsave" style="background:var(--blue);color:#fff;border:0;border-radius:10px;padding:9px 18px;font-weight:600">保存（UTF-8）</button>
+</div></dialog>
 <dialog id="zipdlg" style="position:fixed;inset:0;margin:auto;height:fit-content;width:min(560px,94vw);max-height:86vh;overflow:auto">
 <h3 id="zipname"></h3><div id="ziplist"></div>
 <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:14px">
@@ -4896,14 +4909,61 @@ async function renameFolder(path, old) {
     body: JSON.stringify({from: path, name})});
   refresh();
 }
+// 在线编辑：分页读全文（每页 20000 字），超过上限拒绝编辑防截断丢数据；
+// 保存失败保留内容可重试，取消时有未保存改动先确认。
+const EDIT_MAX_CHARS = 1000000;
+let editId = null, editOrig = '';
 async function editText(id, name) {
-  const d = await (await api(`/api/files/${id}/text?limit=20000`)).json();
-  const content = prompt('编辑文本（保存为 UTF-8）', d.text);
-  if (content === null) return;
-  await api(`/api/files/${id}/content`, {method: 'POST',
-    headers: {'Content-Type': 'application/json'}, body: JSON.stringify({content})});
-  refresh();
+  const area = document.getElementById('editarea');
+  const note = document.getElementById('editnote');
+  document.getElementById('editname').textContent = '编辑文本 · ' + name;
+  area.value = ''; area.disabled = true; note.textContent = '正在读取全文…';
+  document.getElementById('editdlg').showModal();
+  try {
+    let offset = 0, text = '', total = 0;
+    while (true) {
+      const d = await (await api(`/api/files/${id}/text?offset=${offset}&limit=20000`)).json();
+      total = d.total_chars;
+      if (total > EDIT_MAX_CHARS) {
+        note.textContent = `全文 ${total} 字，超过在线编辑上限 ${EDIT_MAX_CHARS} 字，已拒绝编辑以防截断，请下载后编辑。`;
+        return;
+      }
+      text += d.text;
+      note.textContent = `已读取 ${text.length} / ${total} 字…`;
+      if (d.next_offset === null || d.next_offset === undefined) break;
+      offset = d.next_offset;
+    }
+    editId = id; editOrig = text; area.value = text; area.disabled = false;
+    note.textContent = `共 ${total} 字，保存为 UTF-8。`;
+    area.focus();
+  } catch (e) { note.textContent = '读取失败：' + e.message + '，关闭后可重新打开重试。'; }
 }
+document.getElementById('editarea').addEventListener('input', () => {
+  const n = document.getElementById('editarea').value.length;
+  document.getElementById('editnote').textContent =
+    `共 ${n} 字${document.getElementById('editarea').value !== editOrig ? ' · 有未保存改动' : ''}，保存为 UTF-8。`;
+});
+document.getElementById('editcancel').onclick = async () => {
+  if (document.getElementById('editarea').value !== editOrig
+      && !await confirmBox('放弃改动', '有未保存的改动，确定放弃？', '放弃')) return;
+  document.getElementById('editdlg').close();
+};
+document.getElementById('editsave').onclick = async () => {
+  const btn = document.getElementById('editsave');
+  const note = document.getElementById('editnote');
+  btn.disabled = true; note.textContent = '正在保存…';
+  try {
+    await api(`/api/files/${editId}/content`, {method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({content: document.getElementById('editarea').value})});
+    editOrig = document.getElementById('editarea').value;
+    document.getElementById('editdlg').close(); toast('已保存'); refresh();
+  } catch (e) {
+    // 保存失败不关窗、不丢内容，改按钮文案提示可重试
+    note.textContent = '保存失败：' + e.message + '，内容还在，可重试保存。';
+    btn.textContent = '重试保存';
+  } finally { btn.disabled = false; }
+};
 const VIDEO_EXTS = ['mp4','mov','mkv','webm','avi','m4v','wmv','flv','mpg','mpeg','3gp','rmvb'];
 const AUDIO_EXTS = ['mp3','wav','flac','ogg','m4a','aac','wma'];
 const DOC_EXTS = ['pdf','doc','docx','txt','md','rtf','odt','xls','xlsx','csv','ods','ppt','pptx','odp','epub'];
@@ -4946,20 +5006,22 @@ function renderFilters() {
   document.querySelectorAll('#filters button').forEach(b => b.onclick = () => {
     typeFilter = b.dataset.type; renderFilters(); render(lastFolders, lastFiles); });
 }
-function hi(name) {
-  if (view !== 'search') return esc(name);
+function hi(name) { return hiText(name); }
+function hiText(text) {
+  // 搜索结果高亮：文件名、备注、标签都标出命中词
+  if (view !== 'search') return esc(text);
   const q = document.getElementById('search').value.trim();
-  if (!q) return esc(name);
-  const i = name.toLowerCase().indexOf(q.toLowerCase());
-  if (i < 0) return esc(name);
-  return esc(name.slice(0, i)) + '<mark>' + esc(name.slice(i, i + q.length))
-    + '</mark>' + esc(name.slice(i + q.length));
+  if (!q) return esc(text);
+  const i = String(text).toLowerCase().indexOf(q.toLowerCase());
+  if (i < 0) return esc(text);
+  return esc(text.slice(0, i)) + '<mark>' + esc(text.slice(i, i + q.length))
+    + '</mark>' + esc(text.slice(i + q.length));
 }
 function noteLine(f) {
   const bits = [];
   if (f.note) bits.push('备注：' + f.note);
   if (f.tags && f.tags.length) bits.push('标签：' + f.tags.join(' '));
-  return bits.length ? '<div class="mut">' + esc(bits.join(' · ')) + '</div>' : '';
+  return bits.length ? '<div class="mut">' + bits.map(hiText).join(' · ') + '</div>' : '';
 }
 function render(folders, files) {
   lastFolders = folders; lastFiles = files;
@@ -5449,24 +5511,107 @@ async function zipFolder(path, name) {
     headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({folder: path})}, name + '.zip');
 }
+// 预览：加载进度条 + 取消加载（AbortController / 停媒体）+ 失败重试。
+// 非媒体文件流式读取按已收字节算进度，读完在弹窗内渲染图片/PDF/文本；
+// 音视频用缓冲进度，取消即停载，失败或取消后可重试（重新取票据）。
+let pvCtrl = null, pvUrl = '', pvId = null;
+function pvSet(pct, note) {
+  const bar = document.getElementById('pvbar');
+  if (pct === null) bar.removeAttribute('value'); else bar.value = pct;
+  if (note !== undefined) document.getElementById('pvnote').textContent = note;
+}
+function pvFail(msg) {
+  pvSet(0, msg);
+  document.getElementById('pvretry').style.display = '';
+  document.getElementById('pvcancel').style.display = 'none';
+}
+function pvStop() {
+  if (pvCtrl) { pvCtrl.abort(); pvCtrl = null; }
+  const m = document.querySelector('#playerbox video, #playerbox audio');
+  if (m) { m.pause(); m.removeAttribute('src'); m.load(); }
+  if (pvUrl) { URL.revokeObjectURL(pvUrl); pvUrl = ''; }
+}
+document.getElementById('pvcancel').onclick = () => {
+  pvStop(); pvFail('已取消加载，可重试。');
+};
+document.getElementById('pvretry').onclick = () => { if (pvId) preview(pvId); };
 async function preview(id) {
+  pvStop(); pvId = id;
   const f = menuFiles[id] || lastFiles.find(x => x.id === id) || {};
   const e = extOf(f.name || '');
-  const td = await (await api(`/api/files/${id}/preview_ticket`,
-    {method: 'POST'})).json();
-  const url = `/api/files/${id}/preview?ticket=` + encodeURIComponent(td.ticket || '');
-  if (VIDEO_EXTS.includes(e) || AUDIO_EXTS.includes(e)) {
-    document.getElementById('playername').textContent = f.name || '播放';
-    document.getElementById('playerbox').innerHTML = VIDEO_EXTS.includes(e)
-      ? `<video controls autoplay src="${url}"></video>`
-      : `<audio controls autoplay src="${url}"></audio>`;
-    document.getElementById('playerdlg').showModal();
-    return;
-  }
-  const r = await api(`/api/files/${id}/preview`);
-  window.open(URL.createObjectURL(await r.blob()), '_blank');
+  const dlg = document.getElementById('playerdlg');
+  document.getElementById('playername').textContent = f.name || '预览';
+  document.getElementById('playerbox').innerHTML = '';
+  document.getElementById('pvretry').style.display = 'none';
+  document.getElementById('pvcancel').style.display = '';
+  pvSet(0, '正在加载预览…');
+  if (!dlg.open) dlg.showModal();
+  pvCtrl = new AbortController();
+  const signal = pvCtrl.signal;
+  try {
+    if (VIDEO_EXTS.includes(e) || AUDIO_EXTS.includes(e)) {
+      const td = await (await fetch(`/api/files/${id}/preview_ticket`,
+        {method: 'POST', headers: H(), signal})).json();
+      if (!td.ticket) throw new Error(td.error || '取预览票据失败');
+      const url = `/api/files/${id}/preview?ticket=` + encodeURIComponent(td.ticket);
+      const box = document.getElementById('playerbox');
+      box.innerHTML = VIDEO_EXTS.includes(e)
+        ? `<video controls autoplay style="width:100%;max-height:65vh;background:#000;border-radius:12px" src="${url}"></video>`
+        : `<audio controls autoplay style="width:100%" src="${url}"></audio>`;
+      const m = box.querySelector('video, audio');
+      pvSet(null, '正在缓冲…');
+      m.addEventListener('progress', () => {
+        try {
+          if (m.duration && m.buffered.length) {
+            const pct = Math.min(100, Math.round(
+              m.buffered.end(m.buffered.length - 1) / m.duration * 100));
+            pvSet(pct, '已缓冲 ' + pct + '%');
+          }
+        } catch (err) {}
+      });
+      m.addEventListener('canplay', () => pvSet(100, '可以播放了'));
+      m.addEventListener('error', () => pvFail('媒体加载失败，可重试。'), true);
+      return;
+    }
+    const r = await fetch(`/api/files/${id}/preview`, {headers: H(), signal});
+    if (!r.ok) {
+      const d = await r.json().catch(() => ({}));
+      throw new Error(d.error || ('HTTP ' + r.status));
+    }
+    const total = Number(r.headers.get('Content-Length')) || f.size || 0;
+    const reader = r.body.getReader(); const chunks = []; let got = 0;
+    while (true) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      chunks.push(value); got += value.length;
+      pvSet(total ? Math.min(100, Math.round(got / total * 100)) : null,
+        '已加载 ' + fmt(got) + (total ? ' / ' + fmt(total) : ''));
+    }
+    const blob = new Blob(chunks,
+      {type: r.headers.get('Content-Type') || 'application/octet-stream'});
+    pvUrl = URL.createObjectURL(blob);
+    const box = document.getElementById('playerbox');
+    if (blob.type.startsWith('image/'))
+      box.innerHTML = `<img src="${pvUrl}" style="max-width:100%;border-radius:12px">`;
+    else if (blob.type === 'application/pdf')
+      box.innerHTML = `<iframe src="${pvUrl}" style="width:100%;height:65vh;border:0;border-radius:12px"></iframe>`;
+    else if (blob.type.startsWith('text/'))
+      box.innerHTML = '<pre style="white-space:pre-wrap;word-break:break-all;max-height:65vh;overflow:auto">'
+        + esc(await blob.text()) + '</pre>';
+    else
+      box.innerHTML = '<p class="mut">此类型不能内嵌预览。</p>'
+        + `<button onclick="window.open('${pvUrl}','_blank')">在新窗口打开</button>`;
+    pvSet(100, '预览已加载（' + fmt(got) + '）');
+    document.getElementById('pvcancel').style.display = 'none';
+    document.getElementById('pvretry').style.display = '';
+    document.getElementById('pvretry').textContent = '重新加载';
+  } catch (err) {
+    if (err.name === 'AbortError') return;  // 取消已在按钮处理里提示
+    pvFail('预览失败：' + err.message + '，可重试。');
+  } finally { pvCtrl = null; }
 }
 function closePlayer() {
+  pvStop();
   document.getElementById('playerbox').innerHTML = '';
   document.getElementById('playerdlg').close();
 }
@@ -5983,10 +6128,10 @@ let info = null, curFolder = '';
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt = n => n < 1024 ? n + ' B' : n < 1048576 ? (n/1024).toFixed(1) + ' KB'
   : n < 1073741824 ? (n/1048576).toFixed(1) + ' MB' : (n/1073741824).toFixed(2) + ' GB';
-async function sapi(path) {
-  const r = await fetch(withPlatform('/api/share/' + token + path),
-    {headers: pwd ? {'X-Share-Password': pwd} : {}});
-  return r;
+async function sapi(path, opts) {
+  opts = opts || {};
+  opts.headers = pwd ? {'X-Share-Password': pwd} : {};
+  return fetch(withPlatform('/api/share/' + token + path), opts);
 }
 async function load() {
   const box = document.getElementById('box');
@@ -6062,29 +6207,88 @@ async function dl(path, name) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(await r.blob()); a.download = name; a.click();
 }
+// 分享页预览同样有进度/取消/重试：非媒体流式读取算进度，媒体看缓冲。
+let pvCtrl = null;
 async function preview(fileId, name) {
+  if (pvCtrl) pvCtrl.abort();
   const ext = (name || info.name || '').split('.').pop().toLowerCase();
   const url = withPlatform('/api/share/' + token + '/preview'
     + '?ticket=' + encodeURIComponent(shareTicket)
     + (fileId ? '&file_id=' + fileId : ''));
-  const el0 = document.getElementById('preview');
-  if (['mp4','mov','webm','m4v','mpg','mpeg','3gp'].includes(ext)) {
-    el0.innerHTML = '<video controls autoplay style="width:100%;max-height:70vh;background:#000;border-radius:12px" src="' + url + '"></video>';
+  const el = document.getElementById('preview');
+  const barHtml = '<progress id="pvbar" max="100" value="0" style="width:100%"></progress>'
+    + '<p class="mut" id="pvnote">正在加载预览…</p>'
+    + '<p><button id="pvcancel">取消加载</button> '
+    + '<button id="pvretry" style="display:none">重试</button></p>';
+  el.innerHTML = barHtml;
+  const setPv = (pct, note) => {
+    const bar = document.getElementById('pvbar');
+    if (!bar) return;
+    if (pct === null) bar.removeAttribute('value'); else bar.value = pct;
+    if (note !== undefined) document.getElementById('pvnote').textContent = note;
+  };
+  const failPv = msg => {
+    setPv(0, msg);
+    const rt = document.getElementById('pvretry');
+    const cc = document.getElementById('pvcancel');
+    if (rt) { rt.style.display = ''; rt.onclick = () => preview(fileId, name); }
+    if (cc) cc.style.display = 'none';
+  };
+  pvCtrl = new AbortController();
+  document.getElementById('pvcancel').onclick = () => {
+    if (pvCtrl) pvCtrl.abort();
+    const m = el.querySelector('video, audio');
+    if (m) { m.pause(); m.removeAttribute('src'); m.load(); }
+    failPv('已取消加载，可重试。');
+  };
+  const isVideo = ['mp4','mov','webm','m4v','mpg','mpeg','3gp'].includes(ext);
+  const isAudio = ['mp3','wav','ogg','m4a','aac','flac'].includes(ext);
+  if (isVideo || isAudio) {
+    el.insertAdjacentHTML('beforeend', isVideo
+      ? '<video controls autoplay style="width:100%;max-height:70vh;background:#000;border-radius:12px" src="' + url + '"></video>'
+      : '<audio controls autoplay style="width:100%" src="' + url + '"></audio>');
+    const m = el.querySelector('video, audio');
+    setPv(null, '正在缓冲…');
+    m.addEventListener('progress', () => {
+      try {
+        if (m.duration && m.buffered.length)
+          setPv(Math.min(100, Math.round(
+            m.buffered.end(m.buffered.length - 1) / m.duration * 100)), '缓冲中…');
+      } catch (e) {}
+    });
+    m.addEventListener('canplay', () => setPv(100, '可以播放了'));
+    m.addEventListener('error', () => failPv('媒体加载失败，可重试。'), true);
     return;
   }
-  if (['mp3','wav','ogg','m4a','aac','flac'].includes(ext)) {
-    el0.innerHTML = '<audio controls autoplay style="width:100%" src="' + url + '"></audio>';
-    return;
+  try {
+    const r = await sapi('/preview' + (fileId ? '?file_id=' + fileId : ''),
+      {signal: pvCtrl.signal});
+    if (!r.ok) { const d = await r.json().catch(() => ({}));
+      throw new Error(d.error || ('HTTP ' + r.status)); }
+    const total = Number(r.headers.get('Content-Length')) || 0;
+    const reader = r.body.getReader(); const chunks = []; let got = 0;
+    while (true) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      chunks.push(value); got += value.length;
+      setPv(total ? Math.min(100, Math.round(got / total * 100)) : null,
+        '已加载 ' + fmt(got) + (total ? ' / ' + fmt(total) : ''));
+    }
+    const blob = new Blob(chunks,
+      {type: r.headers.get('Content-Type') || 'application/octet-stream'});
+    setPv(100, '预览已加载（' + fmt(got) + '）');
+    document.getElementById('pvcancel').style.display = 'none';
+    if (blob.type.startsWith('image/'))
+      el.insertAdjacentHTML('beforeend',
+        '<img src="' + URL.createObjectURL(blob) + '">');
+    else if (blob.type.startsWith('text/'))
+      el.insertAdjacentHTML('beforeend',
+        '<pre>' + esc(await blob.text()) + '</pre>');
+    else window.open(URL.createObjectURL(blob), '_blank');
+  } catch (e) {
+    if (e.name === 'AbortError') return;
+    failPv('预览失败：' + e.message + '，可重试。');
   }
-  const r = await sapi('/preview' + (fileId ? '?file_id=' + fileId : ''));
-  if (!r.ok) { const d = await r.json().catch(() => ({}));
-    alert('预览失败：' + (d.error || r.status)); return; }
-  const blob = await r.blob(), el = document.getElementById('preview');
-  if (blob.type.startsWith('image/'))
-    el.innerHTML = '<img src="' + URL.createObjectURL(blob) + '">';
-  else if (blob.type.startsWith('text/'))
-    el.innerHTML = '<pre>' + esc(await blob.text()) + '</pre>';
-  else window.open(URL.createObjectURL(blob), '_blank');
 }
 load();
 </script></body></html>
