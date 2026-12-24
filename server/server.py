@@ -1410,6 +1410,60 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"ok": True, "from": src, "to": dst,
                                    "moved_files": moved})
 
+        if path == "/api/folders/copy" and method == "POST":
+            body = self.read_json()
+            src = norm_folder(body.get("from", ""))
+            dst_parent = norm_folder(body.get("to", ""))
+            if not src:
+                return self.send_json({"error": "from required"}, 400)
+            if not self.folder_write_ok(src) or src == self.root() \
+                    or not self.folder_write_ok(dst_parent):
+                return self.send_json({"error": "超出可写范围"}, 403)
+            if dst_parent == src or dst_parent.startswith(src + "/"):
+                return self.send_json(
+                    {"error": "不能把文件夹复制进自己或自己的子文件夹"}, 400)
+            base = src.split("/")[-1]
+            dst = (dst_parent + "/" if dst_parent else "") + base
+            if dst in META["folders"]:
+                n = 2
+                while True:
+                    cand = "%s (%d)" % (dst, n)
+                    if cand not in META["folders"]:
+                        dst = cand
+                        break
+                    n += 1
+            src_files = [r for r in list(META["files"].values())
+                         if not r["trashed"] and (r["folder"] == src
+                         or r["folder"].startswith(src + "/"))]
+            if not quota_ok(sum(r["size"] for r in src_files)):
+                return self.send_json({"error": "超过总配额"}, 413)
+            for f in list(META["folders"]):
+                if f == src or f.startswith(src + "/"):
+                    nf = dst + f[len(src):]
+                    if nf not in META["folders"]:
+                        META["folders"].append(nf)
+            if dst not in META["folders"]:
+                META["folders"].append(dst)
+            copied = skipped = 0
+            for rec in src_files:
+                nf = dst + rec["folder"][len(src):]
+                if find_duplicate(rec["name"], nf, rec["size"]):
+                    skipped += 1
+                    continue
+                new_id = uuid.uuid4().hex
+                shutil.copyfile(blob_path(rec["id"]), blob_path(new_id))
+                META["files"][new_id] = dict(
+                    rec, id=new_id, folder=nf, trashed=False,
+                    created_at=int(time.time()),
+                    updated_at=int(time.time()),
+                    last_opened_at=None, trashed_at=None)
+                copied += 1
+            self.log("复制文件夹", "%s -> %s" % (src, dst))
+            save_meta()
+            return self.send_json({"ok": True, "from": src, "to": dst,
+                                   "copied_files": copied,
+                                   "skipped": skipped})
+
         if path == "/api/capacity" and method == "GET":
             mine = self.visible_files()
             used = sum(r["size"] for r in mine)
@@ -2268,6 +2322,7 @@ dialog{max-width:94vw;padding:16px}
 <div id="batch"><span id="batchn"></span>
 <button onclick="zipSelected()">打包下载</button>
 <button onclick="batchMove()">移动</button>
+<button onclick="batchCopy()">复制</button>
 <button onclick="batchStar()">加星标</button>
 <button class="danger" onclick="batchTrash()">删除</button>
 <button onclick="clearSel()">取消</button></div>
@@ -4881,7 +4936,7 @@ function folderMenu(path, name, count) {
     ['外链分享', () => shareDialog('folder', path, name)],
     ['共享给子账号', () => folderShareDialog(path, name)],
     ['重命名', () => renameFolder(path, name)],
-    ['移动', () => moveFolder(path)],
+    ['移动', () => moveFolder(path)], ['复制', () => copyFolder(path, name)],
     ['删除文件夹', () => deleteFolder(path, name, count)]]);
 }
 async function deleteFolder(path, name, count) {
@@ -5264,10 +5319,39 @@ function pickFolderTree(title, exclude) {
     dlg.showModal();
   });
 }
+function destLabel(dest) { return dest ? '「' + dest + '」' : '根目录'; }
+async function confirmDest(kind, dest, count) {
+  // 复制/移动统一二次确认：选完目标文件夹再确认一次，无确认不执行
+  return confirmBox(kind + '确认',
+    `确定把 ${count} 个文件${kind}到${destLabel(dest)}？`, '确定' + kind);
+}
+async function batchCopy() {
+  const ids = selected(); if (!ids.length) return;
+  const dest = await pickFolderTree(`把选中的 ${ids.length} 个文件复制到`);
+  if (dest === null) return;
+  if (dest === folder && !await confirmBox('复制确认',
+      `目标就是当前文件夹${destLabel(dest)}，同名同大小文件会被当作重复跳过，可能一个也复制不了。仍要复制吗？`,
+      '仍要复制')) return;
+  if (dest !== folder && !await confirmDest('复制', dest, ids.length)) return;
+  let ok = 0, skip = 0, fail = 0;
+  for (const id of ids) {
+    try {
+      const d = await (await api(`/api/files/${id}/copy`, {method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({folder: dest})})).json();
+      if (d.status === 'skipped') skip++; else ok++;
+    } catch (e) { fail++; }
+  }
+  toast(`已复制 ${ok} 个到${destLabel(dest)}`
+    + (skip ? `，重复跳过 ${skip}` : '') + (fail ? `，失败 ${fail}` : ''));
+  refresh();
+}
 async function batchMove() {
   const ids = selected(); if (!ids.length) return;
   const dest = await pickFolderTree(`把选中的 ${ids.length} 个文件移动到`);
   if (dest === null) return;
+  if (dest === folder) { toast('目标就是当前文件夹，文件已在这里，未移动'); return; }
+  if (!await confirmDest('移动', dest, ids.length)) return;
   let ok = 0, fail = 0;
   for (const id of ids) {
     try { await api(`/api/files/${id}/move`, {method: 'POST',
@@ -5280,6 +5364,9 @@ async function batchMove() {
 }
 async function moveF(id) {
   const dest = await pickFolderTree('移动到文件夹'); if (dest === null) return;
+  const cur = (menuFiles[id] || {}).folder || '';
+  if (dest === cur) { toast('目标就是文件所在文件夹，未移动'); return; }
+  if (!await confirmDest('移动', dest, 1)) return;
   const d = await (await api(`/api/files/${id}/move`, {method: 'POST',
     headers: {'Content-Type': 'application/json'}, body: JSON.stringify({folder: dest})})).json();
   refresh();
@@ -5290,6 +5377,10 @@ async function moveF(id) {
 async function moveFolder(path) {
   const dest = await pickFolderTree('把文件夹「' + path + '」移动到', path);
   if (dest === null) return;
+  const parent = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
+  if (dest === parent) { toast('目标就是文件夹所在位置，未移动'); return; }
+  if (!await confirmBox('移动确认',
+      `确定把文件夹「${path}」移动到${destLabel(dest)}？`, '确定移动')) return;
   await api('/api/folders/move', {method: 'POST',
     headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({from: path, to: dest})});
@@ -5297,9 +5388,31 @@ async function moveFolder(path) {
 }
 async function copyF(id) {
   const dest = await pickFolderTree('复制到文件夹'); if (dest === null) return;
+  const cur = (menuFiles[id] || {}).folder || '';
+  if (dest === cur && !await confirmBox('复制确认',
+      `目标就是文件所在文件夹${destLabel(dest)}，同名同大小会被当作重复跳过。仍要复制吗？`,
+      '仍要复制')) return;
+  if (dest !== cur && !await confirmDest('复制', dest, 1)) return;
   const d = await (await api(`/api/files/${id}/copy`, {method: 'POST',
     headers: {'Content-Type': 'application/json'}, body: JSON.stringify({folder: dest})})).json();
-  if (d.status === 'skipped') alert('目标已有重复文件，已跳过');
+  if (d.status === 'skipped') alert('目标已有重复文件，已跳过，未复制');
+  else toast('已复制到' + destLabel(dest));
+  refresh();
+}
+async function copyFolder(path, name) {
+  const dest = await pickFolderTree('把文件夹「' + name + '」复制到', path);
+  if (dest === null) return;
+  const parent = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
+  const same = dest === parent;
+  if (!await confirmBox('复制确认',
+      same ? `目标就是文件夹所在位置${destLabel(dest)}，将复制出一份同名副本（自动改名不覆盖）。确定复制吗？`
+           : `确定把文件夹「${name}」复制到${destLabel(dest)}？同名文件夹会自动改名不覆盖。`,
+      '确定复制')) return;
+  const d = await (await api('/api/folders/copy', {method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({from: path, to: dest})})).json();
+  toast(`已复制文件夹到「${d.to}」，共 ${d.copied_files} 个文件`
+    + (d.skipped ? `，重复跳过 ${d.skipped}` : ''));
   refresh();
 }
 async function starF(id, on) {
@@ -6047,12 +6160,16 @@ document.addEventListener('keydown', e => {
   } else if (e.key === 'Delete') {
     if (selected().length) { e.preventDefault(); batchTrash(); }
   } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') {
-    clipboard = selected();
-    if (clipboard.length) toast('已复制 ' + clipboard.length + ' 个文件，到目标文件夹按 Ctrl+V 粘贴');
+    if (!selected().length) return;
+    e.preventDefault();
+    batchCopy();
   } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
     if (!clipboard.length) return;
     e.preventDefault();
     (async () => {
+      if (!await confirmBox('粘贴确认',
+          `确定把 ${clipboard.length} 个文件复制到当前文件夹${destLabel(folder)}？`,
+          '确定复制')) return;
       let ok = 0, skip = 0;
       for (const id of clipboard) {
         const d = await (await api(`/api/files/${id}/copy`, {method: 'POST',
