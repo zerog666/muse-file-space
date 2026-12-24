@@ -213,18 +213,29 @@ def restored_name(name, folder):
     return cand
 
 
+VIDEO_EXTS = (".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".wmv",
+              ".flv", ".mpg", ".mpeg", ".3gp", ".rmvb")
+AUDIO_EXTS = (".mp3", ".wav", ".flac", ".ogg", ".m4a", ".aac", ".wma")
+CODE_EXTS = (".py", ".js", ".ts", ".html", ".css", ".json", ".sh",
+             ".java", ".c", ".cpp", ".go", ".rs")
+
+
 def type_of(name):
     ext = ext_of(name)
-    if ext in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg"):
-        return "图片"
-    if ext in (".mp4", ".mkv", ".mov", ".avi", ".webm"):
+    mime = mimetypes.guess_type(name)[0] or ""
+    if ext in VIDEO_EXTS or mime.startswith("video/"):
         return "视频"
-    if ext in (".mp3", ".wav", ".flac", ".ogg", ".m4a"):
+    if ext in AUDIO_EXTS or mime.startswith("audio/"):
         return "音频"
+    if ext in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg",
+               ".heic"):
+        return "图片"
     if ext in (".zip", ".rar", ".7z", ".tar", ".gz", ".xz"):
         return "压缩包"
+    if ext in CODE_EXTS:
+        return "代码"
     if ext in (".txt", ".md", ".pdf", ".doc", ".docx", ".xls", ".xlsx",
-               ".ppt", ".pptx", ".epub"):
+               ".csv", ".ppt", ".pptx", ".epub", ".rtf", ".odt"):
         return "文档"
     return "其他"
 
@@ -1336,24 +1347,39 @@ async function editText(id, name) {
     headers: {'Content-Type': 'application/json'}, body: JSON.stringify({content})});
   refresh();
 }
+const VIDEO_EXTS = ['mp4','mov','mkv','webm','avi','m4v','wmv','flv','mpg','mpeg','3gp','rmvb'];
+const AUDIO_EXTS = ['mp3','wav','flac','ogg','m4a','aac','wma'];
+const DOC_EXTS = ['pdf','doc','docx','txt','md','rtf','odt','xls','xlsx','csv','ods','ppt','pptx','odp','epub'];
+const IMAGE_EXTS = ['jpg','jpeg','png','gif','webp','svg','bmp','heic'];
+const ZIP_EXTS = ['zip','rar','7z','tar','gz','xz'];
+const CODE_EXTS = ['py','js','ts','html','css','json','sh','java','c','cpp','go','rs'];
 const TYPE_DEFS = [
-  ['all', '全部', null], ['doc', '文档', ['pdf','doc','docx','txt','md','rtf','odt']],
-  ['sheet', '表格', ['xls','xlsx','csv','ods']], ['slide', '演示', ['ppt','pptx','odp']],
-  ['image', '图片', ['jpg','jpeg','png','gif','webp','svg','bmp','heic']],
-  ['media', '音视频', ['mp4','mov','mkv','mp3','wav','flac','m4a']],
-  ['zip', '压缩包', ['zip','rar','7z','tar','gz']],
-  ['code', '代码', ['py','js','ts','html','css','json','sh','java','c','cpp','go','rs']],
-  ['skill', '技能', ['skill']]];
+  ['all', '全部'], ['video', '视频'], ['doc', '文档'],
+  ['image', '图片'], ['zip', '压缩包'], ['other', '其他']];
 let typeFilter = 'all', lastFolders = [], lastFiles = [];
 function extOf(name) { const i = name.lastIndexOf('.');
   return i > 0 ? name.slice(i + 1).toLowerCase() : ''; }
-function typeOf(name) { const e = extOf(name);
-  for (const [k, , exts] of TYPE_DEFS) if (exts && exts.includes(e)) return k;
+function classify(name) { const e = extOf(name);
+  if (VIDEO_EXTS.includes(e)) return 'video';
+  if (AUDIO_EXTS.includes(e)) return 'audio';
+  if (IMAGE_EXTS.includes(e)) return 'image';
+  if (ZIP_EXTS.includes(e)) return 'zip';
+  if (CODE_EXTS.includes(e)) return 'code';
+  if (['xls','xlsx','csv','ods'].includes(e)) return 'sheet';
+  if (['ppt','pptx','odp'].includes(e)) return 'slide';
+  if (DOC_EXTS.includes(e)) return 'doc';
   return 'other'; }
-const TILE = {doc:['#ef4444','文档'],sheet:['#22c55e','表格'],slide:['#f97316','演示'],
-  image:['#ec4899','图片'],media:['#8b5cf6','媒体'],zip:['#eab308','压缩'],
-  code:['#16a34a','代码'],skill:['#7c3aed','技能'],other:['#64748b','文件']};
-function tile(name) { const t = TILE[typeOf(name)] || TILE.other;
+function typeOf(name) { const c = classify(name);
+  if (c === 'video') return 'video';
+  if (c === 'doc' || c === 'sheet' || c === 'slide') return 'doc';
+  if (c === 'image') return 'image';
+  if (c === 'zip') return 'zip';
+  return 'other'; }
+const TILE = {video:['#dc2626','视频'],audio:['#8b5cf6','音频'],
+  doc:['#ef4444','文档'],sheet:['#22c55e','表格'],slide:['#f97316','演示'],
+  image:['#ec4899','图片'],zip:['#eab308','压缩'],
+  code:['#16a34a','代码'],other:['#64748b','文件']};
+function tile(name) { const t = TILE[classify(name)] || TILE.other;
   const e = extOf(name).slice(0, 4).toUpperCase();
   return `<span class="tile" style="background:${t[0]}">${esc(e || t[1])}</span>`; }
 function renderFilters() {
