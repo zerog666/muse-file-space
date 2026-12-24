@@ -299,7 +299,7 @@ def type_of(name):
     if ext in VIDEO_EXTS or mime.startswith("video/"):
         return "视频"
     if ext in AUDIO_EXTS or mime.startswith("audio/"):
-        return "音频"
+        return "音乐"
     if ext in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg",
                ".heic"):
         return "图片"
@@ -4816,7 +4816,7 @@ const ZIP_EXTS = ['zip','rar','7z','tar','gz','xz'];
 const CODE_EXTS = ['py','js','ts','html','css','json','sh','java','c','cpp','go','rs'];
 const TYPE_DEFS = [
   ['all', '全部'], ['doc', '文档'], ['image', '图片'],
-  ['video', '视频'], ['zip', '压缩包'], ['other', '其他']];
+  ['video', '视频'], ['music', '音乐'], ['zip', '压缩包'], ['other', '其他']];
 let typeFilter = 'all', lastFolders = [], lastFiles = [];
 function extOf(name) { const i = name.lastIndexOf('.');
   return i > 0 ? name.slice(i + 1).toLowerCase() : ''; }
@@ -4832,11 +4832,12 @@ function classify(name) { const e = extOf(name);
   return 'other'; }
 function typeOf(name) { const c = classify(name);
   if (c === 'video') return 'video';
+  if (c === 'audio') return 'music';
   if (c === 'doc' || c === 'sheet' || c === 'slide') return 'doc';
   if (c === 'image') return 'image';
   if (c === 'zip') return 'zip';
   return 'other'; }
-const TILE = {video:['#dc2626','视频'],audio:['#8b5cf6','音频'],
+const TILE = {video:['#dc2626','视频'],audio:['#8b5cf6','音乐'],
   doc:['#ef4444','文档'],sheet:['#22c55e','表格'],slide:['#f97316','演示'],
   image:['#ec4899','图片'],zip:['#eab308','压缩'],
   code:['#16a34a','代码'],other:['#64748b','文件']};
@@ -5110,6 +5111,7 @@ function showTransfers() {
   document.getElementById('content').innerHTML =
     `<div class="toolbar"><strong>传输</strong><span class="mut">全部上传与下载进程</span>
      <span style="flex:1"></span>
+     <button onclick="cancelAllTasks()">全部取消</button>
      <button onclick="clearFinished()">清除已完成/失败记录</button></div>
      <div id="ttabs"></div>
      <div id="tasklist"></div>`;
@@ -5132,7 +5134,7 @@ function renderTransfers() {
         : (t.status === 'done' ? 100 : 0);
       const running = t.status === 'active' || t.status === 'waiting' || t.status === 'paused';
       return `<tr><td class="name">${esc(t.name)}${t.note ? '<div class="mut">' + esc(t.note) + '</div>' : ''}</td>
-        <td>${t.dir === 'up' ? '⬆ 上传' : '⬇ 下载'}</td>
+        <td>${t.dir === 'up' ? '⬇ 上传' : '⬇ 下载'}</td>
         <td>${fmt(t.done)} / ${t.size ? fmt(t.size) : '未知'}</td>
         <td><progress max="100" value="${pct}"></progress> ${pct}%</td>
         <td>${t.status === 'active' && t.speed ? fmt(t.speed) + '/s' : TASK_LABEL[t.status]}</td>
@@ -5153,6 +5155,20 @@ function cancelTask(id) {
   t.cancelled = true; t.paused = false;
   if (t.onCancel) t.onCancel();
   taskFinish(t, 'cancelled');
+}
+async function cancelAllTasks() {
+  const running = tasks.filter(t =>
+    ['active', 'waiting', 'paused'].includes(t.status));
+  if (!running.length) { toast('没有进行中的传输任务'); return; }
+  if (!await confirmBox('全部取消',
+      `取消全部 ${running.length} 个进行中/暂停的上传下载任务？`,
+      '全部取消')) return;
+  const ids = new Set(running.map(t => t.id));
+  for (let i = pending.length - 1; i >= 0; i--)
+    if (pending[i].task && ids.has(pending[i].task.id)) pending.splice(i, 1);
+  running.forEach(t => cancelTask(t.id));
+  updatePill();
+  toast(`已取消 ${running.length} 个传输任务`);
 }
 function clearFinished() {
   for (let i = tasks.length - 1; i >= 0; i--)
@@ -5272,7 +5288,7 @@ async function pump() {
 }
 async function uploadOne({file, folder: dest, task}) {
   const line = document.createElement('div');
-  line.innerHTML = `${esc(file.name)} <progress max="100" value="0"></progress> <span>准备…</span>
+  line.innerHTML = `⬇ 上传 ${esc(file.name)} <progress max="100" value="0"></progress> <span>准备…</span>
     <button class="tp">暂停</button> <button class="tc">丢弃</button>`;
   queueEl.prepend(line);
   const bar = line.querySelector('progress'), note = line.querySelector('span');
