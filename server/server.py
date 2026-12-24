@@ -935,7 +935,7 @@ class Handler(BaseHTTPRequestHandler):
 UI_HTML = r"""<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>文件系统</title>
+<title>Muse 文件系统</title>
 <style>
 :root{--bg:#eef2f7;--card:#fff;--ink:#1f2733;--mut:#7a8699;--line:#e4eaf2;
 --blue:#2563eb;--blue2:#3b82f6;--soft:#e3ecfd;--shadow:0 6px 24px rgba(31,58,104,.10)}
@@ -1033,9 +1033,38 @@ max-height:46vh;overflow:auto}
 background:#1f2733;color:#fff;border-radius:999px;padding:10px 20px;font-size:14px;
 opacity:0;pointer-events:none;transition:.25s;z-index:9;box-shadow:var(--shadow)}
 #toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+/* 独立登录页：主视觉图 + 登录表单，未登录时整页显示 */
+#loginpage{position:fixed;inset:0;z-index:20;display:none;background:var(--bg);overflow:auto}
+#loginpage.show{display:block}
+.loginwrap{min-height:100%;display:grid;grid-template-columns:1.15fr 1fr;max-width:1180px;margin:0 auto}
+.loginhero{padding:56px 48px;display:flex;flex-direction:column;justify-content:center;gap:18px;
+background:linear-gradient(150deg,#dbeafe,#eef2f7 55%,#ede9fe)}
+:root[data-theme="dark"] .loginhero{background:linear-gradient(150deg,#16263f,#12161d 55%,#241a3d)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .loginhero{background:linear-gradient(150deg,#16263f,#12161d 55%,#241a3d)}}
+.loginhero h2{font-size:40px;margin:0;letter-spacing:.02em}
+.loginhero p{color:var(--mut);font-size:16px;line-height:1.7;margin:0;max-width:440px}
+.loginhero svg{width:100%;max-width:520px;height:auto;filter:drop-shadow(0 18px 34px rgba(37,99,235,.25))}
+.loginform{display:flex;align-items:center;justify-content:center;padding:40px 28px;position:relative}
+.logincard{width:min(380px,100%);background:var(--card);border:1px solid var(--line);
+border-radius:22px;box-shadow:var(--shadow);padding:32px 30px}
+.logincard h3{margin:0 0 6px;font-size:24px}
+.logincard label{display:block;margin:16px 0 0;font-size:14px}
+.logincard input{width:100%;padding:12px 14px;margin-top:6px;border:1px solid var(--line);
+border-radius:12px;background:var(--card);color:var(--ink);font-size:15px;outline:none}
+.logincard input:focus{border-color:var(--blue2);box-shadow:0 0 0 3px var(--soft)}
+#loginok{width:100%;margin-top:22px;background:linear-gradient(135deg,var(--blue2),var(--blue));
+color:#fff;border:0;border-radius:12px;padding:13px;font-size:16px;font-weight:600;cursor:pointer;
+box-shadow:0 6px 18px rgba(37,99,235,.35)}
+#loginerr{color:#dc2626;min-height:18px}
+.logintheme{position:absolute;top:18px;right:18px;border-radius:999px;padding:7px 14px;font-size:14px}
+@media (max-width:820px){.loginwrap{grid-template-columns:1fr}
+.loginhero{padding:36px 24px 8px;align-items:center;text-align:center}
+.loginhero h2{font-size:30px}.loginhero svg{max-width:340px}
+.loginform{padding:20px 18px 44px}}
+
 </style></head><body>
 <header>
-<div class="toprow"><h1>文件系统</h1>
+<div class="toprow"><h1>Muse 文件系统</h1>
 <button id="themebtn" title="日夜模式切换">🌙 深色</button>
 <button id="accountbtn">账号设置</button>
 <button id="logoutbtn">退出登录</button></div>
@@ -1096,13 +1125,36 @@ opacity:0;pointer-events:none;transition:.25s;z-index:9;box-shadow:var(--shadow)
 <h3 id="dlname">下载</h3><progress id="dlbar" max="100" value="0" style="width:100%"></progress>
 <p class="mut" id="dlnote"></p>
 <button id="dlpause">暂停</button> <button id="dlcancel">取消</button></dialog>
-<dialog id="logindlg" style="position:fixed;inset:0;margin:auto;height:fit-content;width:min(360px,90vw)">
-<h3>登录</h3>
+<section id="loginpage"><div class="loginwrap">
+<div class="loginhero"><svg viewBox="0 0 520 340" role="img" aria-label="Muse 文件系统主视觉图">
+<defs><linearGradient id="lg1" x1="0" y1="0" x2="1" y2="1">
+<stop offset="0" stop-color="#60a5fa"/><stop offset=".55" stop-color="#2563eb"/>
+<stop offset="1" stop-color="#7c3aed"/></linearGradient>
+<linearGradient id="lg2" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="#fbbf24"/><stop offset="1" stop-color="#f59e0b"/></linearGradient></defs>
+<circle cx="110" cy="70" r="46" fill="#bfdbfe" opacity=".7"/>
+<circle cx="440" cy="56" r="30" fill="#ddd6fe" opacity=".8"/>
+<path d="M150 210a62 62 0 0 1 8-123 84 84 0 0 1 160-22 70 70 0 0 1 64 52 56 56 0 0 1-14 111H168a54 54 0 0 1-18-18z" fill="url(#lg1)"/>
+<rect x="118" y="196" width="284" height="104" rx="18" fill="#ffffff" opacity=".96"/>
+<path d="M118 214a18 18 0 0 1 18-18h74l22 26h152a18 18 0 0 1 18 18v42a18 18 0 0 1-18 18H136a18 18 0 0 1-18-18z" fill="url(#lg2)"/>
+<rect x="150" y="240" width="150" height="14" rx="7" fill="#ffffff" opacity=".85"/>
+<rect x="150" y="266" width="96" height="14" rx="7" fill="#ffffff" opacity=".6"/>
+<g font-family="system-ui,sans-serif" font-size="15" font-weight="700" text-anchor="middle">
+<rect x="58" y="238" width="52" height="64" rx="10" fill="#ef4444"/><text x="84" y="276" fill="#fff">PDF</text>
+<rect x="414" y="226" width="52" height="64" rx="10" fill="#ec4899"/><text x="440" y="264" fill="#fff">IMG</text>
+<rect x="438" y="120" width="52" height="64" rx="10" fill="#16a34a"/><text x="464" y="158" fill="#fff">XLS</text>
+<rect x="34" y="128" width="52" height="64" rx="10" fill="#7c3aed"/><text x="60" y="166" fill="#fff">ZIP</text></g>
+<path d="M260 128v54M238 160l22 24 22-24" stroke="#ffffff" stroke-width="13" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
+<h2>Muse 文件系统</h2>
+<p>私人云盘：文件上传、预览、打包下载与回收站，部署在自己的服务器上，数据自己掌控。</p></div>
+<div class="loginform"><button class="logintheme themebtn2" title="日夜模式切换">🌙 深色</button>
+<div class="logincard"><h3>登录</h3><p class="mut">使用账号登录 Muse 文件系统</p>
 <label>用户名<input id="loginuser" autocomplete="username" value="admin"></label>
 <label>密码<input id="loginpass" type="password" autocomplete="current-password"></label>
 <p class="mut" id="loginerr"></p>
-<button id="loginok" style="background:var(--blue);color:#fff;border:0;border-radius:10px;padding:9px 20px;font-weight:600">登录</button>
-</dialog>
+<button id="loginok">登录</button></div></div>
+</div></section>
 <dialog id="accountdlg" style="position:fixed;inset:0;margin:auto;height:fit-content;width:min(380px,90vw)">
 <h3>账号设置</h3>
 <label>用户名<input id="accuser" autocomplete="username"></label>
@@ -1116,20 +1168,20 @@ opacity:0;pointer-events:none;transition:.25s;z-index:9;box-shadow:var(--shadow)
 </div></dialog>
 <script>
 // 日夜模式：记住选择，未选时跟随系统
-const themeBtn = document.getElementById('themebtn');
+const themeBtns = document.querySelectorAll('#themebtn,.themebtn2');
 function applyTheme(t) {
   if (t) document.documentElement.dataset.theme = t;
   const dark = t ? t === 'dark'
     : matchMedia('(prefers-color-scheme: dark)').matches;
-  themeBtn.textContent = dark ? '☀️ 浅色' : '🌙 深色';
+  themeBtns.forEach(b => b.textContent = dark ? '☀️ 浅色' : '🌙 深色');
 }
 applyTheme(localStorage.getItem('fs_theme'));
-themeBtn.onclick = () => {
+themeBtns.forEach(b => b.onclick = () => {
   const cur = document.documentElement.dataset.theme
     || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
   const next = cur === 'dark' ? 'light' : 'dark';
   localStorage.setItem('fs_theme', next); applyTheme(next);
-};
+});
 let token = localStorage.getItem('fs_token') || '';
 async function ensureLogin() {
   if (token) {
@@ -1137,9 +1189,12 @@ async function ensureLogin() {
     if (r.ok) return;
     token = ''; localStorage.removeItem('fs_token');
   }
-  const dlg = document.getElementById('logindlg');
-  dlg.showModal();
+  const page = document.getElementById('loginpage');
+  page.classList.add('show');
+  document.getElementById('loginpass').focus();
   await new Promise(resolve => {
+    document.getElementById('loginpass').onkeydown = e => {
+      if (e.key === 'Enter') document.getElementById('loginok').click(); };
     document.getElementById('loginok').onclick = async () => {
       const r = await fetch('/api/login', {method: 'POST',
         headers: {'Content-Type': 'application/json'},
@@ -1148,7 +1203,7 @@ async function ensureLogin() {
       const d = await r.json().catch(() => ({}));
       if (!r.ok) { document.getElementById('loginerr').textContent = d.error || '登录失败'; return; }
       token = d.token; localStorage.setItem('fs_token', token);
-      dlg.close(); resolve();
+      page.classList.remove('show'); resolve();
     };
   });
 }
