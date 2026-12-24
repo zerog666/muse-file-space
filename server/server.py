@@ -16,6 +16,8 @@
     FILE_SPACE_TOKEN=你的口令 python3 server.py [--host 127.0.0.1] [--port 8765] [--data ./data]
 
 - 部署者口令只从环境变量 FILE_SPACE_TOKEN 读；没设则随机生成并在启动时打印一次。
+  它只是初始管理员密码：管理员改密后，该口令的登录与 Bearer API 凭据同时失效，
+  API 调用改用 POST /api/login 换取的会话令牌（7 天过期，只走 Authorization 头）。
 - 自托管版无协作者权限：只认部署者口令，旧版协作者设置与字段忽略不报错。
 - 默认只绑 127.0.0.1。要对外提供服务，请放在带 HTTPS 的反向代理后面，
   不要把明文 HTTP 直接暴露到公网。
@@ -31,6 +33,9 @@ import os
 import re
 import secrets
 import shutil
+import sys
+import tempfile
+import traceback
 import threading
 import time
 import uuid
@@ -40,12 +45,35 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 
 MAX_TEXT_PAGE = 20000          # getFileText 单次最多返回字符数
 CHUNK_HINT = 8 * 1024 * 1024   # 建议分片大小（8 MiB）
+# 安全上限（可用环境变量调整）：防内存/磁盘被无限制请求打爆
+MAX_JSON_BYTES = int(os.environ.get("FILE_SPACE_MAX_JSON_BYTES", 16 * 1024 * 1024))
+MAX_DIRECT_BYTES = int(os.environ.get("FILE_SPACE_MAX_DIRECT_BYTES", 64 * 1024 * 1024))
+MAX_CHUNK_BYTES = int(os.environ.get("FILE_SPACE_MAX_CHUNK_BYTES", 16 * 1024 * 1024))
+MAX_FILE_BYTES = int(os.environ.get("FILE_SPACE_MAX_FILE_BYTES", 2 * 1024 ** 3))
+QUOTA_BYTES = int(os.environ.get("FILE_SPACE_QUOTA_BYTES", 0))  # 0=不限总量
+SESSION_TTL = 7 * 86400        # 登录会话 7 天过期
+TICKET_TTL = 600               # 媒体预览短期票据 10 分钟
+
+
+class BodyTooLarge(Exception):
+    pass
+
+
+def total_used_bytes():
+    return sum(r["size"] for r in META["files"].values())
+
+
+def quota_ok(extra):
+    return not QUOTA_BYTES or total_used_bytes() + extra <= QUOTA_BYTES
 
 DATA_DIR = None
 TOKEN = None
 LOCK = threading.Lock()
 META = None  # {"files": {id: {...}}, "folders": [...], "settings": {...}}
-SESSIONS = {}  # 登录会话令牌 -> 用户名（内存，重启失效需重新登录）
+SESSIONS = {}  # 登录会话令牌 -> (用户名, 过期时间)，重启失效需重新登录
+MEDIA_TICKETS = {}  # 短期媒体票据 -> (用户名, 文件id, 过期时间)
+SHARE_TICKETS = {}  # 分享媒体票据 -> (分享token, 过期时间)
+AUTH_FAILURES = {}  # (IP, 账号/分享token) -> [失败次数, 锁定截止时间]
 
 
 def hash_password(password, salt=None):
@@ -84,6 +112,28 @@ def check_login(username, password):
         return False
     _, digest = hash_password(password, u["salt"])
     return secrets.compare_digest(digest, u["hash"])
+
+
+def auth_locked(key):
+    """返回还需等待的秒数（0=未锁定）。"""
+    rec = AUTH_FAILURES.get(key)
+    if not rec:
+        return 0
+    wait = rec[1] - time.time()
+    return max(0, int(wait + 0.999)) if wait > 0 else 0
+
+
+def auth_failed(key):
+    rec = AUTH_FAILURES.setdefault(key, [0, 0])
+    rec[0] += 1
+    if rec[0] >= 5:  # 5 次失败起临时锁定，之后指数递增，上限 5 分钟
+        rec[1] = time.time() + min(300, 5 * 2 ** (rec[0] - 5))
+    if len(AUTH_FAILURES) > 10000:  # 防字典本身被刷爆
+        AUTH_FAILURES.clear()
+
+
+def auth_succeeded(key):
+    AUTH_FAILURES.pop(key, None)
 
 
 def log_op(user, action, detail=""):
@@ -383,22 +433,61 @@ def in_share_folder(share, folder):
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
-    server_version = "MuseFileSpace/1.0"
+    server_version = "HTTPServer"
+    sys_version = ""
+
+    def version_string(self):
+        return "HTTPServer"
+
+    def security_headers(self, html=False, inline_file=False):
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        if inline_file:
+            self.send_header("Content-Security-Policy", "sandbox")
+        elif html:
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+                "style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; "
+                "media-src 'self' blob:; connect-src 'self'; "
+                "frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+
+    def client_ip(self):
+        if os.environ.get("FILE_SPACE_TRUST_PROXY") == "1":
+            xff = self.headers.get("X-Forwarded-For", "")
+            if xff:
+                return xff.split(",")[0].strip()
+        return self.client_address[0]
 
     def log_message(self, fmt, *args):  # 只打一行简短日志，不打口令
         sys_stderr = __import__("sys").stderr
         sys_stderr.write("%s %s\n" % (self.command, self.path.split("?")[0]))
 
     # --- 工具 ---
-    def role(self, query):
-        """认登录会话或部署者口令，返回用户名 / None。"""
+    def role(self, query, path=""):
+        """只认 Authorization 头里的登录会话；部署口令仅在管理员
+        尚未改密（无 auth 哈希）时可作初始 Bearer 凭据，改密后失效。
+        不接受 ?token= 查询参数（易进历史/日志）；媒体预览走短期票据。"""
+        ticket = query.get("ticket", [None])[0]
+        if ticket and path.startswith("/api/files/") and path.endswith("/preview"):
+            rec = MEDIA_TICKETS.get(ticket)
+            if rec and rec[2] > time.time() \
+                    and path == "/api/files/%s/preview" % rec[1]:
+                return rec[0]
+            return None
         auth = self.headers.get("Authorization", "")
-        given = auth[7:] if auth.startswith("Bearer ") else query.get("token", [None])[0]
+        given = auth[7:] if auth.startswith("Bearer ") else None
         if given is None:
             return None
-        if given in SESSIONS:
-            return SESSIONS[given]
-        if TOKEN and secrets.compare_digest(given, TOKEN):
+        sess = SESSIONS.get(given)
+        if sess:
+            if sess[1] > time.time():
+                return sess[0]
+            del SESSIONS[given]
+            return None
+        if TOKEN and not account().get("hash") \
+                and secrets.compare_digest(given, TOKEN):
             return admin_name()
         return None
 
@@ -467,7 +556,11 @@ class Handler(BaseHTTPRequestHandler):
             ctype = "video/x-matroska"
         if ctype.startswith("text/") and inline:
             with open(path, "rb") as f:
-                text, _ = decode_text(f.read())
+                raw = f.read(2 * 1024 * 1024 + 1)  # 文本预览限 2 MiB
+            truncated = len(raw) > 2 * 1024 * 1024
+            text, _ = decode_text(raw[:2 * 1024 * 1024])
+            if truncated:
+                text += "\n\n[预览已截断，完整内容请下载]"
             return self.send_bytes(text.encode("utf-8"),
                                    "text/plain; charset=utf-8",
                                    filename=rec["name"], inline=True)
@@ -483,13 +576,22 @@ class Handler(BaseHTTPRequestHandler):
             end = min(end, size - 1)
             if start > end or start >= size:
                 self.send_response(416)
+                self.security_headers(inline_file=True)
+                self.send_header("Cache-Control", "no-store")
                 self.send_header("Content-Range", "bytes */%d" % size)
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
             status = 206
         length = max(0, end - start + 1)
+        # SVG/HTML 等可执行脚本的类型永不内联打开，防存储型 XSS 偷令牌
+        dangerous = ext_of(rec["name"]) in (
+            ".svg", ".html", ".htm", ".xhtml", ".xml", ".js", ".mjs")
+        if dangerous:
+            inline = False
         self.send_response(status)
+        self.security_headers(inline_file=True)
+        self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Type", ctype if inline else "application/octet-stream")
         self.send_header("Content-Length", str(length))
         self.send_header("Accept-Ranges", "bytes")
@@ -510,9 +612,44 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(block)
                 left -= len(block)
 
-    def send_json(self, obj, status=200):
+    def send_zip(self, recs, folder, zip_name):
+        """打包到临时文件再流式发送，不把整包读进内存。"""
+        fd, tmp = tempfile.mkstemp(dir=DATA_DIR, suffix=".zip.tmp")
+        os.close(fd)
+        try:
+            with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
+                if folder:
+                    for f in META["folders"]:
+                        if f == folder or f.startswith(folder + "/"):
+                            z.writestr(f + "/", "")
+                for rec in recs:
+                    if os.path.exists(blob_path(rec["id"])):
+                        arc_folder = norm_folder(rec["folder"])
+                        arc = (arc_folder + "/" if arc_folder else "") + \
+                            os.path.basename(rec["name"])
+                        z.write(blob_path(rec["id"]), arc)
+            size = os.path.getsize(tmp)
+            self.send_response(200)
+            self.security_headers(inline_file=True)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Type", "application/zip")
+            self.send_header("Content-Length", str(size))
+            self.send_header("Content-Disposition",
+                             "attachment; filename*=UTF-8''%s" % quote(zip_name))
+            self.end_headers()
+            with open(tmp, "rb") as f:
+                shutil.copyfileobj(f, self.wfile, 256 * 1024)
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+
+    def send_json(self, obj, status=200, extra_headers=None):
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
+        self.security_headers()
+        self.send_header("Cache-Control", "no-store")
+        for k, v in (extra_headers or {}).items():
+            self.send_header(k, v)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -520,6 +657,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def send_bytes(self, body, content_type, filename=None, inline=False):
         self.send_response(200)
+        is_html = content_type.startswith("text/html")
+        self.security_headers(html=is_html,
+                              inline_file=bool(filename))
+        self.send_header("Cache-Control",
+                         "no-cache" if is_html else "no-store")
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         if filename:
@@ -530,13 +672,33 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def read_body(self):
-        length = int(self.headers.get("Content-Length") or 0)
+    def content_length(self):
+        try:
+            return max(0, int(self.headers.get("Content-Length") or 0))
+        except ValueError:
+            raise BodyTooLarge("bad content-length")
+
+    def read_body(self, limit=None):
+        limit = MAX_JSON_BYTES if limit is None else limit
+        length = self.content_length()
         self._body_read = True
+        if length > limit:
+            # 流式丢弃已在路上的请求体（不进内存），让客户端收到 413；
+            # 超过 256 MiB 直接断开，避免被拖住
+            if length <= 256 * 1024 * 1024:
+                left = length
+                while left > 0:
+                    block = self.rfile.read(min(256 * 1024, left))
+                    if not block:
+                        break
+                    left -= len(block)
+            else:
+                self.close_connection = True
+            raise BodyTooLarge("请求体超过上限")
         return self.rfile.read(length) if length else b""
 
     def read_json(self):
-        raw = self.read_body()
+        raw = self.read_body(MAX_JSON_BYTES)
         return json.loads(raw.decode("utf-8")) if raw else {}
 
     # --- 路由 ---
@@ -586,22 +748,31 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"error": "not found"}, 404)
             if path == "/api/login" and method == "POST":
                 body = self.read_json()
+                username = str(body.get("username", ""))
+                key = (self.client_ip(), "login:" + username)
+                wait = auth_locked(key)
+                if wait:
+                    return self.send_json(
+                        {"error": "失败次数过多，请 %d 秒后再试" % wait},
+                        429, {"Retry-After": str(wait)})
                 with LOCK:
-                    ok = check_login(str(body.get("username", "")),
+                    ok = check_login(username,
                                      str(body.get("password", "")))
                 if not ok:
+                    auth_failed(key)
                     with LOCK:
-                        log_op(str(body.get("username", "")), "登录失败", "")
+                        log_op(username, "登录失败", "")
                         save_meta()
                     return self.send_json({"error": "unauthorized：用户名或密码不对"}, 401)
+                auth_succeeded(key)
                 session = secrets.token_urlsafe(32)
-                SESSIONS[session] = str(body.get("username", ""))
+                SESSIONS[session] = (username, time.time() + SESSION_TTL)
                 with LOCK:
-                    log_op(SESSIONS[session], "登录", "")
+                    log_op(username, "登录", "")
                     save_meta()
                 return self.send_json({"ok": True, "token": session,
                                        "username": str(body.get("username", ""))})
-            role = self.role(query)
+            role = self.role(query, path)
             if role is None:
                 return self.send_json({"error": "unauthorized：口令不对"}, 401)
             with LOCK:
@@ -610,9 +781,20 @@ class Handler(BaseHTTPRequestHandler):
                 return self.api(method, path, query)
         except BrokenPipeError:
             pass
-        except Exception as e:  # 如实报错，不静默
+        except BodyTooLarge:
             try:
-                self.send_json({"error": "%s: %s" % (type(e).__name__, e)}, 500)
+                self.send_json({"error": "请求体超过上限"}, 413)
+            except Exception:
+                pass
+        except (ValueError, UnicodeDecodeError):
+            try:
+                self.send_json({"error": "请求格式不对"}, 400)
+            except Exception:
+                pass
+        except Exception:
+            traceback.print_exc(file=sys.stderr)  # 细节只进服务端日志
+            try:
+                self.send_json({"error": "服务器内部错误"}, 500)
             except Exception:
                 pass
 
@@ -639,17 +821,40 @@ class Handler(BaseHTTPRequestHandler):
         share, err = share_state(token)
         if err:
             return self.send_json({"error": err}, 410)
-        given = self.headers.get("X-Share-Password") or q("pwd")
+        given = self.headers.get("X-Share-Password")
+        key = (self.client_ip(), "share:" + token)
+        ticket = q("ticket")
+        ticket_ok = bool(ticket) and SHARE_TICKETS.get(ticket, (None, 0))[0] == token \
+            and SHARE_TICKETS[ticket][1] > time.time()
         if action == "verify" and method == "POST":
+            wait = auth_locked(key)
+            if wait:
+                return self.send_json(
+                    {"error": "失败次数过多，请 %d 秒后再试" % wait},
+                    429, {"Retry-After": str(wait)})
             given = str(self.read_json().get("password", ""))
             if not share_password_ok(share, given):
+                auth_failed(key)
                 return self.send_json({"error": "提取密码不对",
                                        "need_password": True}, 401)
-            return self.send_json({"ok": True})
-        if not share_password_ok(share, given):
+            auth_succeeded(key)
+            t = secrets.token_urlsafe(24)
+            SHARE_TICKETS[t] = (token, time.time() + TICKET_TTL)
+            return self.send_json({"ok": True, "ticket": t})
+        if not ticket_ok and not share_password_ok(share, given):
+            if given:  # 带了错密码才计失败；没带只是提示需要密码
+                wait = auth_locked(key)
+                if wait:
+                    return self.send_json(
+                        {"error": "失败次数过多，请 %d 秒后再试" % wait},
+                        429, {"Retry-After": str(wait)})
+                auth_failed(key)
             return self.send_json({"error": "需要提取密码",
                                    "need_password": True}, 401)
         info = share_public(token, share)
+        t = secrets.token_urlsafe(24)
+        SHARE_TICKETS[t] = (token, time.time() + TICKET_TTL)
+        info["ticket"] = t
 
         def target_file():
             if share["kind"] == "file":
@@ -695,12 +900,12 @@ class Handler(BaseHTTPRequestHandler):
             rec = target_file()
             if not rec or rec["trashed"]:
                 return self.send_json({"error": "文件不存在或超出分享范围"}, 404)
-            if action == "download":
-                share["downloads"] = (share.get("downloads") or 0) + 1
-                log_op("分享访客", "分享下载", rec["name"])
-                save_meta()
-                return self.send_file(rec, inline=False)
-            return self.send_file(rec, inline=True)
+            # 预览与下载都计入次数限制，防预览绕过限次
+            share["downloads"] = (share.get("downloads") or 0) + 1
+            log_op("分享访客", "分享下载" if action == "download" else "分享预览",
+                   rec["name"])
+            save_meta()
+            return self.send_file(rec, inline=(action == "preview"))
         if action == "zip" and method == "GET":
             if share["kind"] != "folder":
                 return self.send_json({"error": "不是文件夹分享"}, 400)
@@ -715,21 +920,11 @@ class Handler(BaseHTTPRequestHandler):
             if sum(r["size"] for r in recs) > 512 * 1024 * 1024:
                 return self.send_json(
                     {"error": "文件夹超过 512 MB，请分子文件夹打包下载"}, 413)
-            buf = io.BytesIO()
-            with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-                for f in META["folders"]:
-                    if f == folder or f.startswith(folder + "/"):
-                        z.writestr(f + "/", "")
-                for rec in recs:
-                    if os.path.exists(blob_path(rec["id"])):
-                        arc = (rec["folder"] + "/" if rec["folder"] else "") + \
-                            os.path.basename(rec["name"])
-                        z.write(blob_path(rec["id"]), arc)
             share["downloads"] = (share.get("downloads") or 0) + 1
             log_op("分享访客", "分享下载", folder + ".zip")
             save_meta()
-            return self.send_bytes(buf.getvalue(), "application/zip",
-                                   filename=folder.split("/")[-1] + ".zip")
+            return self.send_zip(recs, folder,
+                                 folder.split("/")[-1] + ".zip")
         return self.send_json({"error": "not found"}, 404)
 
     def api(self, method, path, query):
@@ -737,7 +932,7 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/logout" and method == "POST":
             auth = self.headers.get("Authorization", "")
-            given = auth[7:] if auth.startswith("Bearer ") else q("token")
+            given = auth[7:] if auth.startswith("Bearer ") else None
             SESSIONS.pop(given, None)  # 当前会话失效，需重新登录
             self.log("退出登录", "")
             save_meta()
@@ -798,7 +993,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"error": "子账号不存在"}, 404)
             if method == "DELETE":
                 del users[name]  # 只删账号，其文件保留在原文件夹
-                for tok in [t for t, u in SESSIONS.items() if u == name]:
+                for tok in [t for t, u in SESSIONS.items() if u[0] == name]:
                     del SESSIONS[tok]
                 self.log("删除子账号", name)
                 save_meta()
@@ -808,7 +1003,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"error": "密码至少 6 位"}, 400)
             salt, digest = hash_password(password)
             users[name]["salt"], users[name]["hash"] = salt, digest
-            for tok in [t for t, u in SESSIONS.items() if u == name]:
+            for tok in [t for t, u in SESSIONS.items() if u[0] == name]:
                 del SESSIONS[tok]
             self.log("重置子账号密码", name)
             save_meta()
@@ -840,10 +1035,10 @@ class Handler(BaseHTTPRequestHandler):
                 new_name = self._user
             self.log("账号变更", new_name)
             save_meta()  # 只存哈希，密码不回显、不明文落盘
-            for tok in [t for t, u in SESSIONS.items() if u == self._user]:
+            for tok in [t for t, u in SESSIONS.items() if u[0] == self._user]:
                 del SESSIONS[tok]
             session = secrets.token_urlsafe(32)
-            SESSIONS[session] = new_name
+            SESSIONS[session] = (new_name, time.time() + SESSION_TTL)
             return self.send_json({"ok": True, "username": new_name,
                                    "token": session})
 
@@ -935,6 +1130,9 @@ class Handler(BaseHTTPRequestHandler):
                 rec = META["files"].get(str(body.get("file_id", "")))
                 if not rec or rec["trashed"] or not self.rec_ok(rec):
                     return self.send_json({"error": "文件不存在"}, 404)
+                if not self.own_folder_ok(rec["folder"]):
+                    return self.send_json(
+                        {"error": "只能分享自己拥有的文件，共享给你的不能转分享"}, 403)
                 share["file_id"] = rec["id"]
                 share["name"] = rec["name"]
             elif kind == "folder":
@@ -943,6 +1141,9 @@ class Handler(BaseHTTPRequestHandler):
                 if not folder or not self.folder_ok(folder) \
                         or share_target(probe) is None:
                     return self.send_json({"error": "文件夹不存在"}, 404)
+                if not self.own_folder_ok(folder):
+                    return self.send_json(
+                        {"error": "只能分享自己拥有的文件夹，共享给你的不能转分享"}, 403)
                 share["folder"] = folder
                 share["name"] = folder.split("/")[-1]
             else:
@@ -1220,7 +1421,7 @@ class Handler(BaseHTTPRequestHandler):
                 "by_type": by_type,
                 "largest": largest,
                 "duplicates": duplicates,
-                "quota_bytes": None,  # 自托管无配额上限，取决于磁盘
+                "quota_bytes": QUOTA_BYTES or None,
             })
 
         if path == "/api/duplicates/cleanup" and method == "POST":
@@ -1265,6 +1466,10 @@ class Handler(BaseHTTPRequestHandler):
             size = int(body.get("size", -1))
             if not name or size < 0:
                 return self.send_json({"error": "name/size required"}, 400)
+            if size > MAX_FILE_BYTES:
+                return self.send_json({"error": "文件超过单文件上限"}, 413)
+            if not quota_ok(size):
+                return self.send_json({"error": "超过总配额"}, 413)
             if not self.folder_write_ok(folder):
                 return self.send_json({"error": "超出可写范围"}, 403)
             dup = find_duplicate(name, folder, size)
@@ -1279,7 +1484,8 @@ class Handler(BaseHTTPRequestHandler):
                     with open(os.path.join(up_dir, fn), encoding="utf-8") as f:
                         m = json.load(f)
                     if (m["name"] == name and m["folder"] == folder
-                            and m["size"] == size):
+                            and m["size"] == size
+                            and m.get("owner", self._user) == self._user):
                         offset = os.path.getsize(upload_path(m["upload_id"]))
                         return self.send_json({"status": "resumed",
                                                "upload_id": m["upload_id"],
@@ -1288,7 +1494,8 @@ class Handler(BaseHTTPRequestHandler):
             upload_id = uuid.uuid4().hex
             with open(upload_meta_path(upload_id), "w", encoding="utf-8") as f:
                 json.dump({"upload_id": upload_id, "name": name,
-                           "folder": folder, "size": size}, f)
+                           "folder": folder, "size": size,
+                           "owner": self._user}, f)
             open(upload_path(upload_id), "wb").close()
             return self.send_json({"status": "created",
                                    "upload_id": upload_id, "offset": 0,
@@ -1299,16 +1506,35 @@ class Handler(BaseHTTPRequestHandler):
             upload_id = m.group(1)
             if not os.path.exists(upload_meta_path(upload_id)):
                 return self.send_json({"error": "unknown upload"}, 404)
+            with open(upload_meta_path(upload_id), encoding="utf-8") as f:
+                mta = json.load(f)
+            if mta.get("owner", self._user) != self._user \
+                    and not self.is_admin:
+                return self.send_json({"error": "unknown upload"}, 404)
             offset = int(q("offset", "0"))
             current = os.path.getsize(upload_path(upload_id))
+            length = self.content_length()
+            if length > MAX_CHUNK_BYTES:
+                self.read_body(0)
+                return self.send_json({"error": "分片超过上限"}, 413)
+            if current + length > mta["size"]:
+                self.read_body(0)
+                return self.send_json(
+                    {"error": "分片累计超过声明大小", "offset": current}, 413)
             if offset != current:
-                self.read_body()
+                self.read_body(MAX_CHUNK_BYTES)
                 return self.send_json({"error": "offset mismatch",
                                        "offset": current}, 409)
-            data = self.read_body()
+            self._body_read = True
+            left = length
             with open(upload_path(upload_id), "ab") as f:
-                f.write(data)
-            return self.send_json({"offset": current + len(data)})
+                while left > 0:
+                    block = self.rfile.read(min(256 * 1024, left))
+                    if not block:
+                        break
+                    f.write(block)
+                    left -= len(block)
+            return self.send_json({"offset": current + length - left})
 
         m = re.match(r"^/api/upload/([0-9a-f]+)/complete$", path)
         if m and method == "POST":
@@ -1317,6 +1543,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"error": "unknown upload"}, 404)
             with open(upload_meta_path(upload_id), encoding="utf-8") as f:
                 mta = json.load(f)
+            if mta.get("owner", self._user) != self._user \
+                    and not self.is_admin:
+                return self.send_json({"error": "unknown upload"}, 404)
+            if not self.folder_write_ok(mta["folder"]):
+                return self.send_json({"error": "超出可写范围"}, 403)
             actual = os.path.getsize(upload_path(upload_id))
             if actual != mta["size"]:
                 return self.send_json({"error": "size mismatch",
@@ -1345,6 +1576,12 @@ class Handler(BaseHTTPRequestHandler):
         m = re.match(r"^/api/upload/([0-9a-f]+)$", path)
         if m and method == "DELETE":  # 丢弃未完成上传
             upload_id = m.group(1)
+            if os.path.exists(upload_meta_path(upload_id)):
+                with open(upload_meta_path(upload_id), encoding="utf-8") as f:
+                    mta = json.load(f)
+                if mta.get("owner", self._user) != self._user \
+                        and not self.is_admin:
+                    return self.send_json({"error": "unknown upload"}, 404)
             for p in (upload_path(upload_id), upload_meta_path(upload_id)):
                 if os.path.exists(p):
                     os.remove(p)
@@ -1353,22 +1590,41 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/files" and method == "POST":  # 小文件直传（raw body）
             name = os.path.basename(q("name")).strip()
             folder = norm_folder(q("folder"))
-            data = self.read_body()
+            length = self.content_length()
+            if length > MAX_DIRECT_BYTES or length > MAX_FILE_BYTES:
+                self.read_body(0)
+                return self.send_json(
+                    {"error": "直传超过上限，请用分片上传"}, 413)
             if not name:
+                self.read_body(MAX_DIRECT_BYTES)
                 return self.send_json({"error": "name required"}, 400)
             if not self.folder_write_ok(folder):
+                self.read_body(MAX_DIRECT_BYTES)
                 return self.send_json({"error": "超出可写范围"}, 403)
-            dup = find_duplicate(name, folder, len(data))
+            if not quota_ok(length):
+                self.read_body(MAX_DIRECT_BYTES)
+                return self.send_json({"error": "超过总配额"}, 413)
+            dup = find_duplicate(name, folder, length)
             if dup:
+                self.read_body(MAX_DIRECT_BYTES)
                 return self.send_json({"status": "skipped",
                                        "reason": "duplicate",
                                        "file": public_rec(dup)})
             file_id = uuid.uuid4().hex
+            digest = hashlib.sha256()
+            self._body_read = True
+            left = length
             with open(blob_path(file_id), "wb") as f:
-                f.write(data)
+                while left > 0:
+                    block = self.rfile.read(min(256 * 1024, left))
+                    if not block:
+                        break
+                    f.write(block)
+                    digest.update(block)
+                    left -= len(block)
             rec = {"id": file_id, "name": name, "folder": folder,
-                   "size": len(data),
-                   "sha256": hashlib.sha256(data).hexdigest(),
+                   "size": length - left,
+                   "sha256": digest.hexdigest(),
                    "trashed": False, "created_at": int(time.time()),
                    "updated_at": int(time.time()), "starred": False,
                    "last_opened_at": None, "trashed_at": None}
@@ -1390,6 +1646,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(
                     {"error": "同名文件已存在：%s，不静默覆盖" % name}, 409)
             data = content.encode("utf-8")
+            if len(data) > MAX_FILE_BYTES or not quota_ok(len(data)):
+                return self.send_json({"error": "超过大小上限或总配额"}, 413)
             file_id = uuid.uuid4().hex
             with open(blob_path(file_id), "wb") as f:
                 f.write(data)
@@ -1429,20 +1687,7 @@ class Handler(BaseHTTPRequestHandler):
             if total > 512 * 1024 * 1024:
                 return self.send_json(
                     {"error": "文件夹超过 512 MB，请分子文件夹打包下载"}, 413)
-            buf = io.BytesIO()
-            with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-                if folder:  # 空文件夹也保留目录结构
-                    for f in META["folders"]:
-                        if f == folder or f.startswith(folder + "/"):
-                                        z.writestr(f + "/", "")
-                for rec in recs:
-                    if os.path.exists(blob_path(rec["id"])):
-                        arc_folder = norm_folder(rec["folder"])
-                        arc = (arc_folder + "/" if arc_folder else "") + \
-                            os.path.basename(rec["name"])
-                        z.write(blob_path(rec["id"]), arc)
-            return self.send_bytes(buf.getvalue(), "application/zip",
-                                   filename=zip_name)
+            return self.send_zip(recs, folder, zip_name)
 
         m = re.match(r"^/api/files/([0-9a-f]+)(?:/(\w+))?$", path)
         if m:
@@ -1468,6 +1713,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_file(rec, inline=False)
             if action == "preview" and method == "GET":
                 return self.send_file(rec, inline=True)
+            if action == "preview_ticket" and method == "POST":
+                t = secrets.token_urlsafe(24)
+                MEDIA_TICKETS[t] = (self._user, file_id,
+                                    time.time() + TICKET_TTL)
+                return self.send_json({"ok": True, "ticket": t})
             if action == "note" and method == "POST":
                 body = self.read_json()
                 rec["note"] = str(body.get("note", ""))[:2000]
@@ -1506,10 +1756,17 @@ class Handler(BaseHTTPRequestHandler):
                 except zipfile.BadZipFile:
                     return self.send_json({"error": "压缩包损坏或不是 zip"}, 400)
                 infos = zf.infolist()
-                if len(infos) > 10000 or sum(
-                        i.file_size for i in infos) > 2 * 1024 ** 3:
+                total_out = sum(i.file_size for i in infos)
+                total_in = sum(i.compress_size for i in infos) or 1
+                if len(infos) > 10000 or total_out > 2 * 1024 ** 3:
                     return self.send_json(
                         {"error": "压缩包条目过多或解压后超过 2 GB"}, 413)
+                if total_out > 1024 * 1024 \
+                        and total_out / total_in > 100:
+                    return self.send_json(
+                        {"error": "压缩比异常，拒绝解压"}, 413)
+                if not quota_ok(total_out):
+                    return self.send_json({"error": "超过总配额"}, 413)
                 made, skipped = [], []
                 parts = dest.split("/")
                 for i in range(1, len(parts) + 1):
@@ -1531,8 +1788,10 @@ class Handler(BaseHTTPRequestHandler):
                     sub = norm_folder(dest + "/" + "/".join(segs[:-1])) \
                         if len(segs) > 1 else dest
                     fname = segs[-1]
-                    data = zf.read(info)
-                    if find_duplicate(fname, sub, len(data)):
+                    if info.file_size > MAX_FILE_BYTES:
+                        skipped.append(info.filename)
+                        continue
+                    if find_duplicate(fname, sub, info.file_size):
                         skipped.append(info.filename)
                         continue
                     if name_conflict(fname, sub):
@@ -1542,13 +1801,28 @@ class Handler(BaseHTTPRequestHandler):
                             n += 1
                         fname = "%s (%d)%s" % (stem, n, ext)
                     fid = uuid.uuid4().hex
-                    with open(blob_path(fid), "wb") as f:
-                        f.write(data)
+                    digest = hashlib.sha256()
+                    written = 0
+                    with zf.open(info) as src, open(blob_path(fid), "wb") as f:
+                        while True:
+                            block = src.read(256 * 1024)
+                            if not block:
+                                break
+                            written += len(block)
+                            if written > info.file_size \
+                                    or written > MAX_FILE_BYTES:
+                                break
+                            f.write(block)
+                            digest.update(block)
+                    if written != info.file_size:
+                        os.remove(blob_path(fid))
+                        skipped.append(info.filename)
+                        continue
                     now = int(time.time())
                     META["files"][fid] = {
                         "id": fid, "name": fname, "folder": sub,
-                        "size": len(data),
-                        "sha256": hashlib.sha256(data).hexdigest(),
+                        "size": written,
+                        "sha256": digest.hexdigest(),
                         "trashed": False, "created_at": now,
                         "updated_at": now, "starred": False,
                         "last_opened_at": None, "trashed_at": None,
@@ -1567,20 +1841,45 @@ class Handler(BaseHTTPRequestHandler):
             if action == "text" and method == "GET":
                 offset = max(0, int(q("offset", "0")))
                 limit = min(MAX_TEXT_PAGE, max(1, int(q("limit", str(MAX_TEXT_PAGE)))))
-                with open(blob_path(file_id), "rb") as f:
-                    raw = f.read()
-                text, enc = decode_text(raw)
-                page = text[offset:offset + limit]
+                # 流式解码：只保留目标页，不把整文件读进内存
+                import codecs
+                page_parts, total_chars, enc = [], 0, "utf-8"
+                for enc_try in ("utf-8-sig", "gb18030"):
+                    decoder = codecs.getincrementaldecoder(enc_try)()
+                    page_parts, total_chars, ok = [], 0, True
+                    try:
+                        with open(blob_path(file_id), "rb") as f:
+                            while True:
+                                block = f.read(256 * 1024)
+                                chunk = decoder.decode(block, not block)
+                                if chunk:
+                                    lo = max(0, offset - total_chars)
+                                    hi = max(0, offset + limit - total_chars)
+                                    if hi > lo:
+                                        page_parts.append(chunk[lo:hi])
+                                    total_chars += len(chunk)
+                                if not block:
+                                    break
+                    except UnicodeDecodeError:
+                        ok = False
+                    if ok:
+                        enc = enc_try
+                        break
+                page = "".join(page_parts)
                 return self.send_json({
                     "id": file_id, "name": rec["name"], "encoding": enc,
                     "offset": offset, "limit": limit,
-                    "total_chars": len(text), "text": page,
+                    "total_chars": total_chars, "text": page,
                     "next_offset": offset + len(page)
-                    if offset + len(page) < len(text) else None,
+                    if offset + len(page) < total_chars else None,
                 })
             if action == "content" and method == "POST":
                 content = self.read_json().get("content", "")
                 data = content.encode("utf-8")
+                if len(data) > MAX_FILE_BYTES \
+                        or not quota_ok(max(0, len(data) - rec["size"])):
+                    return self.send_json(
+                        {"error": "超过大小上限或总配额"}, 413)
                 with open(blob_path(file_id), "wb") as f:
                     f.write(data)
                 rec["size"] = len(data)
@@ -1634,6 +1933,8 @@ class Handler(BaseHTTPRequestHandler):
                 folder = norm_folder(self.read_json().get("folder", rec["folder"]))
                 if not self.folder_write_ok(folder):
                     return self.send_json({"error": "超出可写范围"}, 403)
+                if not quota_ok(rec["size"]):
+                    return self.send_json({"error": "超过总配额"}, 413)
                 dup = find_duplicate(rec["name"], folder, rec["size"])
                 if dup:
                     return self.send_json({"status": "skipped",
@@ -4906,7 +5207,9 @@ async function zipFolder(path, name) {
 async function preview(id) {
   const f = menuFiles[id] || lastFiles.find(x => x.id === id) || {};
   const e = extOf(f.name || '');
-  const url = `/api/files/${id}/preview?token=` + encodeURIComponent(token);
+  const td = await (await api(`/api/files/${id}/preview_ticket`,
+    {method: 'POST'})).json();
+  const url = `/api/files/${id}/preview?ticket=` + encodeURIComponent(td.ticket || '');
   if (VIDEO_EXTS.includes(e) || AUDIO_EXTS.includes(e)) {
     document.getElementById('playername').textContent = f.name || '播放';
     document.getElementById('playerbox').innerHTML = VIDEO_EXTS.includes(e)
@@ -5381,6 +5684,7 @@ border-radius:12px;padding:16px;max-height:60vh;overflow:auto}
 </main><script>
 const token = location.pathname.split('/').filter(Boolean).pop();
 let pwd = sessionStorage.getItem('share_pwd_' + token) || '';
+let shareTicket = '';
 let info = null, curFolder = '';
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt = n => n < 1024 ? n + ' B' : n < 1048576 ? (n/1024).toFixed(1) + ' KB'
@@ -5397,7 +5701,7 @@ async function load() {
   if (r.status === 401 && d.need_password) return askPassword('');
   if (!r.ok) { box.innerHTML = '<h1>分享不可用</h1><p class="err">' +
     esc(d.error || '链接失效') + '</p><p class="mut">Muse 文件系统 · 外链分享</p>'; return; }
-  info = d;
+  info = d; shareTicket = d.ticket || shareTicket;
   document.title = d.name + ' · 外链分享';
   if (d.kind === 'file') renderFile(); else { curFolder = ''; renderFolder(''); }
 }
@@ -5417,6 +5721,8 @@ async function verify() {
     body: JSON.stringify({password: pwd})});
   if (!r.ok) { const d = await r.json().catch(() => ({}));
     return askPassword(d.error || '提取密码不对'); }
+  const vd = await r.json().catch(() => ({}));
+  shareTicket = vd.ticket || shareTicket;
   sessionStorage.setItem('share_pwd_' + token, pwd);
   load();
 }
@@ -5465,8 +5771,8 @@ async function dl(path, name) {
 async function preview(fileId, name) {
   const ext = (name || info.name || '').split('.').pop().toLowerCase();
   const url = '/api/share/' + token + '/preview'
-    + (fileId ? '?file_id=' + fileId : '?')
-    + (pwd ? (fileId ? '&' : '') + 'pwd=' + encodeURIComponent(pwd) : '');
+    + '?ticket=' + encodeURIComponent(shareTicket)
+    + (fileId ? '&file_id=' + fileId : '');
   const el0 = document.getElementById('preview');
   if (['mp4','mov','webm','m4v','mpg','mpeg','3gp'].includes(ext)) {
     el0.innerHTML = '<video controls autoplay style="width:100%;max-height:70vh;background:#000;border-radius:12px" src="' + url + '"></video>';
