@@ -1027,41 +1027,101 @@ UI_HTML = r"""<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>文件系统</title>
 <style>
-body{font-family:system-ui,sans-serif;margin:0;background:#f6f7f9;color:#222}
-header{padding:12px 16px;background:#fff;border-bottom:1px solid #e3e5e8}
-h1{font-size:18px;margin:0 0 10px}
-#search{width:100%;box-sizing:border-box;padding:10px 14px;border:1px solid #dde;border-radius:999px;font-size:15px}
-nav{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
-nav button{border:1px solid #ccd;border-radius:999px;background:#fff;padding:6px 14px;cursor:pointer}
-nav button.on{background:#e3ecfd;color:#1d4ed8;border-color:#bcd0f5;font-weight:600}
-button{border:1px solid #ccd;border-radius:8px;background:#fff;padding:6px 12px;cursor:pointer}
-main{max-width:960px;margin:0 auto;padding:16px 16px 110px}
-.toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0}
-table{width:100%;border-collapse:collapse;background:#fff;border-radius:12px;overflow:hidden}
-td,th{padding:10px 12px;border-bottom:1px solid #eef0f2;text-align:left;font-size:14px}
+:root{--bg:#eef2f7;--card:#fff;--ink:#1f2733;--mut:#7a8699;--line:#e4eaf2;
+--blue:#2563eb;--blue2:#3b82f6;--soft:#e3ecfd;--shadow:0 6px 24px rgba(31,58,104,.10)}
+@media (prefers-color-scheme:dark){:root{--bg:#12161d;--card:#1c222c;--ink:#e8edf5;
+--mut:#93a1b5;--line:#2a333f;--soft:#22365c;--shadow:0 6px 24px rgba(0,0,0,.45)}}
+*{box-sizing:border-box}
+body{font-family:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+margin:0;background:var(--bg);color:var(--ink)}
+header{padding:16px 20px 12px;background:var(--card);border-bottom:1px solid var(--line);
+position:sticky;top:0;z-index:4}
+h1{font-size:19px;margin:0 0 12px;letter-spacing:.02em}
+#search{width:100%;padding:12px 18px;border:1px solid var(--line);border-radius:999px;
+font-size:15px;background:var(--card);color:var(--ink);box-shadow:var(--shadow);outline:none}
+#search:focus{border-color:var(--blue2)}
+nav{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+nav button{border:1px solid transparent;border-radius:999px;background:transparent;
+color:var(--ink);padding:7px 16px;cursor:pointer;font-size:14px}
+nav button.on{background:var(--soft);color:var(--blue);font-weight:600}
+button{border:1px solid var(--line);border-radius:10px;background:var(--card);
+color:var(--ink);padding:6px 12px;cursor:pointer}
+button:hover{border-color:var(--blue2)}
+main{max-width:1020px;margin:0 auto;padding:16px 16px 120px}
+.toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0}
+.toolbar select{border:1px solid var(--line);border-radius:10px;padding:6px 8px;
+background:var(--card);color:var(--ink)}
+.collabcard{display:flex;align-items:center;gap:8px;background:var(--card);
+border:1px solid var(--line);border-radius:14px;padding:6px 10px;box-shadow:var(--shadow)}
+.seg{display:flex;background:var(--bg);border-radius:999px;padding:3px}
+.seg button{border:0;background:transparent;border-radius:999px;padding:5px 13px;font-size:13px}
+.seg button.on{background:var(--blue);color:#fff;font-weight:600;box-shadow:0 2px 8px rgba(37,99,235,.35)}
+#filters{display:flex;gap:8px;flex-wrap:wrap;margin:4px 0 12px}
+#filters button{border-radius:999px;padding:5px 14px;font-size:13px}
+#filters button.on{background:var(--blue);color:#fff;border-color:var(--blue);font-weight:600}
+table{width:100%;border-collapse:separate;border-spacing:0;background:var(--card);
+border-radius:16px;overflow:hidden;box-shadow:var(--shadow)}
+td,th{padding:11px 14px;border-bottom:1px solid var(--line);text-align:left;font-size:14px}
+tbody tr:hover{background:var(--soft)}
 .name{word-break:break-all}
-.mut{color:#888;font-size:12px}
-#queue{margin:12px 0;font-size:13px}
-#queue div{background:#fff;border:1px solid #e3e5e8;border-radius:8px;padding:8px 12px;margin:6px 0}
-progress{width:160px;vertical-align:middle}
-a{color:#2563eb;text-decoration:none;cursor:pointer}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
-.card{background:#fff;border:1px solid #e3e5e8;border-radius:12px;padding:14px;word-break:break-all;font-size:14px}
-#fab{position:fixed;right:20px;bottom:84px;background:#e3ecfd;color:#1d4ed8;border:1px solid #bcd0f5;
- border-radius:16px;padding:14px 22px;font-size:16px;box-shadow:0 4px 16px rgba(0,0,0,.15);z-index:5}
-#fabmenu{position:fixed;right:20px;bottom:150px;background:#fff;border:1px solid #e3e5e8;border-radius:12px;
- box-shadow:0 4px 16px rgba(0,0,0,.15);padding:8px;display:none;z-index:5}
-#fabmenu button{display:block;width:100%;border:0;text-align:left;padding:10px 14px;background:#fff}
-#batch{position:fixed;left:50%;transform:translateX(-50%);bottom:18px;background:#222;color:#fff;
- border-radius:999px;padding:8px 16px;display:none;gap:10px;align-items:center;z-index:5}
-#batch button{background:#333;color:#fff;border-color:#555}
-#drop{border:2px dashed #b9c2cc;border-radius:12px;padding:20px;text-align:center;background:#fff;color:#555;margin-bottom:12px}
-#drop.over{border-color:#2563eb;background:#eff4ff}
-dialog{border:0;border-radius:16px;padding:20px;max-width:90vw}
-dialog::backdrop{background:rgba(0,0,0,.35)}
-#menu button{display:block;width:100%;border:0;text-align:left;padding:12px 10px;background:#fff;font-size:15px}
-.badge{color:#1d4ed8;font-size:12px}
-.empty{text-align:center;color:#888;padding:48px 0;background:#fff;border-radius:12px}
+.mut{color:var(--mut);font-size:12px}
+.tile{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;
+border-radius:10px;color:#fff;font-size:11px;font-weight:700;vertical-align:middle;
+margin-right:10px;flex:none}
+.tile.folder{background:linear-gradient(135deg,#fbbf24,#f59e0b);font-size:17px}
+progress{width:160px;vertical-align:middle;accent-color:var(--blue)}
+a{color:var(--blue);text-decoration:none;cursor:pointer}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;
+word-break:break-all;font-size:14px;box-shadow:var(--shadow);
+transition:transform .15s ease,box-shadow .15s ease}
+.card:hover{transform:translateY(-3px);box-shadow:0 12px 28px rgba(31,58,104,.16)}
+#fab{position:fixed;right:22px;bottom:88px;background:linear-gradient(135deg,var(--blue2),var(--blue));
+color:#fff;border:0;border-radius:18px;padding:15px 24px;font-size:16px;font-weight:600;
+box-shadow:0 10px 26px rgba(37,99,235,.4);z-index:6}
+#fabmenu{position:fixed;right:22px;bottom:156px;background:var(--card);
+border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);
+padding:8px;display:none;z-index:6;min-width:190px}
+#fabmenu button{display:block;width:100%;border:0;text-align:left;padding:11px 14px;
+background:transparent;border-radius:10px;font-size:14px}
+#fabmenu button:hover{background:var(--soft)}
+#batch{position:fixed;left:50%;transform:translateX(-50%);bottom:20px;background:var(--card);
+color:var(--ink);border:1px solid var(--line);border-radius:999px;padding:9px 18px;
+display:none;gap:10px;align-items:center;z-index:6;box-shadow:var(--shadow)}
+#drop{border:2px dashed #b9c8dd;border-radius:16px;padding:18px;text-align:center;
+background:var(--card);color:var(--mut);margin-bottom:12px}
+#drop.over{border-color:var(--blue);background:var(--soft)}
+dialog{border:0;border-radius:20px;padding:22px;max-width:90vw;background:var(--card);
+color:var(--ink);box-shadow:var(--shadow);animation:pop .18s ease}
+dialog::backdrop{background:rgba(18,28,45,.38);backdrop-filter:blur(6px)}
+@keyframes pop{from{transform:scale(.96);opacity:0}to{transform:scale(1);opacity:1}}
+#menu button{display:block;width:100%;border:0;text-align:left;padding:12px 10px;
+background:transparent;font-size:15px;border-radius:10px}
+#menu button:hover{background:var(--soft)}
+.badge{color:var(--blue);font-size:12px}
+.empty{text-align:center;color:var(--mut);padding:56px 20px;background:var(--card);
+border-radius:16px;box-shadow:var(--shadow)}
+.empty .badge2{display:inline-flex;width:72px;height:72px;border-radius:24px;
+align-items:center;justify-content:center;font-size:34px;color:#fff;margin-bottom:14px;
+background:linear-gradient(135deg,#60a5fa,#2563eb 55%,#7c3aed)}
+/* 后台上传浮动面板：左下角可收起，不占界面、不挡操作 */
+#queue{position:fixed;left:18px;bottom:20px;z-index:7;font-size:13px;max-width:min(380px,88vw)}
+#qpill{display:none;align-items:center;gap:10px;background:var(--card);
+border:1px solid var(--line);border-radius:999px;padding:9px 16px;cursor:pointer;
+box-shadow:var(--shadow)}
+#qpill .bar{width:110px;height:8px;border-radius:99px;background:var(--line);overflow:hidden}
+#qpill .bar i{display:block;height:100%;width:0;border-radius:99px;
+background:linear-gradient(90deg,var(--blue2),#7c3aed);transition:width .25s}
+#qpanel{display:none;background:var(--card);border:1px solid var(--line);
+border-radius:18px;box-shadow:var(--shadow);padding:12px 14px;margin-bottom:10px;
+max-height:46vh;overflow:auto}
+#qpanel.open{display:block}
+#qpanel .qhead{display:flex;align-items:center;gap:8px;font-weight:600;margin-bottom:8px}
+#qitems div{border-top:1px solid var(--line);padding:8px 0;word-break:break-all}
+#toast{position:fixed;left:50%;bottom:84px;transform:translateX(-50%) translateY(16px);
+background:#1f2733;color:#fff;border-radius:999px;padding:10px 20px;font-size:14px;
+opacity:0;pointer-events:none;transition:.25s;z-index:9;box-shadow:var(--shadow)}
+#toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
 </style></head><body>
 <header>
 <h1>文件系统</h1>
@@ -1077,9 +1137,10 @@ dialog::backdrop{background:rgba(0,0,0,.35)}
 <main>
 <div class="toolbar">
 <span id="crumbs"></span><span style="flex:1"></span>
-<label class="mut">协作者权限
-<select id="collab"><option value="full">全读写</option>
-<option value="readonly">只读</option><option value="off">关闭</option></select></label>
+<span class="collabcard"><span class="mut">协作者权限</span>
+<span class="seg" id="collabseg">
+<button data-mode="full">全读写</button><button data-mode="readonly">只读</button><button data-mode="off">关闭</button>
+</span></span>
 <label class="mut">排序 <select id="sort">
 <option value="name">名称（升序）</option><option value="name_desc">名称（降序）</option>
 <option value="size_asc">大小（升序）</option><option value="size_desc">大小（降序）</option>
@@ -1089,10 +1150,17 @@ dialog::backdrop{background:rgba(0,0,0,.35)}
 <button id="viewtoggle">网格</button>
 <span class="mut" id="cap"></span>
 </div>
-<div id="drop">把文件拖到这里，或直接粘贴；同名+同扩展名+同大小的重复文件会自动跳过</div>
-<div id="queue"></div>
+<div id="filters"></div>
+<div id="drop">把文件拖到这里，或直接粘贴；上传在后台进行，不影响浏览；同名+同扩展名+同大小的重复文件会自动跳过</div>
 <div id="content"></div>
 </main>
+<div id="queue">
+<div id="qpanel"><div class="qhead"><span>上传队列（后台进行）</span><span style="flex:1"></span>
+<button id="qclose">收起</button></div><div id="qitems"></div></div>
+<button id="qpill"><span id="qpilltext">上传中</span><span class="bar"><i id="qpillbar"></i></span>
+<span id="qpillpct">0%</span></button>
+</div>
+<div id="toast"></div>
 <button id="fab">+ 新建</button>
 <div id="fabmenu">
 <button onclick="pickFiles()">上传文件</button>
@@ -1151,11 +1219,18 @@ document.getElementById('viewtoggle').addEventListener('click', () => {
 document.getElementById('search').addEventListener('keydown', e => {
   if (e.key === 'Enter') { view = 'search'; refresh(); }
 });
-document.getElementById('collab').addEventListener('change', async e => {
+document.getElementById('collabseg').addEventListener('click', async e => {
+  const mode = e.target.dataset && e.target.dataset.mode; if (!mode) return;
   await api('/api/settings', {method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({collaborator_access: e.target.value})});
-  alert('协作者权限已保存');
+    body: JSON.stringify({collaborator_access: mode})});
+  toast('协作者权限已保存');
+  refresh();
 });
+function toast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.classList.add('show');
+  clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 3200);
+}
 document.getElementById('fab').addEventListener('click', () => {
   const m = document.getElementById('fabmenu');
   m.style.display = m.style.display === 'block' ? 'none' : 'block';
@@ -1171,7 +1246,8 @@ async function refresh() {
   document.getElementById('viewtoggle').textContent = grid ? '列表' : '网格';
   crumbs();
   const s = await (await api('/api/settings')).json();
-  document.getElementById('collab').value = s.collaborator_access;
+  document.querySelectorAll('#collabseg button').forEach(b =>
+    b.classList.toggle('on', b.dataset.mode === s.collaborator_access));
   if (view === 'storage') return showStorage();
   let folders = [], files = [];
   if (view === 'list') {
@@ -1260,22 +1336,50 @@ async function editText(id, name) {
     headers: {'Content-Type': 'application/json'}, body: JSON.stringify({content})});
   refresh();
 }
+const TYPE_DEFS = [
+  ['all', '全部', null], ['doc', '文档', ['pdf','doc','docx','txt','md','rtf','odt']],
+  ['sheet', '表格', ['xls','xlsx','csv','ods']], ['slide', '演示', ['ppt','pptx','odp']],
+  ['image', '图片', ['jpg','jpeg','png','gif','webp','svg','bmp','heic']],
+  ['media', '音视频', ['mp4','mov','mkv','mp3','wav','flac','m4a']],
+  ['zip', '压缩包', ['zip','rar','7z','tar','gz']],
+  ['code', '代码', ['py','js','ts','html','css','json','sh','java','c','cpp','go','rs']],
+  ['skill', '技能', ['skill']]];
+let typeFilter = 'all', lastFolders = [], lastFiles = [];
+function extOf(name) { const i = name.lastIndexOf('.');
+  return i > 0 ? name.slice(i + 1).toLowerCase() : ''; }
+function typeOf(name) { const e = extOf(name);
+  for (const [k, , exts] of TYPE_DEFS) if (exts && exts.includes(e)) return k;
+  return 'other'; }
+const TILE = {doc:['#ef4444','文档'],sheet:['#22c55e','表格'],slide:['#f97316','演示'],
+  image:['#ec4899','图片'],media:['#8b5cf6','媒体'],zip:['#eab308','压缩'],
+  code:['#16a34a','代码'],skill:['#7c3aed','技能'],other:['#64748b','文件']};
+function tile(name) { const t = TILE[typeOf(name)] || TILE.other;
+  const e = extOf(name).slice(0, 4).toUpperCase();
+  return `<span class="tile" style="background:${t[0]}">${esc(e || t[1])}</span>`; }
+function renderFilters() {
+  document.getElementById('filters').innerHTML = TYPE_DEFS.map(([k, label]) =>
+    `<button data-type="${k}" class="${typeFilter === k ? 'on' : ''}">${label}</button>`).join('');
+  document.querySelectorAll('#filters button').forEach(b => b.onclick = () => {
+    typeFilter = b.dataset.type; renderFilters(); render(lastFolders, lastFiles); });
+}
 function render(folders, files) {
+  lastFolders = folders; lastFiles = files;
+  if (typeFilter !== 'all') files = files.filter(f => typeOf(f.name) === typeFilter);
   const el = document.getElementById('content');
   let extra = view === 'trash'
     ? '<div class="toolbar"><button onclick="purgeOld()">清理超过 30 天的</button></div>' : '';
   if (!folders.length && !files.length) {
-    el.innerHTML = extra + '<div class="empty">这里是空的<br><span class="mut">点右下角「+ 新建」上传文件</span></div>';
+    el.innerHTML = extra + '<div class="empty"><span class="badge2">☁</span><br>这里是空的<br><span class="mut">点右下角「+ 新建」上传文件，上传在后台进行</span></div>';
     return;
   }
   if (grid) {
     el.innerHTML = extra + '<div class="grid">'
-      + folders.map(f => `<div class="card">📁 <a onclick="go('${esc(f.path)}')">${esc(f.name)}</a>
+      + folders.map(f => `<div class="card"><span class="tile folder">📁</span><a onclick="go('${esc(f.path)}')">${esc(f.name)}</a>
           <div class="mut">${f.file_count} 个文件 · ${fmt(f.size)}</div>
           <span class="badge">协作者${modeName(f.effective_collab_mode)}</span>
           <button onclick="folderMenu('${esc(f.path)}','${esc(f.name)}','${f.collab_mode}','${f.effective_collab_mode}')">⋮</button></div>`).join('')
       + files.map(f => `<div class="card"><input type="checkbox" class="sel" value="${f.id}" onchange="updateBatch()">
-          <div class="name">${f.starred ? '★ ' : ''}${esc(f.name)}</div>
+          <div class="name">${tile(f.name)}${f.starred ? '★ ' : ''}${esc(f.name)}</div>
           <div class="mut">${fmt(f.size)} · ${when(f.updated_at)}</div>${ops(f)}</div>`).join('')
       + '</div>';
     return;
@@ -1283,11 +1387,11 @@ function render(folders, files) {
   el.innerHTML = extra + `<table><thead><tr>
     <th><input type="checkbox" onchange="toggleAll(this)"></th>
     <th>名称</th><th>大小</th><th>修改时间</th><th>操作</th></tr></thead><tbody>`
-    + folders.map(f => `<tr><td></td><td class="name">📁 <a onclick="go('${esc(f.path)}')">${esc(f.name)}</a>
+    + folders.map(f => `<tr><td></td><td class="name"><span class="tile folder">📁</span><a onclick="go('${esc(f.path)}')">${esc(f.name)}</a>
         <div class="mut">${f.file_count} 个文件 · <span class="badge">协作者${modeName(f.effective_collab_mode)}</span></div></td><td>${fmt(f.size)}</td><td></td>
         <td><button onclick="folderMenu('${esc(f.path)}','${esc(f.name)}','${f.collab_mode}','${f.effective_collab_mode}')">⋮</button></td></tr>`).join('')
     + files.map(f => `<tr><td><input type="checkbox" class="sel" value="${f.id}" onchange="updateBatch()"></td>
-        <td class="name">${f.starred ? '★ ' : ''}${esc(f.name)}<div class="mut">${esc(f.folder || '/')}</div></td>
+        <td class="name">${tile(f.name)}${f.starred ? '★ ' : ''}${esc(f.name)}<div class="mut">${esc(f.folder || '/')}</div></td>
         <td>${fmt(f.size)}</td><td class="mut">${when(f.updated_at)}</td><td>${ops(f)}</td></tr>`).join('')
     + '</tbody></table>';
 }
@@ -1468,20 +1572,38 @@ async function zipSelected() {
 
 // 上传队列：2 路并发，8 MiB 分片，失败退避重试（2/5/10 秒，最多 3 次），
 // 重复自动跳过不弹窗，队列注明并汇总；可手动丢弃
-const queueEl = document.getElementById('queue');
+const queueEl = document.getElementById('qitems');
 const pending = []; let active = 0, doneN = 0, skipN = 0, failN = 0;
-function enqueue(items) {  // items: [{file, folder}]
-  for (const it of items) pending.push(it);
+let upTotal = 0, upDone = 0, upCount = 0;
+const qpill = document.getElementById('qpill'), qpanel = document.getElementById('qpanel');
+qpill.onclick = () => qpanel.classList.toggle('open');
+document.getElementById('qclose').onclick = () => qpanel.classList.remove('open');
+function updatePill() {
+  const left = active + pending.length;
+  qpill.style.display = (left || upCount) ? 'flex' : 'none';
+  const pct = upTotal ? Math.min(100, Math.round(upDone * 100 / upTotal)) : 100;
+  document.getElementById('qpillbar').style.width = pct + '%';
+  document.getElementById('qpillpct').textContent = pct + '%';
+  document.getElementById('qpilltext').textContent =
+    left ? `后台上传中 · 还剩 ${left} 个` : '上传完成';
+}
+function enqueue(items) {  // items: [{file, folder}] 后台上传，不占界面
+  for (const it of items) { pending.push(it); upTotal += it.file.size; upCount++; }
+  updatePill();
   pump();
 }
 async function pump() {
   while (active < 2 && pending.length) {
     active++;
     uploadOne(pending.shift()).finally(() => { active--; pump();
+      updatePill();
       if (!active && !pending.length) {
         const line = document.createElement('div');
         line.textContent = `本批完成：成功 ${doneN}，重复跳过 ${skipN}，失败 ${failN}`;
-        queueEl.prepend(line); doneN = skipN = failN = 0; refresh();
+        queueEl.prepend(line);
+        toast(`上传完成：成功 ${doneN}，重复跳过 ${skipN}，失败 ${failN}`);
+        doneN = skipN = failN = 0; upTotal = 0; upDone = 0; upCount = 0;
+        updatePill(); refresh();
       }});
   }
 }
@@ -1491,7 +1613,8 @@ async function uploadOne({file, folder: dest}) {
     <button>丢弃</button>`;
   queueEl.prepend(line);
   const bar = line.querySelector('progress'), note = line.querySelector('span');
-  let dropped = false, uploadId = null;
+  let dropped = false, uploadId = null, counted = 0;
+  const countBytes = n => { upDone += n - counted; counted = n; updatePill(); };
   line.querySelector('button').onclick = async () => {
     dropped = true;
     if (uploadId) fetch('/api/upload/' + uploadId, {method: 'DELETE', headers: H()});
@@ -1502,7 +1625,7 @@ async function uploadOne({file, folder: dest}) {
       const init = await (await api('/api/upload/init', {method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({name: file.name, folder: dest, size: file.size})})).json();
-      if (init.status === 'skipped') { note.textContent = '重复，已跳过'; bar.value = 100; skipN++; return; }
+      if (init.status === 'skipped') { note.textContent = '重复，已跳过'; bar.value = 100; countBytes(file.size); skipN++; return; }
       uploadId = init.upload_id;
       let offset = init.offset; const CH = 8 * 1024 * 1024;
       while (offset < file.size && !dropped) {
@@ -1513,9 +1636,12 @@ async function uploadOne({file, folder: dest}) {
         offset = d.offset;
         bar.value = file.size ? offset * 100 / file.size : 100;
         note.textContent = fmt(offset) + ' / ' + fmt(file.size);
+        countBytes(offset);
+        await new Promise(r => setTimeout(r, 0));  // 让出主线程，界面不卡
       }
       if (dropped) return;
       const done = await (await api(`/api/upload/${uploadId}/complete`, {method: 'POST'})).json();
+      countBytes(file.size);
       if (done.status === 'skipped') { note.textContent = '重复，已跳过'; skipN++; }
       else { note.textContent = '完成'; doneN++; }
       bar.value = 100; return;
@@ -1524,7 +1650,10 @@ async function uploadOne({file, folder: dest}) {
         await new Promise(r => setTimeout(r, [2000, 5000, 10000][attempt])); }
     }
   }
-  if (!dropped) { note.textContent = '失败，已放弃（重新拖入可续传）'; failN++; }
+  if (!dropped) { note.textContent = '失败'; failN++;
+    const rb = document.createElement('button'); rb.textContent = '重新上传';
+    rb.onclick = () => { rb.remove(); enqueue([{file, folder: dest}]); };
+    line.appendChild(rb); }
 }
 const drop = document.getElementById('drop');
 drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
@@ -1541,6 +1670,7 @@ document.getElementById('dirpicker').addEventListener('change', e =>
   })));
 document.addEventListener('paste', e => { if (e.clipboardData.files.length)
   enqueue([...e.clipboardData.files].map(file => ({file, folder}))); });
+renderFilters();
 refresh();
 </script></body></html>
 """
