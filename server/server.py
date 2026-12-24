@@ -5200,7 +5200,19 @@ function newTask(dir, name, size) {
   const t = {id: ++taskSeq, dir, name, size: size || 0, done: 0,
     status: 'waiting', paused: false, cancelled: false, speed: 0,
     lastT: Date.now(), lastDone: 0, note: ''};
-  tasks.unshift(t); renderTransfers(); return t;
+  tasks.push(t); renderTransfers(); return t;
+}
+// 显示顺序与实际优先级一致：正在传输的最上面，其后等待、暂停，均按入队顺序；
+// 已结束的排在后面、最近结束的靠前。新加入的任务不会把正在传的顶下去。
+function taskRank(t) {
+  return {active: 0, waiting: 1, paused: 2}[t.status] ?? 3;
+}
+function sortedTasks(list) {
+  return [...list].sort((a, b) => {
+    const ra = taskRank(a), rb = taskRank(b);
+    if (ra !== rb) return ra - rb;
+    return ra < 3 ? a.id - b.id : b.id - a.id;
+  });
 }
 function taskProgress(t, done, size) {
   if (size) t.size = size;
@@ -5216,7 +5228,7 @@ function taskProgress(t, done, size) {
 function taskFinish(t, status, note) {
   t.status = status; t.speed = 0; if (note) t.note = note;
   if (status === 'done') t.done = t.size || t.done;
-  renderTransfers();
+  renderTransfers(); sortQueueLines();
 }
 let transferTab = 'all';
 const TRANSFER_TABS = [['all','全部'],['up','上传'],['down','下载'],
@@ -5246,7 +5258,7 @@ function renderTransfers() {
   const tabs = document.getElementById('ttabs');
   if (tabs) tabs.innerHTML = TRANSFER_TABS.map(([k, label]) =>
     `<button class="${transferTab === k ? 'on' : ''}" onclick="setTransferTab('${k}')">${label}<span class="cnt">${tasks.filter(t => taskInTab(t, k)).length}</span></button>`).join('');
-  const shown = tasks.filter(t => taskInTab(t, transferTab));
+  const shown = sortedTasks(tasks.filter(t => taskInTab(t, transferTab)));
   if (!shown.length) {
     el.innerHTML = '<div class="empty"><span class="badge2">⇅</span><br>暂无传输任务<br><span class="mut">上传或下载时这里会列出全部进程</span></div>';
     return;
@@ -5257,7 +5269,7 @@ function renderTransfers() {
         : (t.status === 'done' ? 100 : 0);
       const running = t.status === 'active' || t.status === 'waiting' || t.status === 'paused';
       return `<tr><td class="name">${esc(t.name)}${t.note ? '<div class="mut">' + esc(t.note) + '</div>' : ''}</td>
-        <td>${t.dir === 'up' ? '⬇ 上传' : '⬇ 下载'}</td>
+        <td>${t.dir === 'up' ? '⬆ 上传' : '⬇ 下载'}</td>
         <td>${fmt(t.done)} / ${t.size ? fmt(t.size) : '未知'}</td>
         <td><progress max="100" value="${pct}"></progress> ${pct}%</td>
         <td>${t.status === 'active' && t.speed ? fmt(t.speed) + '/s' : TASK_LABEL[t.status]}</td>
@@ -5271,13 +5283,17 @@ function toggleTask(id) {
   t.status = t.paused ? 'paused' : 'active';
   t.lastT = Date.now(); t.lastDone = t.done; t.speed = 0;
   if (t.onToggle) t.onToggle();
-  renderTransfers();
+  renderTransfers(); sortQueueLines();
+  if (!t.paused) { if (t.dir === 'down') pumpDownloads(); else pump(); }
 }
 function cancelTask(id) {
   const t = tasks.find(x => x.id === id); if (!t) return;
   t.cancelled = true; t.paused = false;
+  for (let i = pending.length - 1; i >= 0; i--)
+    if (pending[i].task === t) pending.splice(i, 1);
   if (t.onCancel) t.onCancel();
   taskFinish(t, 'cancelled');
+  if (t.dir === 'up') { pump(); updatePill(); finishBatchIfIdle(); }
 }
 async function cancelAllTasks() {
   const running = tasks.filter(t =>
@@ -5299,12 +5315,37 @@ function clearFinished() {
       tasks.splice(i, 1);
   renderTransfers();
 }
-async function downloadBlob(path, opts, filename) {
+// 下载队列：先进先出逐个下载，正在下载的排最前，其后按入队顺序等待；
+// 传输页与下载弹窗共用同一任务状态，弹窗只显示当前正在下载的任务。
+const downloadQueue = []; let downloadActive = false;
+function downloadBlob(path, opts, filename) {
+  const task = newTask('down', filename, 0);
+  return new Promise(resolve => {
+    const item = {path, opts, filename, task, resolve};
+    task.onCancel = () => {
+      const i = downloadQueue.indexOf(item);
+      if (i >= 0) { downloadQueue.splice(i, 1); resolve(); }
+    };
+    downloadQueue.push(item);
+    renderTransfers();
+    pumpDownloads();
+  });
+}
+function pumpDownloads() {
+  if (downloadActive) return;
+  const i = downloadQueue.findIndex(x => !x.task.paused && !x.task.cancelled);
+  if (i < 0) return;
+  const item = downloadQueue.splice(i, 1)[0];
+  downloadActive = true;
+  runDownload(item).finally(() => {
+    downloadActive = false; item.resolve(); pumpDownloads();
+  });
+}
+async function runDownload({path, opts, filename, task}) {
   const dlg = document.getElementById('dl'), bar = document.getElementById('dlbar'),
     note = document.getElementById('dlnote'), pauseBtn = document.getElementById('dlpause');
   document.getElementById('dlname').textContent = '下载 ' + filename;
   bar.value = 0; note.textContent = '准备…'; pauseBtn.textContent = '暂停';
-  const task = newTask('down', filename, 0);  // 与传输页共用同一任务状态
   const ctrl = new AbortController();
   const syncDlg = () => { pauseBtn.textContent = task.paused ? '继续' : '暂停';
     note.textContent = task.paused ? '已暂停' : '下载中…'; };
@@ -5312,6 +5353,7 @@ async function downloadBlob(path, opts, filename) {
   task.onCancel = () => { ctrl.abort(); dlg.close(); };
   pauseBtn.onclick = () => toggleTask(task.id);
   document.getElementById('dlcancel').onclick = () => cancelTask(task.id);
+  task.status = 'active'; renderTransfers();
   dlg.showModal();
   try {
     const r = await api(path, Object.assign({}, opts, {signal: ctrl.signal}));
@@ -5388,32 +5430,64 @@ function updatePill() {
   document.getElementById('qpilltext').textContent =
     left ? `后台上传中 · 还剩 ${left} 个` : '上传完成';
 }
+function sortQueueLines() {
+  // 面板顺序与上传优先级一致：正在上传的最上面，其后等待、暂停按入队顺序，已结束靠后
+  const lines = [...queueEl.children];
+  lines.sort((a, b) => {
+    const ta = tasks.find(t => t.id === +a.dataset.taskId);
+    const tb = tasks.find(t => t.id === +b.dataset.taskId);
+    if (!ta && !tb) return 0;
+    if (!ta) return 1;
+    if (!tb) return -1;
+    const ra = taskRank(ta), rb = taskRank(tb);
+    if (ra !== rb) return ra - rb;
+    return ra < 3 ? ta.id - tb.id : tb.id - ta.id;
+  });
+  lines.forEach(l => queueEl.appendChild(l));
+}
 function enqueue(items) {  // items: [{file, folder}] 后台上传，不占界面
-  for (const it of items) { it.task = newTask('up', it.file.name, it.file.size);
-    pending.push(it); upTotal += it.file.size; upCount++; }
+  for (const it of items) {
+    it.task = newTask('up', it.file.name, it.file.size);
+    const line = document.createElement('div');
+    line.dataset.taskId = it.task.id;
+    line.innerHTML = `⬆ 上传 ${esc(it.file.name)} <progress max="100" value="0"></progress> <span>等待中…</span>
+      <button class="tp">暂停</button> <button class="tc">丢弃</button>`;
+    line.querySelector('.tp').onclick = () => toggleTask(it.task.id);
+    line.querySelector('.tc').onclick = () => cancelTask(it.task.id);
+    it.task.onToggle = () => {
+      line.querySelector('.tp').textContent = it.task.paused ? '继续' : '暂停';
+      line.querySelector('span').textContent = it.task.paused ? '已暂停' : '等待中…';
+    };
+    it.task.onCancel = () => { line.querySelector('span').textContent = '已取消'; };
+    it.line = line;
+    queueEl.appendChild(line);
+    pending.push(it); upTotal += it.file.size; upCount++;
+  }
+  sortQueueLines();
   updatePill();
   pump();
 }
+function finishBatchIfIdle() {
+  if (active || pending.length || !upCount) return;
+  const line = document.createElement('div');
+  line.textContent = `本批完成：成功 ${doneN}，重复跳过 ${skipN}，失败 ${failN}`;
+  queueEl.appendChild(line); sortQueueLines();
+  toast(`上传完成：成功 ${doneN}，重复跳过 ${skipN}，失败 ${failN}`);
+  doneN = skipN = failN = 0; upTotal = 0; upDone = 0; upCount = 0;
+  updatePill(); refresh();
+}
 async function pump() {
-  while (active < 2 && pending.length) {
+  while (active < 2 && pending.some(it => !it.task.paused)) {
     active++;
-    uploadOne(pending.shift()).finally(() => { active--; pump();
-      updatePill();
-      if (!active && !pending.length) {
-        const line = document.createElement('div');
-        line.textContent = `本批完成：成功 ${doneN}，重复跳过 ${skipN}，失败 ${failN}`;
-        queueEl.prepend(line);
-        toast(`上传完成：成功 ${doneN}，重复跳过 ${skipN}，失败 ${failN}`);
-        doneN = skipN = failN = 0; upTotal = 0; upDone = 0; upCount = 0;
-        updatePill(); refresh();
-      }});
+    const i = pending.findIndex(it => !it.task.paused);
+    uploadOne(pending.splice(i, 1)[0]).finally(() => { active--; pump();
+      updatePill(); finishBatchIfIdle(); });
   }
 }
-async function uploadOne({file, folder: dest, task}) {
-  const line = document.createElement('div');
-  line.innerHTML = `⬇ 上传 ${esc(file.name)} <progress max="100" value="0"></progress> <span>准备…</span>
-    <button class="tp">暂停</button> <button class="tc">丢弃</button>`;
-  queueEl.prepend(line);
+async function uploadOne({file, folder: dest, task, line}) {
+  task.status = task.paused ? 'paused' : 'active';
+  line.querySelector('span').textContent = task.paused ? '已暂停' : '准备…';
+  sortQueueLines(); renderTransfers();
   const bar = line.querySelector('progress'), note = line.querySelector('span');
   let uploadId = null, counted = 0;
   const dropped = () => task.cancelled;
