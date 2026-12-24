@@ -2006,17 +2006,18 @@ UI_HTML = r"""<!DOCTYPE html>
 <style>
 :root{--bg:#f0ede6;--card:#fbfaf6;--ink:#2b2b2e;--mut:#6e6e73;--line:#ded9cd;
 --blue:#0071e3;--blue2:#0a84ff;--soft:#e6eefb;--header:rgba(251,250,246,.82);
---markbg:#ffdf7e;--markink:#3d3200;--shadow:0 4px 20px rgba(80,70,50,.10),0 1px 3px rgba(80,70,50,.08)}
+--markbg:#ffdf7e;--markink:#3d3200;--shadow:0 4px 20px rgba(80,70,50,.10),0 1px 3px rgba(80,70,50,.08);--menu:#fffdf8;--menu-ink:#2b2b2e;--menu-mut:#6e6a5e;--menu-line:#cbbfa3;--menu-hover:#f1e9d8;--menu-field:#f3ecdc;--menu-shadow:0 18px 48px rgba(80,70,50,.26),0 3px 10px rgba(80,70,50,.16);--danger:#b42318;--danger-bg:#f9e9e6;--danger-solid:#b42318;}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#1c1c1e;--card:#2c2c2e;--ink:#f5f5f7;
---mut:#98989f;--line:#3a3a3c;--soft:#1c3557;--header:rgba(28,28,30,.82);--markbg:#7a5c00;--markink:#fff3c4;--shadow:0 6px 24px rgba(0,0,0,.45)}}
+--mut:#98989f;--line:#3a3a3c;--soft:#1c3557;--header:rgba(28,28,30,.82);--markbg:#7a5c00;--markink:#fff3c4;--shadow:0 6px 24px rgba(0,0,0,.45);--menu:#2e3542;--menu-ink:#f2f4f8;--menu-mut:#aeb6c4;--menu-line:#49536a;--menu-hover:#3b4457;--menu-field:#242b37;--menu-shadow:0 20px 52px rgba(0,0,0,.55),0 3px 12px rgba(0,0,0,.40);--danger:#f0988d;--danger-bg:#463036;--danger-solid:#c2504a;}}
 :root[data-theme="dark"]{--bg:#1c1c1e;--card:#2c2c2e;--ink:#f5f5f7;
---mut:#98989f;--line:#3a3a3c;--soft:#1c3557;--header:rgba(28,28,30,.82);--markbg:#7a5c00;--markink:#fff3c4;--shadow:0 6px 24px rgba(0,0,0,.45)}
+--mut:#98989f;--line:#3a3a3c;--soft:#1c3557;--header:rgba(28,28,30,.82);--markbg:#7a5c00;--markink:#fff3c4;--shadow:0 6px 24px rgba(0,0,0,.45);--menu:#2e3542;--menu-ink:#f2f4f8;--menu-mut:#aeb6c4;--menu-line:#49536a;--menu-hover:#3b4457;--menu-field:#242b37;--menu-shadow:0 20px 52px rgba(0,0,0,.55),0 3px 12px rgba(0,0,0,.40);--danger:#f0988d;--danger-bg:#463036;--danger-solid:#c2504a;}
 .toprow{display:flex;align-items:center;gap:10px;margin-bottom:12px}
 .toprow h1{margin:0;flex:1}
-.toprow button{border-radius:999px;padding:7px 14px;font-size:14px}
+.toprow button{border-radius:999px;padding:7px 14px;font-size:14px;background:var(--menu);border:1px solid var(--menu-line);color:var(--menu-ink);box-shadow:0 2px 8px rgba(80,70,50,.08)}
+.toprow button:hover{background:var(--menu-hover)}
 dialog label{display:block;margin:10px 0;font-size:14px}
-dialog input{width:100%;padding:10px 12px;margin-top:5px;border:1px solid var(--line);
-border-radius:10px;background:var(--card);color:var(--ink)}
+dialog input{width:100%;padding:10px 12px;margin-top:5px;border:1px solid var(--menu-line);
+border-radius:10px;background:var(--menu-field);color:var(--menu-ink)}
 *{box-sizing:border-box}
 body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
 margin:0;background:var(--bg);color:var(--ink)}
@@ -2031,8 +2032,8 @@ nav button{border:1px solid transparent;border-radius:999px;background:transpare
 color:var(--ink);padding:7px 16px;cursor:pointer;font-size:14px;white-space:nowrap}
 nav button.on{background:var(--soft);color:var(--blue);font-weight:600}
 nav .acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-left:auto}
-nav button.act{border:1px solid var(--line);background:var(--card);padding:7px 14px}
-nav button.act:hover{border-color:var(--blue2);color:var(--blue)}
+nav button.act{border:1px solid var(--menu-line);background:var(--menu);color:var(--menu-ink);padding:7px 14px;box-shadow:0 2px 8px rgba(80,70,50,.08)}
+nav button.act:hover{background:var(--menu-hover);border-color:var(--menu-line);color:var(--menu-ink)}
 nav button.act.primary{background:linear-gradient(135deg,var(--blue2),var(--blue));
 color:#fff;border:0;font-weight:600;box-shadow:0 4px 14px rgba(37,99,235,.35)}
 @media (max-width:640px){nav{gap:6px}nav button{padding:6px 11px;font-size:13px}
@@ -2042,8 +2043,9 @@ color:var(--ink);padding:6px 12px;cursor:pointer}
 button:hover{border-color:var(--blue2)}
 main{max-width:1020px;margin:0 auto;padding:16px 16px 120px}
 .toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0}
-.toolbar select{border:1px solid var(--line);border-radius:10px;padding:6px 8px;
-background:var(--card);color:var(--ink)}
+.toolbar select{border:1px solid var(--menu-line);border-radius:10px;padding:6px 8px;
+background:var(--menu);color:var(--menu-ink);box-shadow:0 2px 8px rgba(80,70,50,.08)}
+select option{background:var(--menu);color:var(--menu-ink)}
 #filters,#ttabs{display:flex;gap:8px;flex-wrap:wrap;margin:4px 0 12px}
 #filters button,#ttabs button{border-radius:999px;padding:5px 14px;font-size:13px}
 #filters button.on,#ttabs button.on{background:var(--blue);color:#fff;border-color:var(--blue);font-weight:600}
@@ -2066,19 +2068,30 @@ a{color:var(--blue);text-decoration:none;cursor:pointer}
 word-break:break-all;font-size:14px;box-shadow:var(--shadow);
 transition:transform .15s ease,box-shadow .15s ease}
 .card:hover{transform:translateY(-3px);box-shadow:0 12px 28px rgba(31,58,104,.16)}
-#batch{position:fixed;left:50%;transform:translateX(-50%);bottom:20px;background:var(--card);
-color:var(--ink);border:1px solid var(--line);border-radius:999px;padding:9px 18px;
-display:none;gap:10px;align-items:center;z-index:6;box-shadow:var(--shadow)}
+#batch{position:fixed;left:50%;transform:translateX(-50%);bottom:20px;background:var(--menu);
+color:var(--menu-ink);border:1px solid var(--menu-line);border-radius:999px;padding:9px 18px;
+display:none;gap:10px;align-items:center;z-index:6;box-shadow:var(--menu-shadow)}
 #drop{border:2px dashed #b9c8dd;border-radius:16px;padding:18px;text-align:center;
 background:var(--card);color:var(--mut);margin-bottom:12px}
 #drop.over{border-color:var(--blue);background:var(--soft)}
-dialog{border:0;border-radius:20px;padding:22px;max-width:90vw;background:var(--card);
-color:var(--ink);box-shadow:var(--shadow);animation:pop .18s ease}
+dialog{border:1px solid var(--menu-line);border-radius:20px;padding:22px;max-width:90vw;background:var(--menu);
+color:var(--menu-ink);box-shadow:var(--menu-shadow);animation:pop .18s ease}
 dialog::backdrop{background:rgba(18,28,45,.38);backdrop-filter:blur(6px)}
 @keyframes pop{from{transform:scale(.96);opacity:0}to{transform:scale(1);opacity:1}}
 #menu button{display:block;width:100%;border:0;text-align:left;padding:12px 10px;
-background:transparent;font-size:15px;border-radius:10px}
-#menu button:hover{background:var(--soft)}
+background:transparent;color:var(--menu-ink);font-size:15px;border-radius:10px}
+#menu button:hover{background:var(--menu-hover)}
+/* 二级菜单统一柔和配色：弹窗内按钮/下拉/次要文字、批量栏、上传浮动面板同色板，删除项克制红 */
+dialog .mut{color:var(--menu-mut)}
+dialog button{background:var(--menu-field);border:1px solid var(--menu-line);color:var(--menu-ink)}
+dialog button:hover{background:var(--menu-hover);border-color:var(--menu-line)}
+dialog select{background:var(--menu-field);border:1px solid var(--menu-line);color:var(--menu-ink)}
+#batch button{background:transparent;border:1px solid var(--menu-line);color:var(--menu-ink)}
+#batch button:hover{background:var(--menu-hover);border-color:var(--menu-line)}
+button.danger,#menu button.danger{color:var(--danger)}
+button.danger:hover,#menu button.danger:hover{background:var(--danger-bg);border-color:var(--menu-line)}
+#confirmok{background:var(--danger-solid);color:#fff;border:0;border-radius:10px;padding:9px 18px;font-weight:600}
+#confirmok:hover{background:var(--danger-solid);filter:brightness(1.08)}
 .badge{color:var(--blue);font-size:12px}
 .empty{text-align:center;color:var(--mut);padding:56px 20px;background:var(--card);
 border-radius:16px;box-shadow:var(--shadow)}
@@ -2087,18 +2100,20 @@ align-items:center;justify-content:center;font-size:34px;color:#fff;margin-botto
 background:linear-gradient(135deg,#60a5fa,#2563eb 55%,#7c3aed)}
 /* 后台上传浮动面板：左下角可收起，不占界面、不挡操作 */
 #queue{position:fixed;left:18px;bottom:20px;z-index:7;font-size:13px;max-width:min(380px,88vw)}
-#qpill{display:none;align-items:center;gap:10px;background:var(--card);
-border:1px solid var(--line);border-radius:999px;padding:9px 16px;cursor:pointer;
-box-shadow:var(--shadow)}
+#qpill{display:none;align-items:center;gap:10px;background:var(--menu);color:var(--menu-ink);
+border:1px solid var(--menu-line);border-radius:999px;padding:9px 16px;cursor:pointer;
+box-shadow:var(--menu-shadow)}
 #qpill .bar{width:110px;height:8px;border-radius:99px;background:var(--line);overflow:hidden}
 #qpill .bar i{display:block;height:100%;width:0;border-radius:99px;
 background:linear-gradient(90deg,var(--blue2),#7c3aed);transition:width .25s}
-#qpanel{display:none;background:var(--card);border:1px solid var(--line);
-border-radius:18px;box-shadow:var(--shadow);padding:12px 14px;margin-bottom:10px;
+#qpanel{display:none;background:var(--menu);color:var(--menu-ink);border:1px solid var(--menu-line);
+border-radius:18px;box-shadow:var(--menu-shadow);padding:12px 14px;margin-bottom:10px;
 max-height:46vh;overflow:auto}
 #qpanel.open{display:block}
 #qpanel .qhead{display:flex;align-items:center;gap:8px;font-weight:600;margin-bottom:8px}
-#qitems div{border-top:1px solid var(--line);padding:8px 0;word-break:break-all}
+#qitems div{border-top:1px solid var(--menu-line);padding:8px 0;word-break:break-all}
+#qpanel button{background:var(--menu-field);border:1px solid var(--menu-line);color:var(--menu-ink)}
+#qpanel button:hover{background:var(--menu-hover)}
 #toast{position:fixed;left:50%;bottom:84px;transform:translateX(-50%) translateY(16px);
 background:#1f2733;color:#fff;border-radius:999px;padding:10px 20px;font-size:14px;
 opacity:0;pointer-events:none;transition:.25s;z-index:9;box-shadow:var(--shadow)}
@@ -2178,7 +2193,7 @@ main{padding:10px 10px 110px}
 dialog{max-width:94vw;padding:16px}
 }
 .treerow{display:flex;align-items:center;gap:6px;padding:7px 8px;border-radius:9px;cursor:pointer;white-space:nowrap}
-.treerow:hover{background:var(--soft)}
+.treerow:hover{background:var(--menu-hover)}
 .treerow.sel{background:var(--blue);color:#fff}
 .treerow.dis{opacity:.4;cursor:not-allowed}
 .treerow .tog{width:20px;text-align:center;flex:none}
@@ -2243,18 +2258,18 @@ dialog{max-width:94vw;padding:16px}
 <button onclick="zipSelected()">打包下载</button>
 <button onclick="batchMove()">移动</button>
 <button onclick="batchStar()">加星标</button>
-<button onclick="batchTrash()">删除</button>
+<button class="danger" onclick="batchTrash()">删除</button>
 <button onclick="clearSel()">取消</button></div>
 <dialog id="detail"></dialog>
 <dialog id="confirmdlg" style="position:fixed;inset:0;margin:auto;height:fit-content;width:min(380px,90vw)">
 <h3 id="confirmtitle">确认删除</h3><p id="confirmmsg"></p>
 <div style="display:flex;gap:10px;justify-content:flex-end">
 <button id="confirmcancel">取消</button>
-<button id="confirmok" style="background:#dc2626;color:#fff;border:0;border-radius:10px;padding:9px 18px;font-weight:600">删除</button>
+<button id="confirmok">删除</button>
 </div></dialog>
 <dialog id="treedlg" style="position:fixed;inset:0;margin:auto;height:fit-content;width:min(440px,94vw);max-height:86vh">
 <h3 id="treetitle">选择目标文件夹</h3>
-<div id="treebox" style="overflow:auto;max-height:52vh;border:1px solid var(--line);border-radius:12px;padding:8px"></div>
+<div id="treebox" style="overflow:auto;max-height:52vh;border:1px solid var(--menu-line);border-radius:12px;padding:8px;background:var(--menu-field)"></div>
 <p class="mut" id="treenote"></p>
 <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:10px">
 <button id="treecancel">取消</button>
@@ -2297,7 +2312,7 @@ dialog{max-width:94vw;padding:16px}
 </div></section>
 <dialog id="sharedlg" style="position:fixed;inset:0;margin:auto;height:fit-content;width:min(420px,92vw)">
 <h3 id="sharetitle">外链分享</h3>
-<label>有效期<select id="sharedays" style="width:100%;padding:10px 12px;margin-top:5px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)">
+<label>有效期<select id="sharedays" style="width:100%;padding:10px 12px;margin-top:5px;border:1px solid var(--menu-line);border-radius:10px;background:var(--menu-field);color:var(--menu-ink)">
 <option value="0">永久</option><option value="1">1 天</option>
 <option value="7">7 天</option><option value="30">30 天</option></select></label>
 <label>提取密码（可空）<input id="sharepwd" placeholder="留空则无需密码"></label>
@@ -2335,8 +2350,8 @@ dialog{max-width:94vw;padding:16px}
 </div></dialog>
 <dialog id="fshdlg" style="position:fixed;inset:0;margin:auto;height:fit-content;width:min(460px,94vw);max-height:86vh;overflow:auto">
 <h3 id="fshname">共享文件夹</h3>
-<label>共享给子账号<select id="fshuser" style="width:100%;padding:10px 12px;margin-top:5px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)"></select></label>
-<label>权限<select id="fshmode" style="width:100%;padding:10px 12px;margin-top:5px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)">
+<label>共享给子账号<select id="fshuser" style="width:100%;padding:10px 12px;margin-top:5px;border:1px solid var(--menu-line);border-radius:10px;background:var(--menu-field);color:var(--menu-ink)"></select></label>
+<label>权限<select id="fshmode" style="width:100%;padding:10px 12px;margin-top:5px;border:1px solid var(--menu-line);border-radius:10px;background:var(--menu-field);color:var(--menu-ink)">
 <option value="read">只读</option><option value="write">可读写</option></select></label>
 <div id="fshlist" style="margin-top:12px"></div>
 <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:14px">
@@ -4813,7 +4828,7 @@ function ops(f) { menuFiles[f.id] = f;
 function showMenu(title, items) {
   const dlg = document.getElementById('menu');
   dlg.innerHTML = `<h3>${esc(title)}</h3>` + items.map((it, i) =>
-    `<button data-i="${i}">${esc(it[0])}</button>`).join('')
+    `<button data-i="${i}"${it[0].includes('删除') ? ' class="danger"' : ''}>${esc(it[0])}</button>`).join('')
     + '<button data-i="-1">取消</button>';
   dlg.querySelectorAll('button').forEach(b => b.onclick = () => {
     dlg.close(); const i = +b.dataset.i; if (i >= 0) items[i][1](); });
@@ -4941,8 +4956,8 @@ function render(folders, files) {
   if (typeFilter !== 'all') files = files.filter(f => typeOf(f.name) === typeFilter);
   const el = document.getElementById('content');
   let extra = view === 'trash'
-    ? '<div class="toolbar"><button onclick="purgeOld()">清理超过 30 天的</button>'
-      + '<button onclick="emptyTrash()">清空回收站</button></div>' : '';
+    ? '<div class="toolbar"><button class="danger" onclick="purgeOld()">清理超过 30 天的</button>'
+      + '<button class="danger" onclick="emptyTrash()">清空回收站</button></div>' : '';
   if (!folders.length && !files.length) {
     el.innerHTML = extra + '<div class="empty"><span class="badge2">☁</span><br>这里是空的<br><span class="mut">点顶部「上传文件」，上传在后台进行</span></div>';
     return;
@@ -5628,7 +5643,7 @@ async function renderUsers() {
         <strong>${esc(u.username)}</strong>
         <span class="mut">根文件夹 ${esc(u.root)}</span><br>
         <button onclick="resetUser('${esc(u.username)}')">重置密码</button>
-        <button onclick="deleteUser('${esc(u.username)}')">删除子账号</button></div>`).join('')
+        <button class="danger" onclick="deleteUser('${esc(u.username)}')">删除子账号</button></div>`).join('')
     : '<p class="mut">暂无子账号</p>';
 }
 document.getElementById('adduser').onclick = async () => {
@@ -5721,9 +5736,9 @@ async function showShares() {
       · 已下载 ${s.downloads || 0}${s.max_downloads ? ' / ' + s.max_downloads + ' 次' : ' 次'}
       · 创建于 ${when(s.created_at)}</div>
       <div style="margin:6px 0">${qrSvg(location.origin + s.path)}</div>
-      <input readonly value="${esc(location.origin + s.path)}" style="width:100%;padding:8px 10px;margin:6px 0;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)">
+      <input readonly value="${esc(location.origin + s.path)}" style="width:100%;padding:8px 10px;margin:6px 0;border:1px solid var(--menu-line);border-radius:10px;background:var(--menu-field);color:var(--menu-ink)">
       <button onclick="copyShare(this)">复制链接</button>
-      <button onclick="revokeShare('${s.token}')">撤销链接</button></div>`).join('');
+      <button class="danger" onclick="revokeShare('${s.token}')">撤销链接</button></div>`).join('');
   }
   document.getElementById('sharesdlg').showModal();
 }
@@ -5906,9 +5921,9 @@ SHARE_HTML = r"""<!DOCTYPE html>
 <style>
 :root{--bg:#f0ede6;--card:#fbfaf6;--ink:#2b2b2e;--mut:#6e6e73;--line:#ded9cd;
 --blue:#0071e3;--blue2:#0a84ff;--soft:#e6eefb;--header:rgba(251,250,246,.82);
---markbg:#ffdf7e;--markink:#3d3200;--shadow:0 4px 20px rgba(80,70,50,.10),0 1px 3px rgba(80,70,50,.08)}
+--markbg:#ffdf7e;--markink:#3d3200;--shadow:0 4px 20px rgba(80,70,50,.10),0 1px 3px rgba(80,70,50,.08);--menu:#fffdf8;--menu-ink:#2b2b2e;--menu-mut:#6e6a5e;--menu-line:#cbbfa3;--menu-hover:#f1e9d8;--menu-field:#f3ecdc;--menu-shadow:0 18px 48px rgba(80,70,50,.26),0 3px 10px rgba(80,70,50,.16);--danger:#b42318;--danger-bg:#f9e9e6;--danger-solid:#b42318;}
 @media (prefers-color-scheme:dark){:root{--bg:#1c1c1e;--card:#2c2c2e;--ink:#f5f5f7;
---mut:#98989f;--line:#3a3a3c;--soft:#1c3557;--header:rgba(28,28,30,.82);--markbg:#7a5c00;--markink:#fff3c4;--shadow:0 6px 24px rgba(0,0,0,.45)}}
+--mut:#98989f;--line:#3a3a3c;--soft:#1c3557;--header:rgba(28,28,30,.82);--markbg:#7a5c00;--markink:#fff3c4;--shadow:0 6px 24px rgba(0,0,0,.45);--menu:#2e3542;--menu-ink:#f2f4f8;--menu-mut:#aeb6c4;--menu-line:#49536a;--menu-hover:#3b4457;--menu-field:#242b37;--menu-shadow:0 20px 52px rgba(0,0,0,.55),0 3px 12px rgba(0,0,0,.40);--danger:#f0988d;--danger-bg:#463036;--danger-solid:#c2504a;}}
 *{box-sizing:border-box}
 body{font-family:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
 margin:0;background:var(--bg);color:var(--ink)}
@@ -5917,12 +5932,13 @@ main{max-width:860px;margin:0 auto;padding:28px 16px 80px}
 box-shadow:var(--shadow);padding:24px}
 h1{font-size:22px;margin:0 0 6px;word-break:break-all}
 .mut{color:var(--mut);font-size:13px}
-button{border:1px solid var(--line);border-radius:10px;background:var(--card);
-color:var(--ink);padding:8px 16px;cursor:pointer;font-size:14px}
+button{border:1px solid var(--menu-line);border-radius:10px;background:var(--menu);
+color:var(--menu-ink);padding:8px 16px;cursor:pointer;font-size:14px;box-shadow:0 2px 8px rgba(80,70,50,.08)}
+button:hover{background:var(--menu-hover)}
 button.primary{background:linear-gradient(135deg,var(--blue2),var(--blue));
 color:#fff;border:0;font-weight:600}
-input{width:100%;padding:12px 14px;margin:10px 0;border:1px solid var(--line);
-border-radius:12px;background:var(--card);color:var(--ink);font-size:15px}
+input{width:100%;padding:12px 14px;margin:10px 0;border:1px solid var(--menu-line);
+border-radius:12px;background:var(--menu-field);color:var(--menu-ink);font-size:15px}
 table{width:100%;border-collapse:collapse;margin-top:14px}
 td,th{padding:11px 10px;border-bottom:1px solid var(--line);text-align:left;font-size:14px}
 .name{word-break:break-all}
@@ -5931,7 +5947,7 @@ a{color:var(--blue);text-decoration:none;cursor:pointer}
 #preview img{max-width:100%;border-radius:12px}
 #preview pre{white-space:pre-wrap;word-break:break-all;background:var(--bg);
 border-radius:12px;padding:16px;max-height:60vh;overflow:auto}
-.err{color:#dc2626}
+.err{color:var(--danger)}
 @media (max-width:640px){main{padding:14px 10px 60px}.card{padding:16px}
 h1{font-size:18px;word-break:normal;overflow-wrap:anywhere}
 td,th{padding:9px 6px}.name{word-break:normal;overflow-wrap:anywhere}}
