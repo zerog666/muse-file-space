@@ -4,7 +4,8 @@
 一套私人文件系统：搜索、我的文件/最近使用/已加星标/回收站/存储空间、
 排序、列表/网格、文件夹文件数、顶部新建（上传文件/整个文件夹/新建文件夹/
 新建文本）、拖拽/点击/粘贴上传、分片断点续传、去重自动跳过、预览、下载、
-多文件/文件夹 ZIP 打包下载（下载进度弹窗可暂停/继续/取消）、重命名、移动/复制、星标、批量操作、完整性检查，
+多文件/文件夹 ZIP 打包下载（下载进度弹窗可暂停/继续/取消）、重命名、移动/复制、星标、批量操作、完整性检查、
+外链分享（随机 token 链接，可设有效期与提取密码，可撤销，打开免登录），
 自托管版无协作者权限，只认部署者口令（协作者权限仅 Space 版有），
 以及给助手分页读文本的 /api/files/<id>/text 接口（UTF-8/GB18030）。
 
@@ -94,6 +95,7 @@ def load_meta():
     META.setdefault("files", {})
     META.setdefault("folders", [])
     META.setdefault("settings", {})
+    META.setdefault("shares", {})  # 外链分享 {token: {...}}
     # 旧版协作者设置（collaborator_access/folder_access/collab_mode）保留在数据里忽略
     for rec in META["files"].values():
         rec.setdefault("starred", False)
@@ -245,6 +247,68 @@ def decode_text(raw):
     return raw.decode("utf-8", errors="replace"), "utf-8-replace"
 
 
+# ---------- 外链分享 ----------
+
+def share_target(share):
+    """分享目标当前是否有效：文件存在且未进回收站 / 文件夹仍存在。"""
+    if share.get("kind") == "file":
+        rec = META["files"].get(share.get("file_id", ""))
+        return rec if rec and not rec["trashed"] else None
+    folder = norm_folder(share.get("folder", ""))
+    if not folder:
+        return None
+    if folder in META["folders"]:
+        return folder
+    for rec in META["files"].values():
+        if not rec["trashed"] and (rec["folder"] == folder
+                                   or rec["folder"].startswith(folder + "/")):
+            return folder
+    return None
+
+
+def share_state(token):
+    """返回 (share, 错误信息)；撤销/过期/目标删除后链接失效。"""
+    share = META.get("shares", {}).get(token)
+    if not share:
+        return None, "分享链接不存在或已被撤销"
+    exp = share.get("expires_at") or 0
+    if exp and int(time.time()) > exp:
+        return None, "分享链接已过期"
+    if share_target(share) is None:
+        return None, "分享的文件或文件夹已被删除"
+    return share, None
+
+
+def share_password_ok(share, given):
+    if not share.get("pwd_hash"):
+        return True
+    if not given:
+        return False
+    _, digest = hash_password(given, share["pwd_salt"])
+    return secrets.compare_digest(digest, share["pwd_hash"])
+
+
+def share_public(token, share):
+    target = share_target(share)
+    if share.get("kind") == "file":
+        name, size = target["name"], target["size"]
+    else:
+        name = target.split("/")[-1]
+        _, size = folder_stats(target)
+    return {"token": token, "kind": share["kind"], "name": name,
+            "size": size, "created_at": share.get("created_at"),
+            "expires_at": share.get("expires_at") or 0,
+            "has_password": bool(share.get("pwd_hash")),
+            "path": "/s/" + token}
+
+
+def in_share_folder(share, folder):
+    """folder 是否在被分享文件夹子树内（含自身）。"""
+    root = norm_folder(share.get("folder", ""))
+    folder = norm_folder(folder)
+    return folder == root or folder.startswith(root + "/")
+
+
 # ---------- HTTP 层 ----------
 
 class Handler(BaseHTTPRequestHandler):
@@ -318,6 +382,13 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/" and method == "GET":
                 return self.send_bytes(UI_HTML.encode("utf-8"),
                                        "text/html; charset=utf-8")
+            if path.startswith("/s/") and method == "GET":
+                # 外链分享页：无需登录，页面 JS 再调 /api/share/<token>
+                return self.send_bytes(SHARE_HTML.encode("utf-8"),
+                                       "text/html; charset=utf-8")
+            if path.startswith("/api/share/"):
+                with LOCK:
+                    return self.share_api(method, path, query)
             if not path.startswith("/api/"):
                 return self.send_json({"error": "not found"}, 404)
             if path == "/api/login" and method == "POST":
@@ -357,6 +428,113 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             pass
 
+    def share_api(self, method, path, query):
+        """外链分享公开接口：无需登录，只凭随机 token + 可选提取密码，
+        且只能访问被分享的文件/文件夹子树，不能越界。"""
+        q = lambda k, d="": query.get(k, [d])[0]
+        m = re.match(r"^/api/share/([A-Za-z0-9_-]+)(?:/(\w+))?$", path)
+        if not m:
+            return self.send_json({"error": "not found"}, 404)
+        token, action = m.group(1), m.group(2)
+        share, err = share_state(token)
+        if err:
+            return self.send_json({"error": err}, 410)
+        given = self.headers.get("X-Share-Password") or q("pwd")
+        if action == "verify" and method == "POST":
+            given = str(self.read_json().get("password", ""))
+            if not share_password_ok(share, given):
+                return self.send_json({"error": "提取密码不对",
+                                       "need_password": True}, 401)
+            return self.send_json({"ok": True})
+        if not share_password_ok(share, given):
+            return self.send_json({"error": "需要提取密码",
+                                   "need_password": True}, 401)
+        info = share_public(token, share)
+
+        def target_file():
+            if share["kind"] == "file":
+                return META["files"].get(share["file_id"])
+            rec = META["files"].get(q("file_id"))
+            if rec and not rec["trashed"] and in_share_folder(share, rec["folder"]):
+                return rec
+            return None
+
+        if action is None and method == "GET":
+            if share["kind"] == "file":
+                rec = META["files"][share["file_id"]]
+                info["file"] = public_rec(rec)
+            return self.send_json(info)
+        if action == "list" and method == "GET":
+            if share["kind"] != "folder":
+                return self.send_json({"error": "不是文件夹分享"}, 400)
+            root = norm_folder(share["folder"])
+            folder = norm_folder(q("folder")) or root
+            if not in_share_folder(share, folder):
+                return self.send_json({"error": "超出分享范围"}, 403)
+            subfolders = set()
+            for f in META["folders"]:
+                if f.startswith(folder + "/") and "/" not in f[len(folder) + 1:]:
+                    subfolders.add(f)
+            for rec in META["files"].values():
+                if rec["trashed"]:
+                    continue
+                rf = rec["folder"]
+                if rf.startswith(folder + "/"):
+                    subfolders.add(folder + "/" + rf[len(folder) + 1:].split("/")[0])
+            files = [public_rec(r) for r in META["files"].values()
+                     if not r["trashed"] and r["folder"] == folder]
+            sort_files(files, "name")
+            details = []
+            for f in sorted(subfolders):
+                count, size = folder_stats(f)
+                details.append({"path": f, "name": f.split("/")[-1],
+                                "file_count": count, "size": size})
+            return self.send_json({"root": root, "folder": folder,
+                                   "folder_details": details, "files": files})
+        if action in ("download", "preview") and method == "GET":
+            rec = target_file()
+            if not rec or rec["trashed"]:
+                return self.send_json({"error": "文件不存在或超出分享范围"}, 404)
+            with open(blob_path(rec["id"]), "rb") as f:
+                data = f.read()
+            if action == "download":
+                return self.send_bytes(data, "application/octet-stream",
+                                       filename=rec["name"])
+            ctype = mimetypes.guess_type(rec["name"])[0] or "application/octet-stream"
+            if ctype.startswith("text/"):
+                text, _ = decode_text(data)
+                return self.send_bytes(text.encode("utf-8"),
+                                       "text/plain; charset=utf-8",
+                                       filename=rec["name"], inline=True)
+            return self.send_bytes(data, ctype, filename=rec["name"], inline=True)
+        if action == "zip" and method == "GET":
+            if share["kind"] != "folder":
+                return self.send_json({"error": "不是文件夹分享"}, 400)
+            root = norm_folder(share["folder"])
+            folder = norm_folder(q("folder")) or root
+            if not in_share_folder(share, folder):
+                return self.send_json({"error": "超出分享范围"}, 403)
+            recs = [r for r in META["files"].values()
+                    if not r["trashed"]
+                    and (r["folder"] == folder
+                         or r["folder"].startswith(folder + "/"))]
+            if sum(r["size"] for r in recs) > 512 * 1024 * 1024:
+                return self.send_json(
+                    {"error": "文件夹超过 512 MB，请分子文件夹打包下载"}, 413)
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+                for f in META["folders"]:
+                    if f == folder or f.startswith(folder + "/"):
+                        z.writestr(f + "/", "")
+                for rec in recs:
+                    if os.path.exists(blob_path(rec["id"])):
+                        arc = (rec["folder"] + "/" if rec["folder"] else "") + \
+                            os.path.basename(rec["name"])
+                        z.write(blob_path(rec["id"]), arc)
+            return self.send_bytes(buf.getvalue(), "application/zip",
+                                   filename=folder.split("/")[-1] + ".zip")
+        return self.send_json({"error": "not found"}, 404)
+
     def api(self, method, path, query):
         q = lambda k, d="": query.get(k, [d])[0]
 
@@ -388,6 +566,66 @@ class Handler(BaseHTTPRequestHandler):
             SESSIONS.add(session)
             return self.send_json({"ok": True, "username": username,
                                    "token": session})
+
+        if path == "/api/shares" and method == "GET":
+            items = []
+            for token, share in META.get("shares", {}).items():
+                _, err = share_state(token)
+                item = share_public(token, share) if not err else {
+                    "token": token, "kind": share.get("kind"),
+                    "name": share.get("name", ""), "size": 0,
+                    "created_at": share.get("created_at"),
+                    "expires_at": share.get("expires_at") or 0,
+                    "has_password": bool(share.get("pwd_hash")),
+                    "path": "/s/" + token}
+                item["valid"] = err is None
+                item["invalid_reason"] = err
+                items.append(item)
+            items.sort(key=lambda x: -(x["created_at"] or 0))
+            return self.send_json({"shares": items})
+
+        if path == "/api/shares" and method == "POST":
+            body = self.read_json()
+            kind = body.get("kind")
+            days = body.get("days", 0)
+            if days not in (0, 1, 7, 30):
+                return self.send_json(
+                    {"error": "有效期须为永久/1天/7天/30天"}, 400)
+            share = {"kind": kind, "created_at": int(time.time()),
+                     "expires_at": int(time.time()) + days * 86400 if days else 0}
+            if kind == "file":
+                rec = META["files"].get(str(body.get("file_id", "")))
+                if not rec or rec["trashed"]:
+                    return self.send_json({"error": "文件不存在"}, 404)
+                share["file_id"] = rec["id"]
+                share["name"] = rec["name"]
+            elif kind == "folder":
+                folder = norm_folder(body.get("folder", ""))
+                probe = {"kind": "folder", "folder": folder}
+                if not folder or share_target(probe) is None:
+                    return self.send_json({"error": "文件夹不存在"}, 404)
+                share["folder"] = folder
+                share["name"] = folder.split("/")[-1]
+            else:
+                return self.send_json({"error": "kind 须为 file/folder"}, 400)
+            password = str(body.get("password", ""))
+            if password:
+                salt, digest = hash_password(password)
+                share["pwd_salt"], share["pwd_hash"] = salt, digest
+            token = secrets.token_urlsafe(24)  # 随机不可猜
+            META.setdefault("shares", {})[token] = share
+            save_meta()
+            return self.send_json({"ok": True,
+                                   "share": share_public(token, share)})
+
+        m = re.match(r"^/api/shares/([A-Za-z0-9_-]+)$", path)
+        if m and method == "DELETE":  # 撤销分享，链接立即失效
+            token = m.group(1)
+            if token not in META.get("shares", {}):
+                return self.send_json({"error": "分享不存在"}, 404)
+            del META["shares"][token]
+            save_meta()
+            return self.send_json({"ok": True})
 
         if path == "/api/list" and method == "GET":
             folder = norm_folder(q("folder"))
@@ -1066,6 +1304,7 @@ box-shadow:0 6px 18px rgba(37,99,235,.35)}
 <header>
 <div class="toprow"><h1>Muse 文件系统</h1>
 <button id="themebtn" title="日夜模式切换">🌙 深色</button>
+<button id="sharesbtn">分享管理</button>
 <button id="accountbtn">账号设置</button>
 <button id="logoutbtn">退出登录</button></div>
 <input id="search" placeholder="在云盘中搜索（按文件名）">
@@ -1075,6 +1314,7 @@ box-shadow:0 6px 18px rgba(37,99,235,.35)}
 <button data-view="starred">已加星标</button>
 <button data-view="trash">回收站</button>
 <button data-view="storage">存储空间</button>
+<button data-view="transfers">传输</button>
 <span class="acts">
 <button class="act primary" onclick="pickFiles()">上传文件</button>
 <button class="act" onclick="pickFolder()">上传整个文件夹</button>
@@ -1155,6 +1395,24 @@ box-shadow:0 6px 18px rgba(37,99,235,.35)}
 <p class="mut" id="loginerr"></p>
 <button id="loginok">登录</button></div></div>
 </div></section>
+<dialog id="sharedlg" style="position:fixed;inset:0;margin:auto;height:fit-content;width:min(420px,92vw)">
+<h3 id="sharetitle">外链分享</h3>
+<label>有效期<select id="sharedays" style="width:100%;padding:10px 12px;margin-top:5px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)">
+<option value="0">永久</option><option value="1">1 天</option>
+<option value="7">7 天</option><option value="30">30 天</option></select></label>
+<label>提取密码（可空）<input id="sharepwd" placeholder="留空则无需密码"></label>
+<div id="shareresult" style="display:none">
+<label>分享链接<input id="sharelink" readonly></label>
+<p class="mut" id="sharenote"></p></div>
+<div style="display:flex;gap:10px;justify-content:flex-end;margin-top:14px">
+<button id="sharecancel">关闭</button>
+<button id="sharecopy" style="display:none">复制链接</button>
+<button id="shareok" style="background:var(--blue);color:#fff;border:0;border-radius:10px;padding:9px 18px;font-weight:600">生成链接</button>
+</div></dialog>
+<dialog id="sharesdlg" style="position:fixed;inset:0;margin:auto;height:fit-content;width:min(560px,94vw);max-height:86vh;overflow:auto">
+<h3>分享管理</h3><div id="shareslist"></div>
+<div style="display:flex;justify-content:flex-end;margin-top:14px">
+<button onclick="document.getElementById('sharesdlg').close()">关闭</button></div></dialog>
 <dialog id="accountdlg" style="position:fixed;inset:0;margin:auto;height:fit-content;width:min(380px,90vw)">
 <h3>账号设置</h3>
 <label>用户名<input id="accuser" autocomplete="username"></label>
@@ -1271,6 +1529,7 @@ async function refresh() {
     b.classList.toggle('on', b.dataset.view === view));
   document.getElementById('viewtoggle').textContent = grid ? '列表' : '网格';
   crumbs();
+  if (view === 'transfers') return showTransfers();
   if (view === 'storage') return showStorage();
   let folders = [], files = [];
   if (view === 'list') {
@@ -1308,6 +1567,7 @@ function fileMenu(id) {
     [['恢复', () => restoreF(id)], ['彻底删除', () => purge(id)]]);
   showMenu(f.name, [
     ['预览', () => preview(id)], ['下载', () => download(id, f.name)],
+    ['外链分享', () => shareDialog('file', id, f.name)],
     ['详情', () => detail(id)],
     ['编辑文本', () => editText(id, f.name)],
     ['重命名', () => renameF(id, f.name)], ['移动', () => moveF(id)],
@@ -1318,6 +1578,7 @@ function fileMenu(id) {
 function folderMenu(path, name, count) {
   showMenu('文件夹 ' + name, [
     ['打开', () => go(path)], ['打包下载', () => zipFolder(path, name)],
+    ['外链分享', () => shareDialog('folder', path, name)],
     ['重命名', () => renameFolder(path, name)],
     ['移动', () => moveFolder(path)],
     ['删除文件夹', () => deleteFolder(path, name, count)]]);
@@ -1585,38 +1846,116 @@ async function detail(id) {
     <button onclick="document.getElementById('detail').close()">关闭</button>`;
   dlg.showModal();
 }
+// 传输任务注册表：上传与下载共用同一状态，传输页/后台面板/下载弹窗互相同步
+const tasks = []; let taskSeq = 0;
+const TASK_LABEL = {waiting:'等待中', active:'传输中', paused:'已暂停',
+  done:'已完成', failed:'失败', cancelled:'已取消', skipped:'重复跳过'};
+function newTask(dir, name, size) {
+  const t = {id: ++taskSeq, dir, name, size: size || 0, done: 0,
+    status: 'waiting', paused: false, cancelled: false, speed: 0,
+    lastT: Date.now(), lastDone: 0, note: ''};
+  tasks.unshift(t); renderTransfers(); return t;
+}
+function taskProgress(t, done, size) {
+  if (size) t.size = size;
+  const now = Date.now();
+  if (now - t.lastT >= 500) {
+    t.speed = (done - t.lastDone) * 1000 / (now - t.lastT);
+    t.lastT = now; t.lastDone = done;
+  }
+  t.done = done;
+  if (!t.cancelled && t.status !== 'paused') t.status = 'active';
+  renderTransfers();
+}
+function taskFinish(t, status, note) {
+  t.status = status; t.speed = 0; if (note) t.note = note;
+  if (status === 'done') t.done = t.size || t.done;
+  renderTransfers();
+}
+function showTransfers() {
+  document.getElementById('content').innerHTML =
+    `<div class="toolbar"><strong>传输</strong><span class="mut">全部上传与下载进程</span>
+     <span style="flex:1"></span>
+     <button onclick="clearFinished()">清除已完成/失败记录</button></div>
+     <div id="tasklist"></div>`;
+  renderTransfers();
+}
+function renderTransfers() {
+  const el = document.getElementById('tasklist');
+  if (!el || view !== 'transfers') return;
+  if (!tasks.length) {
+    el.innerHTML = '<div class="empty"><span class="badge2">⇅</span><br>暂无传输任务<br><span class="mut">上传或下载时这里会列出全部进程</span></div>';
+    return;
+  }
+  el.innerHTML = '<table><thead><tr><th>文件</th><th>方向</th><th>大小</th><th>进度</th><th>速度/状态</th><th>操作</th></tr></thead><tbody>'
+    + tasks.map(t => {
+      const pct = t.size ? Math.min(100, Math.round(t.done * 100 / t.size))
+        : (t.status === 'done' ? 100 : 0);
+      const running = t.status === 'active' || t.status === 'waiting' || t.status === 'paused';
+      return `<tr><td class="name">${esc(t.name)}${t.note ? '<div class="mut">' + esc(t.note) + '</div>' : ''}</td>
+        <td>${t.dir === 'up' ? '⬆ 上传' : '⬇ 下载'}</td>
+        <td>${fmt(t.done)} / ${t.size ? fmt(t.size) : '未知'}</td>
+        <td><progress max="100" value="${pct}"></progress> ${pct}%</td>
+        <td>${t.status === 'active' && t.speed ? fmt(t.speed) + '/s' : TASK_LABEL[t.status]}</td>
+        <td>${running ? `<button onclick="toggleTask(${t.id})">${t.paused ? '继续' : '暂停'}</button>
+          <button onclick="cancelTask(${t.id})">取消</button>` : ''}</td></tr>`;
+    }).join('') + '</tbody></table>';
+}
+function toggleTask(id) {
+  const t = tasks.find(x => x.id === id); if (!t) return;
+  t.paused = !t.paused;
+  t.status = t.paused ? 'paused' : 'active';
+  t.lastT = Date.now(); t.lastDone = t.done; t.speed = 0;
+  if (t.onToggle) t.onToggle();
+  renderTransfers();
+}
+function cancelTask(id) {
+  const t = tasks.find(x => x.id === id); if (!t) return;
+  t.cancelled = true; t.paused = false;
+  if (t.onCancel) t.onCancel();
+  taskFinish(t, 'cancelled');
+}
+function clearFinished() {
+  for (let i = tasks.length - 1; i >= 0; i--)
+    if (!['active', 'waiting', 'paused'].includes(tasks[i].status))
+      tasks.splice(i, 1);
+  renderTransfers();
+}
 async function downloadBlob(path, opts, filename) {
   const dlg = document.getElementById('dl'), bar = document.getElementById('dlbar'),
     note = document.getElementById('dlnote'), pauseBtn = document.getElementById('dlpause');
   document.getElementById('dlname').textContent = '下载 ' + filename;
   bar.value = 0; note.textContent = '准备…'; pauseBtn.textContent = '暂停';
-  let paused = false, cancelled = false;
+  const task = newTask('down', filename, 0);  // 与传输页共用同一任务状态
   const ctrl = new AbortController();
-  pauseBtn.onclick = () => { paused = !paused;
-    pauseBtn.textContent = paused ? '继续' : '暂停';
-    note.textContent = paused ? '已暂停' : '下载中…'; };
-  document.getElementById('dlcancel').onclick = () => {
-    cancelled = true; ctrl.abort(); dlg.close(); };
+  const syncDlg = () => { pauseBtn.textContent = task.paused ? '继续' : '暂停';
+    note.textContent = task.paused ? '已暂停' : '下载中…'; };
+  task.onToggle = syncDlg;
+  task.onCancel = () => { ctrl.abort(); dlg.close(); };
+  pauseBtn.onclick = () => toggleTask(task.id);
+  document.getElementById('dlcancel').onclick = () => cancelTask(task.id);
   dlg.showModal();
   try {
     const r = await api(path, Object.assign({}, opts, {signal: ctrl.signal}));
     const total = +r.headers.get('Content-Length') || 0;
     const reader = r.body.getReader(), chunks = []; let got = 0;
     while (true) {
-      while (paused && !cancelled) await new Promise(res => setTimeout(res, 200));
-      if (cancelled) return;
+      while (task.paused && !task.cancelled) await new Promise(res => setTimeout(res, 200));
+      if (task.cancelled) return;
       const {done, value} = await reader.read();
       if (done) break;
       chunks.push(value); got += value.length;
       bar.value = total ? got * 100 / total : 0;
       note.textContent = fmt(got) + (total ? ' / ' + fmt(total) : '');
+      taskProgress(task, got, total);
     }
-    if (cancelled) return;
+    if (task.cancelled) return;
+    taskFinish(task, 'done');
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob(chunks)); a.download = filename; a.click();
     note.textContent = '完成';
-  } catch (e) { if (!cancelled) note.textContent = '失败：' + e.message; }
-  finally { if (!cancelled) setTimeout(() => dlg.close(), 600); }
+  } catch (e) { if (!task.cancelled) { note.textContent = '失败：' + e.message; taskFinish(task, 'failed', e.message); } }
+  finally { if (!task.cancelled) setTimeout(() => dlg.close(), 600); }
 }
 async function download(id, name) {
   await downloadBlob(`/api/files/${id}/download`, {}, name || 'file');
@@ -1655,7 +1994,8 @@ function updatePill() {
     left ? `后台上传中 · 还剩 ${left} 个` : '上传完成';
 }
 function enqueue(items) {  // items: [{file, folder}] 后台上传，不占界面
-  for (const it of items) { pending.push(it); upTotal += it.file.size; upCount++; }
+  for (const it of items) { it.task = newTask('up', it.file.name, it.file.size);
+    pending.push(it); upTotal += it.file.size; upCount++; }
   updatePill();
   pump();
 }
@@ -1674,28 +2014,36 @@ async function pump() {
       }});
   }
 }
-async function uploadOne({file, folder: dest}) {
+async function uploadOne({file, folder: dest, task}) {
   const line = document.createElement('div');
   line.innerHTML = `${esc(file.name)} <progress max="100" value="0"></progress> <span>准备…</span>
-    <button>丢弃</button>`;
+    <button class="tp">暂停</button> <button class="tc">丢弃</button>`;
   queueEl.prepend(line);
   const bar = line.querySelector('progress'), note = line.querySelector('span');
-  let dropped = false, uploadId = null, counted = 0;
-  const countBytes = n => { upDone += n - counted; counted = n; updatePill(); };
-  line.querySelector('button').onclick = async () => {
-    dropped = true;
+  let uploadId = null, counted = 0;
+  const dropped = () => task.cancelled;
+  const countBytes = n => { upDone += n - counted; counted = n; updatePill();
+    taskProgress(task, n, file.size); };
+  const pauseBtn = line.querySelector('.tp');
+  task.onToggle = () => { pauseBtn.textContent = task.paused ? '继续' : '暂停';
+    note.textContent = task.paused ? '已暂停' : '上传中…'; };
+  task.onCancel = () => {
     if (uploadId) fetch('/api/upload/' + uploadId, {method: 'DELETE', headers: H()});
-    note.textContent = '已丢弃';
-  };
-  for (let attempt = 0; attempt < 3 && !dropped; attempt++) {
+    note.textContent = '已取消'; };
+  pauseBtn.onclick = () => toggleTask(task.id);
+  line.querySelector('.tc').onclick = () => cancelTask(task.id);
+  for (let attempt = 0; attempt < 3 && !dropped(); attempt++) {
     try {
       const init = await (await api('/api/upload/init', {method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({name: file.name, folder: dest, size: file.size})})).json();
-      if (init.status === 'skipped') { note.textContent = '重复，已跳过'; bar.value = 100; countBytes(file.size); skipN++; return; }
+      if (init.status === 'skipped') { note.textContent = '重复，已跳过'; bar.value = 100; countBytes(file.size); taskFinish(task, 'skipped'); skipN++; return; }
       uploadId = init.upload_id;
       let offset = init.offset; const CH = 8 * 1024 * 1024;
-      while (offset < file.size && !dropped) {
+      while (offset < file.size && !dropped()) {
+        while (task.paused && !dropped())
+          await new Promise(r => setTimeout(r, 200));  // 暂停：停在分片之间
+        if (dropped()) break;
         const r = await api(`/api/upload/${uploadId}?offset=${offset}`,
           {method: 'PUT', body: file.slice(offset, offset + CH)});
         const d = await r.json();
@@ -1706,18 +2054,18 @@ async function uploadOne({file, folder: dest}) {
         countBytes(offset);
         await new Promise(r => setTimeout(r, 0));  // 让出主线程，界面不卡
       }
-      if (dropped) return;
+      if (dropped()) return;
       const done = await (await api(`/api/upload/${uploadId}/complete`, {method: 'POST'})).json();
       countBytes(file.size);
-      if (done.status === 'skipped') { note.textContent = '重复，已跳过'; skipN++; }
-      else { note.textContent = '完成'; doneN++; }
+      if (done.status === 'skipped') { note.textContent = '重复，已跳过'; taskFinish(task, 'skipped'); skipN++; }
+      else { note.textContent = '完成'; taskFinish(task, 'done'); doneN++; }
       bar.value = 100; return;
     } catch (e) {
       if (attempt < 2) { note.textContent = '失败，排队重试…';
         await new Promise(r => setTimeout(r, [2000, 5000, 10000][attempt])); }
     }
   }
-  if (!dropped) { note.textContent = '失败'; failN++;
+  if (!dropped()) { note.textContent = '失败'; taskFinish(task, 'failed'); failN++;
     const rb = document.createElement('button'); rb.textContent = '重新上传';
     rb.onclick = () => { rb.remove(); enqueue([{file, folder: dest}]); };
     line.appendChild(rb); }
@@ -1767,8 +2115,207 @@ document.getElementById('accok').onclick = async () => {
   document.getElementById('accountdlg').close();
   toast('账号已更新，旧凭据已失效');
 };
+// 外链分享：生成链接（有效期/提取密码）、复制、分享管理与撤销
+let shareTarget = null;
+function shareDialog(kind, target, name) {
+  shareTarget = {kind, target};
+  document.getElementById('sharetitle').textContent = '外链分享「' + name + '」';
+  document.getElementById('sharepwd').value = '';
+  document.getElementById('shareresult').style.display = 'none';
+  document.getElementById('sharecopy').style.display = 'none';
+  document.getElementById('shareok').style.display = '';
+  document.getElementById('sharedlg').showModal();
+}
+document.getElementById('sharecancel').onclick = () =>
+  document.getElementById('sharedlg').close();
+document.getElementById('shareok').onclick = async () => {
+  const body = {kind: shareTarget.kind,
+    days: +document.getElementById('sharedays').value,
+    password: document.getElementById('sharepwd').value};
+  if (shareTarget.kind === 'file') body.file_id = shareTarget.target;
+  else body.folder = shareTarget.target;
+  const d = await (await api('/api/shares', {method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(body)})).json();
+  const link = location.origin + d.share.path;
+  document.getElementById('sharelink').value = link;
+  document.getElementById('sharenote').textContent =
+    (d.share.expires_at ? '有效期至 ' + when(d.share.expires_at) : '永久有效')
+    + (d.share.has_password ? ' · 需提取密码' : ' · 无需密码')
+    + ' · 打开无需登录';
+  document.getElementById('shareresult').style.display = '';
+  document.getElementById('sharecopy').style.display = '';
+  document.getElementById('shareok').style.display = 'none';
+};
+document.getElementById('sharecopy').onclick = async () => {
+  const input = document.getElementById('sharelink');
+  try { await navigator.clipboard.writeText(input.value); toast('链接已复制'); }
+  catch (e) { input.select(); document.execCommand('copy'); toast('链接已复制'); }
+};
+async function showShares() {
+  const d = await (await api('/api/shares')).json();
+  const el = document.getElementById('shareslist');
+  if (!d.shares.length) {
+    el.innerHTML = '<p class="mut">暂无分享。在文件或文件夹菜单里点「外链分享」生成。</p>';
+  } else {
+    el.innerHTML = d.shares.map(s => `<div style="border-top:1px solid var(--line);padding:10px 0">
+      <div class="name">${s.kind === 'folder' ? '📁' : '📄'} ${esc(s.name)}
+      ${s.valid ? '' : '<span class="badge">已失效：' + esc(s.invalid_reason || '') + '</span>'}</div>
+      <div class="mut">${s.expires_at ? '有效期至 ' + when(s.expires_at) : '永久有效'}
+      · ${s.has_password ? '需提取密码' : '无需密码'} · 创建于 ${when(s.created_at)}</div>
+      <input readonly value="${esc(location.origin + s.path)}" style="width:100%;padding:8px 10px;margin:6px 0;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)">
+      <button onclick="copyShare(this)">复制链接</button>
+      <button onclick="revokeShare('${s.token}')">撤销链接</button></div>`).join('');
+  }
+  document.getElementById('sharesdlg').showModal();
+}
+async function copyShare(btn) {
+  const input = btn.parentElement.querySelector('input');
+  try { await navigator.clipboard.writeText(input.value); toast('链接已复制'); }
+  catch (e) { input.select(); document.execCommand('copy'); toast('链接已复制'); }
+}
+async function revokeShare(token) {
+  if (!await confirmBox('撤销分享', '确定撤销这个分享链接？撤销后链接立即失效。', '撤销')) return;
+  await api('/api/shares/' + token, {method: 'DELETE'});
+  document.getElementById('sharesdlg').close(); showShares();
+}
+document.getElementById('sharesbtn').onclick = showShares;
 renderFilters();
 ensureLogin().then(refresh);
+</script></body></html>
+"""
+
+
+SHARE_HTML = r"""<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>外链分享 · Muse 文件系统</title>
+<style>
+:root{--bg:#eef2f7;--card:#fff;--ink:#1f2733;--mut:#7a8699;--line:#e4eaf2;
+--blue:#2563eb;--blue2:#3b82f6;--soft:#e3ecfd;--shadow:0 6px 24px rgba(31,58,104,.10)}
+@media (prefers-color-scheme:dark){:root{--bg:#12161d;--card:#1c222c;--ink:#e8edf5;
+--mut:#93a1b5;--line:#2a333f;--soft:#22365c;--shadow:0 6px 24px rgba(0,0,0,.45)}}
+*{box-sizing:border-box}
+body{font-family:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+margin:0;background:var(--bg);color:var(--ink)}
+main{max-width:860px;margin:0 auto;padding:28px 16px 80px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;
+box-shadow:var(--shadow);padding:24px}
+h1{font-size:22px;margin:0 0 6px;word-break:break-all}
+.mut{color:var(--mut);font-size:13px}
+button{border:1px solid var(--line);border-radius:10px;background:var(--card);
+color:var(--ink);padding:8px 16px;cursor:pointer;font-size:14px}
+button.primary{background:linear-gradient(135deg,var(--blue2),var(--blue));
+color:#fff;border:0;font-weight:600}
+input{width:100%;padding:12px 14px;margin:10px 0;border:1px solid var(--line);
+border-radius:12px;background:var(--card);color:var(--ink);font-size:15px}
+table{width:100%;border-collapse:collapse;margin-top:14px}
+td,th{padding:11px 10px;border-bottom:1px solid var(--line);text-align:left;font-size:14px}
+.name{word-break:break-all}
+a{color:var(--blue);text-decoration:none;cursor:pointer}
+#preview{margin-top:16px}
+#preview img{max-width:100%;border-radius:12px}
+#preview pre{white-space:pre-wrap;word-break:break-all;background:var(--bg);
+border-radius:12px;padding:16px;max-height:60vh;overflow:auto}
+.err{color:#dc2626}
+</style></head><body><main>
+<div class="card" id="box"><p class="mut">正在打开分享…</p></div>
+</main><script>
+const token = location.pathname.split('/').filter(Boolean).pop();
+let pwd = sessionStorage.getItem('share_pwd_' + token) || '';
+let info = null, curFolder = '';
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt = n => n < 1024 ? n + ' B' : n < 1048576 ? (n/1024).toFixed(1) + ' KB'
+  : n < 1073741824 ? (n/1048576).toFixed(1) + ' MB' : (n/1073741824).toFixed(2) + ' GB';
+async function sapi(path) {
+  const r = await fetch('/api/share/' + token + path,
+    {headers: pwd ? {'X-Share-Password': pwd} : {}});
+  return r;
+}
+async function load() {
+  const box = document.getElementById('box');
+  const r = await sapi('');
+  const d = await r.json().catch(() => ({}));
+  if (r.status === 401 && d.need_password) return askPassword('');
+  if (!r.ok) { box.innerHTML = '<h1>分享不可用</h1><p class="err">' +
+    esc(d.error || '链接失效') + '</p><p class="mut">Muse 文件系统 · 外链分享</p>'; return; }
+  info = d;
+  document.title = d.name + ' · 外链分享';
+  if (d.kind === 'file') renderFile(); else { curFolder = ''; renderFolder(''); }
+}
+function askPassword(err) {
+  document.getElementById('box').innerHTML = `<h1>外链分享</h1>
+    <p class="mut">这个分享需要提取密码</p>
+    <input id="pwd" type="password" placeholder="提取密码">
+    <p class="err">${esc(err)}</p>
+    <button class="primary" onclick="verify()">打开</button>`;
+  document.getElementById('pwd').onkeydown = e => { if (e.key === 'Enter') verify(); };
+  document.getElementById('pwd').focus();
+}
+async function verify() {
+  pwd = document.getElementById('pwd').value;
+  const r = await fetch('/api/share/' + token + '/verify', {method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({password: pwd})});
+  if (!r.ok) { const d = await r.json().catch(() => ({}));
+    return askPassword(d.error || '提取密码不对'); }
+  sessionStorage.setItem('share_pwd_' + token, pwd);
+  load();
+}
+function head() {
+  return `<h1>${info.kind === 'folder' ? '📁' : '📄'} ${esc(info.name)}</h1>
+  <p class="mut">Muse 文件系统 · 外链分享 · ${fmt(info.size)}
+  ${info.expires_at ? ' · 有效期至 ' + new Date(info.expires_at * 1000).toLocaleString() : ' · 永久有效'}</p>`;
+}
+function renderFile() {
+  document.getElementById('box').innerHTML = head() +
+    `<p><button class="primary" onclick="dl('/download','${esc(info.name)}')">下载</button>
+     <button onclick="preview()">预览</button></p><div id="preview"></div>`;
+}
+async function renderFolder(folder) {
+  curFolder = folder;
+  const r = await sapi('/list' + (folder ? '?folder=' + encodeURIComponent(folder) : ''));
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) { document.getElementById('box').innerHTML = head() +
+    '<p class="err">' + esc(d.error || '打开失败') + '</p>'; return; }
+  const root = d.root;
+  let crumbs = `<a onclick="renderFolder('')">根目录</a>`;
+  if (d.folder !== root) {
+    const rel = d.folder.slice(root.length + 1).split('/');
+    let acc = root;
+    for (const p of rel) { acc += '/' + p;
+      crumbs += ` / <a onclick="renderFolder('${esc(acc)}')">${esc(p)}</a>`; }
+  }
+  document.getElementById('box').innerHTML = head() +
+    `<p>${crumbs} <span style="float:right">
+     <button class="primary" onclick="dl('/zip${d.folder ? '?folder=' + encodeURIComponent(d.folder) : ''}','${esc(info.name)}.zip')">打包下载</button></span></p>
+     <table><tr><th>名称</th><th>大小</th><th>操作</th></tr>`
+    + d.folder_details.map(f => `<tr><td class="name">📁 <a onclick="renderFolder('${esc(f.path)}')">${esc(f.name)}</a>
+        <div class="mut">${f.file_count} 个文件</div></td><td>${fmt(f.size)}</td><td></td></tr>`).join('')
+    + d.files.map(f => `<tr><td class="name">📄 ${esc(f.name)}</td><td>${fmt(f.size)}</td>
+        <td><button onclick="preview('${f.id}')">预览</button>
+        <button onclick="dl('/download?file_id=${f.id}','${esc(f.name)}')">下载</button></td></tr>`).join('')
+    + '</table><div id="preview"></div>';
+}
+async function dl(path, name) {
+  const r = await sapi(path);
+  if (!r.ok) { const d = await r.json().catch(() => ({}));
+    alert('下载失败：' + (d.error || r.status)); return; }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(await r.blob()); a.download = name; a.click();
+}
+async function preview(fileId) {
+  const r = await sapi('/preview' + (fileId ? '?file_id=' + fileId : ''));
+  if (!r.ok) { const d = await r.json().catch(() => ({}));
+    alert('预览失败：' + (d.error || r.status)); return; }
+  const blob = await r.blob(), el = document.getElementById('preview');
+  if (blob.type.startsWith('image/'))
+    el.innerHTML = '<img src="' + URL.createObjectURL(blob) + '">';
+  else if (blob.type.startsWith('text/'))
+    el.innerHTML = '<pre>' + esc(await blob.text()) + '</pre>';
+  else window.open(URL.createObjectURL(blob), '_blank');
+}
+load();
 </script></body></html>
 """
 
