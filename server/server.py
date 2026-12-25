@@ -2147,7 +2147,7 @@ UI_HTML = r"""<!DOCTYPE html>
 /* 顶部整体菜单向中间靠拢：与下方内容区同宽对齐（main 1020-左右内边距=988），
    标题/账号按钮、筛选+搜索、导航在该窄栏内居中成簇、边缘与下方对齐 */
 .toprow,nav{max-width:988px;margin-left:auto;margin-right:auto}
-/* 顶部六行合并三行：①标题+大小/时间/搜索(+账号按钮) ②导航 ③根目录/排序+类型筛选；「+ 新建」为右下角悬浮按钮 */
+/* 顶部行序：①标题+日夜/设置 ②导航 ③大小/时间/搜索（导航后一行居中）④根目录/排序+类型筛选；「+ 新建」为右下角悬浮按钮 */
 .toprow{display:flex;align-items:center;justify-content:safe center;gap:8px;margin-bottom:8px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
 .toprow::-webkit-scrollbar{display:none}
 .toprow button{flex:0 0 auto;white-space:nowrap}
@@ -2186,8 +2186,9 @@ margin:0;background:var(--bg);color:var(--ink)}
 header{padding:12px 16px 10px;background:var(--header);border-bottom:1px solid var(--line);
 position:sticky;top:0;z-index:4;backdrop-filter:saturate(160%) blur(18px);-webkit-backdrop-filter:saturate(160%) blur(18px)}
 h1{font-size:19px;margin:0 0 12px;letter-spacing:.02em}
-/* 搜索框缩小，放在大小/时间筛选之后，整行居中 */
-#searchfilters{display:flex;align-items:center;gap:8px;justify-content:center;margin:0;width:auto;max-width:none;flex:0 1 auto;flex-wrap:nowrap}
+/* 大小/时间/搜索行放在导航之后，整行居中成簇、与下方内容区同宽对齐；搜索框缩小跟在筛选之后 */
+#searchfilters{display:flex;align-items:center;gap:8px;justify-content:safe center;margin:8px auto 0;width:auto;max-width:988px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
+#searchfilters::-webkit-scrollbar{display:none}
 #searchfilters label{flex:0 0 auto;white-space:nowrap}
 #search{flex:0 1 220px;width:min(220px,28vw);min-width:130px;padding:7px 12px;border:1px solid var(--line);border-radius:999px;
 font-size:14px;background:var(--card);color:var(--ink);box-shadow:var(--shadow);outline:none}
@@ -2364,7 +2365,7 @@ header{position:static;padding:8px 10px 6px}
 #settingsmenu button{font-size:14px;height:auto;padding:10px 12px}
 #settingsmenu button::after{content:none}
 #search{flex:1 1 150px;width:auto;max-width:300px;height:34px;padding:6px 12px;font-size:13px}
-#searchfilters{flex-wrap:nowrap;justify-content:center;overflow:visible;margin:0!important;gap:5px;scrollbar-width:none}
+#searchfilters{flex-wrap:nowrap;justify-content:safe center;overflow-x:auto;margin:6px auto 0!important;gap:5px;scrollbar-width:none}
 #searchfilters::-webkit-scrollbar,nav::-webkit-scrollbar,#filters::-webkit-scrollbar,#ttabs::-webkit-scrollbar{display:none}
 #searchfilters label{flex:0 0 auto;font-size:12px;white-space:nowrap}
 #searchfilters select{height:26px;padding:2px 4px;font-size:12px}
@@ -2409,15 +2410,6 @@ dialog{max-width:94vw;padding:16px}
 </style></head><body>
 <header>
 <div class="toprow"><h1>Muse 文件系统</h1>
-<div id="searchfilters">
-<label class="mut">大小 <select id="fsize"><option value="">不限</option>
-<option value="0-1048576">1 MB 以内</option><option value="1048576-104857600">1-100 MB</option>
-<option value="104857600-">100 MB 以上</option></select></label>
-<label class="mut">时间 <select id="ftime"><option value="">不限</option>
-<option value="1">最近 1 天</option><option value="7">最近 7 天</option>
-<option value="30">最近 30 天</option><option value="365">最近 1 年</option></select></label>
-<input id="search" placeholder="搜索文件名/拼音/备注/标签">
-</div>
 <button id="themebtn" title="日夜模式切换">🌙 深色</button>
 <span class="settingswrap"><button id="settingsbtn" aria-haspopup="menu" aria-expanded="false">⚙ 设置 ▾</button>
 <span id="settingsmenu" role="menu">
@@ -2434,6 +2426,15 @@ dialog{max-width:94vw;padding:16px}
 <button data-view="storage">存储空间</button>
 <button data-view="transfers">传输</button>
 </nav>
+<div id="searchfilters">
+<label class="mut">大小 <select id="fsize"><option value="">不限</option>
+<option value="0-1048576">1 MB 以内</option><option value="1048576-104857600">1-100 MB</option>
+<option value="104857600-">100 MB 以上</option></select></label>
+<label class="mut">时间 <select id="ftime"><option value="">不限</option>
+<option value="1">最近 1 天</option><option value="7">最近 7 天</option>
+<option value="30">最近 30 天</option><option value="365">最近 1 年</option></select></label>
+<input id="search" placeholder="搜索文件名/拼音/备注/标签">
+</div>
 </header>
 <span class="newwrap"><button id="newbtn" class="act primary" aria-haspopup="menu" aria-expanded="false"><span class="plus">+</span> 新建 ▴</button>
 <span id="newmenu" role="menu">
