@@ -2164,7 +2164,7 @@ border:1px solid var(--menu-line);border-radius:14px;box-shadow:var(--menu-shado
 color:var(--menu-ink);padding:10px 12px;font-size:14px;box-shadow:none}
 #settingsmenu button:hover{background:var(--menu-hover)}
 #settingsmenu #logoutbtn{color:var(--danger)}
-/* 第二行合并下拉：我的文件（含最近/星标/回收站/存储）、类型·全部（含文档/图片/视频/音乐/压缩包/其他） */
+/* 第二行合并下拉：我的文件（含最近/星标/回收站/存储）、类型（含文档/图片/视频/音乐/压缩包/其他） */
 .topdrop{position:relative;flex:0 0 auto}
 .topmenu{position:fixed;z-index:18;width:196px;max-width:calc(100vw - 16px);display:none;background:var(--menu);color:var(--menu-ink);
 border:1px solid var(--menu-line);border-radius:14px;box-shadow:var(--menu-shadow);padding:6px}
@@ -2463,7 +2463,7 @@ dialog{max-width:94vw;padding:16px}
 <button data-view="trash" role="menuitem">回收站</button>
 <button data-view="storage" role="menuitem">存储空间</button>
 </span></span>
-<span class="topdrop"><button id="typebtn" aria-haspopup="menu" aria-expanded="false">类型：全部 ▾</button>
+<span class="topdrop"><button id="typebtn" aria-haspopup="menu" aria-expanded="false">类型 ▾</button>
 <span id="typemenu" class="topmenu" role="menu">
 <button data-type="all" role="menuitem" class="on">全部</button>
 <button data-type="doc" role="menuitem">文档</button>
@@ -5322,8 +5322,7 @@ function tile(name) { const t = TILE[classify(name)] || TILE.other;
   return `<span class="tile" style="background:${t[0]}">${esc(e || t[1])}</span>`; }
 function renderFilters() {
   const cur = TYPE_DEFS.find(([k]) => k === typeFilter);
-  document.getElementById('typebtn').textContent =
-    '类型：' + (cur ? cur[1] : '全部') + ' ▾';
+  document.getElementById('typebtn').textContent = '类型 ▾';
   document.querySelectorAll('#typemenu button').forEach(b =>
     b.classList.toggle('on', b.dataset.type === typeFilter));
 }
