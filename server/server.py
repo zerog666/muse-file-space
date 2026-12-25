@@ -2218,6 +2218,10 @@ border-radius:50%;font-size:18px;line-height:1;display:flex;align-items:center;j
 #brconfirm:disabled{opacity:.45;cursor:not-allowed}
 [data-file],[data-folder]{cursor:pointer}
 .sel,.selfolder{width:18px;height:18px;accent-color:var(--blue);cursor:pointer}
+/* 多选模式开关：默认不显示复选框、点击打开；点「多选」后才显示复选框、点击选择 */
+body:not(.selectmode) .sel,body:not(.selectmode) .selfolder,body:not(.selectmode) .checkcol{display:none}
+#selecttoggle{flex:0 0 auto;height:30px;padding:3px 10px}
+#selecttoggle.on{background:var(--blue);color:#fff;border-color:var(--blue);font-weight:600}
 .card:hover{transform:translateY(-3px);box-shadow:0 12px 28px rgba(31,58,104,.16)}
 #batch{position:fixed;left:50%;transform:translateX(-50%);bottom:20px;background:var(--menu);
 color:var(--menu-ink);border:1px solid var(--menu-line);border-radius:999px;padding:9px 18px;
@@ -2400,6 +2404,7 @@ dialog{max-width:94vw;padding:16px}
 <option value="type_asc">类型（升序）</option><option value="type_desc">类型（降序）</option>
 </select></label>
 <button id="viewtoggle">网格</button>
+<button id="selecttoggle" aria-pressed="false">多选</button>
 <span class="mut" id="cap"></span>
 </div>
 <div id="filters"></div>
@@ -2423,7 +2428,7 @@ dialog{max-width:94vw;padding:16px}
 <button onclick="batchStar()">加星标</button>
 <button onclick="batchRenameDialog()">批量重命名</button>
 <button class="danger" onclick="batchTrash()">删除</button>
-<button onclick="clearSel()">取消</button></div>
+<button onclick="setSelectMode(false)">取消</button></div>
 <dialog id="detail"></dialog>
 <dialog id="confirmdlg" style="position:fixed;inset:0;margin:auto;height:fit-content;width:min(380px,90vw)">
 <h3 id="confirmtitle">确认删除</h3><p id="confirmmsg"></p>
@@ -4937,6 +4942,7 @@ let folder = '', view = 'list';
 let sort = localStorage.getItem('fs_sort') || 'name';
 sort = {time:'date_desc',time_asc:'date_asc',size:'size_desc',type:'type_asc'}[sort] || sort;
 let grid = localStorage.getItem('fs_grid') === '1';
+let selectMode = false;  // 默认关：点击打开、不显示复选框；点「多选」开：显示复选框、点击选择
 document.getElementById('sort').value = sort;
 const H = () => ({'Authorization': 'Bearer ' + token});
 async function api(path, opts = {}) {
@@ -4965,6 +4971,17 @@ document.getElementById('sort').addEventListener('change', e => {
 document.getElementById('viewtoggle').addEventListener('click', () => {
   grid = !grid; localStorage.setItem('fs_grid', grid ? '1' : '0'); refresh();
 });
+function setSelectMode(on) {
+  selectMode = on;
+  document.body.classList.toggle('selectmode', on);
+  const b = document.getElementById('selecttoggle');
+  b.textContent = on ? '取消多选' : '多选';
+  b.classList.toggle('on', on);
+  b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  if (!on) clearSel();
+}
+document.getElementById('selecttoggle').addEventListener('click', () =>
+  setSelectMode(!selectMode));
 document.getElementById('search').addEventListener('keydown', e => {
   if (e.key === 'Enter') { view = 'search'; refresh(); }
 });
@@ -5228,12 +5245,12 @@ function render(folders, files) {
     return;
   }
   el.innerHTML = extra + `<table class="filetable"><thead><tr>
-    <th><input type="checkbox" onchange="toggleAll(this)"></th>
+    <th class="checkcol"><input type="checkbox" onchange="toggleAll(this)"></th>
     <th>名称</th><th>大小</th><th>修改时间</th><th>操作</th></tr></thead><tbody>`
-    + folders.map(f => `<tr data-folder="${esc(f.path)}" data-fname="${esc(f.name)}" data-fcount="${f.file_count}"><td><input type="checkbox" class="selfolder" value="${esc(f.path)}" onchange="updateBatch()"></td><td class="name"><span class="tile folder">📁</span>${esc(f.name)}
+    + folders.map(f => `<tr data-folder="${esc(f.path)}" data-fname="${esc(f.name)}" data-fcount="${f.file_count}"><td class="checkcol"><input type="checkbox" class="selfolder" value="${esc(f.path)}" onchange="updateBatch()"></td><td class="name"><span class="tile folder">📁</span>${esc(f.name)}
         <div class="mut">${f.file_count} 个文件</div><div class="mut meta-mobile">${fmt(f.size)}</div></td><td>${fmt(f.size)}</td><td></td>
         <td><button onclick="folderMenu('${esc(f.path)}','${esc(f.name)}',${f.file_count})">⋮</button></td></tr>`).join('')
-    + files.map(f => `<tr data-file="${f.id}"><td><input type="checkbox" class="sel" value="${f.id}" onchange="updateBatch()"></td>
+    + files.map(f => `<tr data-file="${f.id}"><td class="checkcol"><input type="checkbox" class="sel" value="${f.id}" onchange="updateBatch()"></td>
         <td class="name">${tile(f.name)}${f.starred ? '★ ' : ''}${hi(f.name)}<div class="mut meta-mobile">${fmt(f.size)} · ${when(f.updated_at)}</div><div class="mut">${esc(f.folder || '/')}</div>${noteLine(f)}</td>
         <td>${fmt(f.size)}</td><td class="mut">${when(f.updated_at)}</td><td>${ops(f)}</td></tr>`).join('')
     + '</tbody></table>';
@@ -6421,17 +6438,24 @@ async function showLogs() {
 document.getElementById('logsbtn').onclick = () => {
   showLogs(); document.getElementById('logsdlg').showModal(); };
 document.getElementById('logtype').addEventListener('change', showLogs);
-// 点击直接多选：点文件/文件夹即选中、再点取消；双击或三点菜单打开
+// 多选开关：默认点击打开（文件预览/进文件夹）、不显示复选框；
+// 点「多选」后显示复选框、点击文件/文件夹为选择、再点取消，双击或三点菜单仍可打开
 document.getElementById('content').addEventListener('click', e => {
   if (e.target.closest('button,input,a')) return;
   const row = e.target.closest('[data-file],[data-folder]');
   if (!row) return;
+  if (!selectMode) {
+    if (row.dataset.file) preview(row.dataset.file);
+    else go(row.dataset.folder);
+    return;
+  }
   const box = row.querySelector('.sel,.selfolder');
   if (!box) return;
   box.checked = !box.checked;
   updateBatch();
 });
 document.getElementById('content').addEventListener('dblclick', e => {
+  if (!selectMode) return;  // 默认单击已打开，避免双击重复打开
   if (e.target.closest('button,input')) return;
   const row = e.target.closest('[data-file],[data-folder]');
   if (!row) return;
@@ -6446,7 +6470,7 @@ document.getElementById('content').addEventListener('contextmenu', e => {
   e.preventDefault();
   if (row.dataset.file) {
     const box = row.querySelector('.sel');
-    if (box && !box.checked) { box.checked = true; updateBatch(); }
+    if (selectMode && box && !box.checked) { box.checked = true; updateBatch(); }
     fileMenu(row.dataset.file);
   } else {
     folderMenu(row.dataset.folder, row.dataset.fname, +row.dataset.fcount);
@@ -6462,6 +6486,7 @@ document.addEventListener('keydown', e => {
   }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
     e.preventDefault();
+    if (!selectMode) setSelectMode(true);
     allSelBoxes().forEach(x => x.checked = true);
     updateBatch();
   } else if (e.key === 'F2') {
@@ -6493,7 +6518,7 @@ document.addEventListener('keydown', e => {
       refresh();
     })();
   } else if (e.key === 'Escape') {
-    clearSel();
+    if (selectMode) setSelectMode(false); else clearSel();
   }
 });
 if ('serviceWorker' in navigator)
