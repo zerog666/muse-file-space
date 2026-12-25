@@ -2161,7 +2161,7 @@ header{padding:16px 16px 12px;background:var(--header);border-bottom:1px solid v
 position:sticky;top:0;z-index:4;backdrop-filter:saturate(160%) blur(18px);-webkit-backdrop-filter:saturate(160%) blur(18px)}
 h1{font-size:19px;margin:0 0 12px;letter-spacing:.02em}
 /* 搜索框缩小，放在大小/时间筛选之后，整行居中 */
-#searchfilters{justify-content:center}
+#searchfilters{justify-content:center;margin-top:8px;margin-left:auto;margin-right:auto;width:fit-content;max-width:100%}
 #search{flex:0 1 300px;width:min(300px,72vw);padding:8px 14px;border:1px solid var(--line);border-radius:999px;
 font-size:14px;background:var(--card);color:var(--ink);box-shadow:var(--shadow);outline:none}
 #search:focus{border-color:var(--blue2)}
@@ -2181,6 +2181,10 @@ color:var(--ink);padding:6px 12px;cursor:pointer}
 button:hover{border-color:var(--blue2)}
 main{max-width:1020px;margin:0 auto;padding:16px 16px 120px}
 .toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0}
+/* 根目录/排序行与下方内容区同宽并居中成簇，不贴边 */
+main>.toolbar{justify-content:center}
+main>.toolbar>span:nth-child(2){display:none}
+#crumbs{white-space:nowrap}
 .toolbar select{border:1px solid var(--menu-line);border-radius:10px;padding:6px 8px;
 background:var(--menu);color:var(--menu-ink);box-shadow:0 2px 8px rgba(80,70,50,.08)}
 select option{background:var(--menu);color:var(--menu-ink)}
@@ -2193,7 +2197,7 @@ table{width:100%;border-collapse:separate;border-spacing:0;background:var(--card
 border-radius:16px;overflow:hidden;box-shadow:var(--shadow)}
 td,th{padding:11px 14px;border-bottom:1px solid var(--line);text-align:left;font-size:14px}
 tbody tr:hover{background:var(--soft)}
-.name{word-break:break-all}
+.name{overflow-wrap:anywhere}
 .mut{color:var(--mut);font-size:12px}
 .tile{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;
 border-radius:10px;color:#fff;font-size:11px;font-weight:700;vertical-align:middle;
@@ -2201,10 +2205,13 @@ margin-right:10px;flex:none}
 .tile.folder{background:linear-gradient(135deg,#fbbf24,#f59e0b);font-size:17px}
 progress{width:160px;vertical-align:middle;accent-color:var(--blue)}
 a{color:var(--blue);text-decoration:none;cursor:pointer}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:14px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:14px}
 .card{position:relative;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;
-padding-right:52px;word-break:break-all;font-size:14px;box-shadow:var(--shadow);
+font-size:14px;box-shadow:var(--shadow);overflow-wrap:break-word;
 transition:transform .15s ease,box-shadow .15s ease}
+.card .tile{display:flex;margin:0 0 8px}
+.card .name{display:block;padding-right:36px;overflow-wrap:break-word}
+.card .mut{overflow-wrap:normal;word-break:normal;line-height:1.5}
 .cardmenu{position:absolute;top:8px;right:8px;width:36px;height:36px;padding:0;
 border-radius:50%;font-size:18px;line-height:1;display:flex;align-items:center;justify-content:center}
 /* 批量重命名预览：旧名→新名，可上下移动排序，重名标红 */
@@ -2356,7 +2363,7 @@ main>.toolbar select{height:30px;padding:3px 6px}
 .filetable .name{font-size:14px;line-height:1.25}
 .tile{width:28px;height:28px;margin-right:8px}
 .grid{grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px}
-.card{padding:12px;padding-right:48px;overflow-wrap:anywhere}
+.card{padding:12px;overflow-wrap:break-word}
 #batch{max-width:94vw;flex-wrap:wrap;justify-content:center;border-radius:18px;bottom:calc(10px + env(safe-area-inset-bottom));padding:8px 12px}
 #queue{left:10px;bottom:calc(10px + env(safe-area-inset-bottom))}
 #toast{bottom:calc(76px + env(safe-area-inset-bottom))}
@@ -2375,7 +2382,7 @@ dialog{max-width:94vw;padding:16px}
 <button id="logsbtn" style="display:none">操作日志</button>
 <button id="accountbtn">账号设置</button>
 <button id="logoutbtn">退出登录</button></div>
-<div class="toolbar" id="searchfilters" style="margin:8px 0 0">
+<div class="toolbar" id="searchfilters">
 <label class="mut">大小 <select id="fsize"><option value="">不限</option>
 <option value="0-1048576">1 MB 以内</option><option value="1048576-104857600">1-100 MB</option>
 <option value="104857600-">100 MB 以上</option></select></label>
@@ -4962,8 +4969,8 @@ async function api(path, opts = {}) {
   }
   return r;
 }
-const fmt = n => n < 1024 ? n + ' B' : n < 1048576 ? (n/1024).toFixed(1) + ' KB'
-  : n < 1073741824 ? (n/1048576).toFixed(1) + ' MB' : (n/1073741824).toFixed(2) + ' GB';
+const fmt = n => n < 1024 ? n + '\u00a0B' : n < 1048576 ? (n/1024).toFixed(1) + '\u00a0KB'
+  : n < 1073741824 ? (n/1048576).toFixed(1) + '\u00a0MB' : (n/1073741824).toFixed(2) + '\u00a0GB';
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const when = t => t ? new Date(t * 1000).toLocaleString() : '-';
 
@@ -6585,8 +6592,8 @@ let pwd = sessionStorage.getItem('share_pwd_' + token) || '';
 let shareTicket = '';
 let info = null, curFolder = '';
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const fmt = n => n < 1024 ? n + ' B' : n < 1048576 ? (n/1024).toFixed(1) + ' KB'
-  : n < 1073741824 ? (n/1048576).toFixed(1) + ' MB' : (n/1073741824).toFixed(2) + ' GB';
+const fmt = n => n < 1024 ? n + '\u00a0B' : n < 1048576 ? (n/1024).toFixed(1) + '\u00a0KB'
+  : n < 1073741824 ? (n/1048576).toFixed(1) + '\u00a0MB' : (n/1073741824).toFixed(2) + '\u00a0GB';
 async function sapi(path, opts) {
   opts = opts || {};
   opts.headers = pwd ? {'X-Share-Password': pwd} : {};
