@@ -5001,7 +5001,7 @@ async function ensureLogin() {
     };
   });
 }
-let folder = '', view = 'list';
+let folder = '', view = 'list', userRoot = '';  // userRoot=子账号根目录，管理员为 ''
 let sort = localStorage.getItem('fs_sort') || 'name';
 sort = {time:'date_desc',time_asc:'date_asc',size:'size_desc',type:'type_asc'}[sort] || sort;
 let grid = localStorage.getItem('fs_grid') === '1';
@@ -5103,10 +5103,16 @@ async function refresh() {
     files = (await (await api('/api/' + view + '?sort=' + sort)).json()).files;
   }
   render(folders, files);
-  const c = await (await api('/api/capacity')).json();
-  document.getElementById('cap').style.display = '';
-  document.getElementById('cap').textContent =
-    `已用 ${fmt(c.used_bytes)} · ${c.file_count} 个文件`;
+  const cap = document.getElementById('cap');
+  const atRoot = view === 'list' && (folder === '' || folder === userRoot);
+  if (atRoot) {  // 已用容量/文件数只在根目录显示，进文件夹隐藏
+    const c = await (await api('/api/capacity')).json();
+    cap.style.display = '';
+    cap.textContent = `已用 ${fmt(c.used_bytes)} · ${c.file_count} 个文件`;
+  } else {
+    cap.style.display = 'none';
+    cap.textContent = '';
+  }
   updateBatch();
 }
 let menuFiles = {};
@@ -6300,6 +6306,7 @@ async function loadAccount() {
   const d = await (await api('/api/account')).json();
   isAdmin = !!d.is_admin;
   document.getElementById('logsbtn').style.display = isAdmin ? '' : 'none';
+  userRoot = d.root || '';
   if (!isAdmin && d.root && !folder) folder = d.root;
   return d;
 }
