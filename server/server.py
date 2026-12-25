@@ -1736,6 +1736,73 @@ class Handler(BaseHTTPRequestHandler):
             save_meta()
             return self.send_json({"status": "done", "file": public_rec(rec)})
 
+
+        if path == "/api/files/batch-rename" and method == "POST":
+            # 批量重命名：dry_run 只校验预览（重名标出），正式执行逐个报告。
+            # 先全批校验再统一落名，序号平移（如 001->002、002->003）不互相挡；
+            # 校验不过的逐个报告失败，其余照常改，不整批回滚。
+            body = self.read_json()
+            items = body.get("items") or []
+            dry = bool(body.get("dry_run"))
+            if not isinstance(items, list) or not items or len(items) > 1000:
+                return self.send_json({"error": "items 需为 1-1000 项"}, 400)
+            ids = [str(it.get("id", "")) for it in items
+                   if isinstance(it, dict)]
+            if len(ids) != len(items) or len(set(ids)) != len(ids):
+                return self.send_json({"error": "items 含重复或无效 id"}, 400)
+            batch_ids = set(ids)
+            targets = {}
+            for it in items:
+                rec = META["files"].get(str(it.get("id", "")))
+                if rec and not rec["trashed"]:
+                    key = (rec["folder"],
+                           os.path.basename(str(it.get("name", ""))).strip())
+                    targets.setdefault(key, []).append(rec["id"])
+            results, plan = [], []
+            for it in items:
+                fid = str(it.get("id", ""))
+                new_name = os.path.basename(str(it.get("name", ""))).strip()
+                rec = META["files"].get(fid)
+                old_name = rec["name"] if rec else ""
+                err = None
+                if not rec or not self.rec_ok(rec):
+                    err = "文件不存在或无权访问"
+                elif rec["trashed"]:
+                    err = "文件在回收站，不能重命名"
+                elif not self.rec_write_ok(rec):
+                    err = "该文件夹为只读共享，不能修改"
+                elif not new_name or new_name in (".", ".."):
+                    err = "新文件名为空"
+                elif len(targets.get((rec["folder"], new_name), [])) > 1:
+                    err = "预览内重名：%s" % new_name
+                else:
+                    # 与批外已有文件重名才算冲突；批内文件改走后腾出的名字可用
+                    for other in META["files"].values():
+                        if (not other["trashed"]
+                                and other["folder"] == rec["folder"]
+                                and other["name"] == new_name
+                                and other["id"] not in batch_ids):
+                            err = "同名文件已存在：%s" % new_name
+                            break
+                results.append({"id": fid, "old_name": old_name,
+                                "new_name": new_name, "ok": err is None,
+                                "error": err})
+                if err is None:
+                    plan.append((rec, new_name))
+            if not dry and plan:
+                now = int(time.time())
+                for rec, new_name in plan:
+                    rec["name"] = new_name
+                    rec["updated_at"] = now
+                self.log("批量重命名", "成功 %d，失败 %d"
+                         % (len(plan), len(results) - len(plan)))
+                save_meta()
+            return self.send_json({
+                "ok": all(r["ok"] for r in results), "dry_run": dry,
+                "succeeded": sum(1 for r in results if r["ok"]),
+                "failed": sum(1 for r in results if not r["ok"]),
+                "results": results})
+
         if path == "/api/zip" and method == "POST":
             body = self.read_json()
             ids = body.get("ids", [])
@@ -2119,9 +2186,20 @@ margin-right:10px;flex:none}
 progress{width:160px;vertical-align:middle;accent-color:var(--blue)}
 a{color:var(--blue);text-decoration:none;cursor:pointer}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:14px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;
-word-break:break-all;font-size:14px;box-shadow:var(--shadow);
+.card{position:relative;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;
+padding-right:52px;word-break:break-all;font-size:14px;box-shadow:var(--shadow);
 transition:transform .15s ease,box-shadow .15s ease}
+.cardmenu{position:absolute;top:8px;right:8px;width:36px;height:36px;padding:0;
+border-radius:50%;font-size:18px;line-height:1;display:flex;align-items:center;justify-content:center}
+/* 批量重命名预览：旧名→新名，可上下移动排序，重名标红 */
+.brrow{display:flex;align-items:center;gap:8px;padding:7px 8px;border-bottom:1px solid var(--menu-line);font-size:13px}
+.brrow .old{flex:1;min-width:0;overflow-wrap:anywhere;color:var(--menu-mut)}
+.brrow .new{flex:1;min-width:0;overflow-wrap:anywhere;font-weight:600}
+.brrow.dup{background:var(--danger-bg)}
+.brrow.dup .new{color:var(--danger)}
+.brrow button{flex:none;padding:3px 9px;border-radius:8px}
+.brrow[draggable="true"]{cursor:grab}
+#brconfirm:disabled{opacity:.45;cursor:not-allowed}
 .card:hover{transform:translateY(-3px);box-shadow:0 12px 28px rgba(31,58,104,.16)}
 #batch{position:fixed;left:50%;transform:translateX(-50%);bottom:20px;background:var(--menu);
 color:var(--menu-ink);border:1px solid var(--menu-line);border-radius:999px;padding:9px 18px;
@@ -2251,7 +2329,7 @@ main>.toolbar select{height:30px;padding:3px 6px}
 .filetable .name{font-size:14px;line-height:1.25}
 .tile{width:28px;height:28px;margin-right:8px}
 .grid{grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px}
-.card{padding:12px;overflow-wrap:anywhere}
+.card{padding:12px;padding-right:48px;overflow-wrap:anywhere}
 #batch{max-width:94vw;flex-wrap:wrap;justify-content:center;border-radius:18px;bottom:calc(10px + env(safe-area-inset-bottom));padding:8px 12px}
 #queue{left:10px;bottom:calc(10px + env(safe-area-inset-bottom))}
 #toast{bottom:calc(76px + env(safe-area-inset-bottom))}
@@ -2324,6 +2402,7 @@ dialog{max-width:94vw;padding:16px}
 <button onclick="batchMove()">移动</button>
 <button onclick="batchCopy()">复制</button>
 <button onclick="batchStar()">加星标</button>
+<button onclick="batchRenameDialog()">批量重命名</button>
 <button class="danger" onclick="batchTrash()">删除</button>
 <button onclick="clearSel()">取消</button></div>
 <dialog id="detail"></dialog>
@@ -2340,6 +2419,21 @@ dialog{max-width:94vw;padding:16px}
 <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:10px">
 <button id="treecancel">取消</button>
 <button id="treeok" style="background:var(--blue);color:#fff;border:0;border-radius:10px;padding:9px 18px;font-weight:600">确认</button>
+</div></dialog>
+
+<dialog id="brdlg" style="position:fixed;inset:0;margin:auto;height:fit-content;width:min(560px,94vw);max-height:88vh">
+<h3>批量重命名</h3>
+<p class="mut">新名 = 前缀 + 序号（按位数补零）+ 原扩展名。预览里用 ↑↓ 或拖动手动移动排序，序号随顺序重排；重名标红时不能确认。</p>
+<div style="display:flex;gap:10px;flex-wrap:wrap">
+<label style="flex:2;min-width:140px">前缀<input id="brprefix" placeholder="如 照片-"></label>
+<label style="flex:1;min-width:90px">起始序号<input id="brstart" type="number" min="0" step="1" value="1"></label>
+<label style="flex:1;min-width:90px">位数<input id="brdigits" type="number" min="1" max="10" step="1" value="3"></label>
+</div>
+<div id="brlist" style="overflow:auto;max-height:44vh;border:1px solid var(--menu-line);border-radius:12px;margin-top:12px;background:var(--menu-field)"></div>
+<p class="mut" id="brnote"></p>
+<div style="display:flex;gap:10px;justify-content:flex-end;margin-top:10px">
+<button id="brcancel">取消</button>
+<button id="brconfirm" style="background:var(--blue);color:#fff;border:0;border-radius:10px;padding:9px 18px;font-weight:600">确认重命名</button>
 </div></dialog>
 <dialog id="menu" style="position:fixed;inset:0;margin:auto;height:fit-content;width:min(360px,90vw)"></dialog>
 <dialog id="dl" style="position:fixed;inset:0;margin:auto;height:fit-content;width:min(420px,92vw)">
@@ -4901,8 +4995,8 @@ async function refresh() {
   updateBatch();
 }
 let menuFiles = {};
-function ops(f) { menuFiles[f.id] = f;
-  return `<button onclick="fileMenu('${f.id}')">⋮</button>`; }
+function ops(f, card) { menuFiles[f.id] = f;
+  return `<button${card ? ' class="cardmenu"' : ''} aria-label="文件菜单" onclick="fileMenu('${f.id}')">⋮</button>`; }
 function showMenu(title, items) {
   const dlg = document.getElementById('menu');
   dlg.innerHTML = `<h3>${esc(title)}</h3>` + items.map((it, i) =>
@@ -5091,12 +5185,11 @@ function render(folders, files) {
   }
   if (grid) {
     el.innerHTML = extra + '<div class="grid">'
-      + folders.map(f => `<div class="card" data-folder="${esc(f.path)}" data-fname="${esc(f.name)}" data-fcount="${f.file_count}"><span class="tile folder">📁</span><a onclick="go('${esc(f.path)}')">${esc(f.name)}</a>
-          <div class="mut">${f.file_count} 个文件 · ${fmt(f.size)}</div>
-          <button onclick="folderMenu('${esc(f.path)}','${esc(f.name)}',${f.file_count})">⋮</button></div>`).join('')
+      + folders.map(f => `<div class="card" data-folder="${esc(f.path)}" data-fname="${esc(f.name)}" data-fcount="${f.file_count}"><button class="cardmenu" aria-label="文件夹菜单" onclick="folderMenu('${esc(f.path)}','${esc(f.name)}',${f.file_count})">⋮</button><span class="tile folder">📁</span><a onclick="go('${esc(f.path)}')">${esc(f.name)}</a>
+          <div class="mut">${f.file_count} 个文件 · ${fmt(f.size)}</div></div>`).join('')
       + files.map(f => `<div class="card" data-file="${f.id}"><input type="checkbox" class="sel" value="${f.id}" onchange="updateBatch()">
           <div class="name">${tile(f.name)}${f.starred ? '★ ' : ''}${hi(f.name)}</div>
-          <div class="mut">${fmt(f.size)} · ${when(f.updated_at)}</div>${noteLine(f)}${ops(f)}</div>`).join('')
+          <div class="mut">${fmt(f.size)} · ${when(f.updated_at)}</div>${noteLine(f)}${ops(f, true)}</div>`).join('')
       + '</div>';
     return;
   }
@@ -5242,6 +5335,115 @@ async function renameF(id, old) {
   if (d.warning) alert(d.warning);
   refresh();
 }
+
+
+// 批量重命名基础版：前缀+起始序号+位数，保留扩展名；
+// 预览旧名→新名，↑↓/拖动手动移动排序后序号重排；
+// 重名（预览内或与已有文件）标红并禁止确认；执行逐个报告失败。
+let brItems = [], brTimer = null, brDrag = -1;
+function brNewName(f, i) {
+  const prefix = document.getElementById('brprefix').value;
+  const start = Math.max(0, parseInt(document.getElementById('brstart').value, 10) || 0);
+  const digits = Math.min(10, Math.max(1,
+    parseInt(document.getElementById('brdigits').value, 10) || 1));
+  const dot = f.name.lastIndexOf('.');
+  const ext = dot > 0 ? f.name.slice(dot) : '';
+  return prefix + String(start + i).padStart(digits, '0') + ext;
+}
+function brPlan() {
+  return brItems.map((f, i) => ({id: f.id, name: brNewName(f, i)}));
+}
+function brRender(dupIds) {
+  const plan = brPlan();
+  const seen = {}, localDup = new Set();
+  brItems.forEach((f, i) => {
+    const k = (f.folder || '') + '\n' + plan[i].name;
+    if (seen[k]) { localDup.add(f.id); localDup.add(seen[k]); }
+    else seen[k] = f.id;
+  });
+  const dup = new Set([...(dupIds || []), ...localDup]);
+  document.getElementById('brlist').innerHTML = brItems.map((f, i) =>
+    `<div class="brrow${dup.has(f.id) ? ' dup' : ''}" draggable="true" data-i="${i}">
+      <span class="old">${esc(f.name)}</span><span>→</span>
+      <span class="new">${esc(plan[i].name)}${dup.has(f.id) ? '（重名）' : ''}</span>
+      <button onclick="brMove(${i},-1)" ${i === 0 ? 'disabled' : ''} title="上移">↑</button>
+      <button onclick="brMove(${i},1)" ${i === brItems.length - 1 ? 'disabled' : ''} title="下移">↓</button>
+    </div>`).join('');
+  document.querySelectorAll('#brlist .brrow').forEach(row => {
+    row.addEventListener('dragstart', () => { brDrag = +row.dataset.i; });
+    row.addEventListener('dragover', e => e.preventDefault());
+    row.addEventListener('drop', e => {
+      e.preventDefault();
+      const to = +row.dataset.i;
+      if (brDrag < 0 || brDrag === to) return;
+      const [it] = brItems.splice(brDrag, 1);
+      brItems.splice(to, 0, it); brDrag = -1; brCheck();
+    });
+  });
+  const bad = dup.size > 0;
+  document.getElementById('brconfirm').disabled = bad || !brItems.length;
+  document.getElementById('brnote').textContent = bad
+    ? '有重名（标红），改前缀/起始序号/位数或调整排序后再确认。'
+    : `共 ${brItems.length} 个，确认后逐个改名，失败会逐个报告。`;
+  return bad;
+}
+async function brCheck() {
+  if (brRender()) return;  // 预览内重名先标红，不必问服务端
+  clearTimeout(brTimer);
+  brTimer = setTimeout(async () => {
+    try {
+      const d = await (await api('/api/files/batch-rename', {method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({dry_run: true, items: brPlan()})})).json();
+      const bad = d.results.filter(r => !r.ok);
+      if (bad.length) {
+        brRender(bad.map(r => r.id));
+        document.getElementById('brnote').textContent =
+          '不能确认：' + bad.map(r => `${r.old_name}（${r.error}）`).join('；');
+      }
+    } catch (e) {
+      document.getElementById('brconfirm').disabled = true;
+      document.getElementById('brnote').textContent = '重名校验失败：' + e.message;
+    }
+  }, 250);
+}
+function brMove(i, dir) {
+  const j = i + dir;
+  if (j < 0 || j >= brItems.length) return;
+  [brItems[i], brItems[j]] = [brItems[j], brItems[i]];
+  brCheck();
+}
+function batchRenameDialog() {
+  const ids = selected();
+  if (!ids.length) return;
+  if (view === 'trash') { alert('回收站里的文件不能批量重命名'); return; }
+  brItems = ids.map(id => lastFiles.find(f => f.id === id)).filter(Boolean);
+  if (!brItems.length) return;
+  document.getElementById('brdlg').showModal();
+  brCheck();
+}
+['brprefix', 'brstart', 'brdigits'].forEach(id =>
+  document.getElementById(id).addEventListener('input', brCheck));
+document.getElementById('brcancel').onclick = () =>
+  document.getElementById('brdlg').close();
+document.getElementById('brconfirm').onclick = async () => {
+  const btn = document.getElementById('brconfirm');
+  btn.disabled = true;
+  try {
+    const d = await (await api('/api/files/batch-rename', {method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({items: brPlan()})})).json();
+    document.getElementById('brdlg').close();
+    const fails = d.results.filter(r => !r.ok);
+    alert(`批量重命名完成：成功 ${d.succeeded} 个，失败 ${d.failed} 个`
+      + (fails.length ? '\n失败明细：\n' + fails.map(r =>
+          `${r.old_name} → ${r.new_name}：${r.error}`).join('\n') : ''));
+    clearSel(); refresh();
+  } catch (e) {
+    document.getElementById('brnote').textContent = '执行失败：' + e.message;
+    btn.disabled = false;
+  }
+};
 
 // 树形目录选择器：居中弹窗选目标文件夹，不再手动输入路径
 function pickFolderTree(title, exclude) {
