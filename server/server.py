@@ -2,8 +2,8 @@
 """Muse 文件系统 · 独立参考实现（Python 3 标准库，零依赖）。
 
 一套私人文件系统：搜索、我的文件/最近使用/已加星标/回收站/存储空间、
-排序、列表/网格、文件夹文件数、顶部新建（上传文件/整个文件夹/新建文件夹/
-新建文本）、拖拽/点击/粘贴上传、分片断点续传、去重自动跳过、预览、下载、
+排序、列表/网格、文件夹文件数、顶部「+ 新建」下拉（上传文件/上传整个文件夹/
+新建文件夹/新建文本文件，谷歌云盘式合并一个按钮）、拖拽/点击/粘贴上传、分片断点续传、去重自动跳过、预览、下载、
 多文件/文件夹 ZIP 打包下载（下载进度弹窗可暂停/继续/取消）、重命名、移动/复制、星标、批量操作、完整性检查、
 外链分享（随机 token 链接，可设有效期、提取密码与下载次数限制，带二维码，可撤销，打开免登录），
 视频/音频在线播放（Range 拖进度）、预览加载进度/取消/重试、压缩包在线预览与解压、右键菜单与快捷键、
@@ -2160,6 +2160,19 @@ border:1px solid var(--menu-line);border-radius:14px;box-shadow:var(--menu-shado
 color:var(--menu-ink);padding:10px 12px;font-size:14px;box-shadow:none}
 #settingsmenu button:hover{background:var(--menu-hover)}
 #settingsmenu #logoutbtn{color:var(--danger)}
+/* 「+ 新建」下拉（谷歌云盘式）：上传文件/上传整个文件夹/新建文件夹/新建文本文件合并一个按钮，
+   菜单 fixed 定位避开导航行横滑裁剪 */
+.newwrap{position:relative;flex:0 0 auto}
+#newbtn{font-size:15px;padding:8px 20px;border-radius:999px}
+#newbtn .plus{font-size:19px;line-height:1;font-weight:400;vertical-align:-2px;margin-right:2px}
+#newmenu{position:fixed;z-index:30;min-width:228px;display:none;background:var(--menu);color:var(--menu-ink);
+border:1px solid var(--menu-line);border-radius:16px;box-shadow:var(--menu-shadow);padding:6px}
+#newmenu.open{display:block}
+#newmenu button{display:flex;align-items:center;gap:11px;width:100%;text-align:left;border:0;border-radius:10px;
+background:transparent;color:var(--menu-ink);padding:11px 12px;font-size:14.5px;box-shadow:none;white-space:nowrap}
+#newmenu button:hover{background:var(--menu-hover)}
+#newmenu .nic{flex:none;width:22px;text-align:center;font-size:16px}
+#newmenu .nsep{height:1px;background:var(--menu-line);opacity:.55;margin:5px 10px}
 .toprow h1{margin:0;flex:none}
 .toprow button{border-radius:999px;padding:7px 14px;font-size:14px;background:var(--menu);border:1px solid var(--menu-line);color:var(--menu-ink);box-shadow:0 2px 8px rgba(80,70,50,.08)}
 .toprow button:hover{background:var(--menu-hover)}
@@ -2417,12 +2430,14 @@ dialog{max-width:94vw;padding:16px}
 <button data-view="trash">回收站</button>
 <button data-view="storage">存储空间</button>
 <button data-view="transfers">传输</button>
-<span class="acts">
-<button class="act primary" onclick="pickFiles()">上传文件</button>
-<button class="act" onclick="pickFolder()">上传整个文件夹</button>
-<button class="act" onclick="newFolder()">新建文件夹</button>
-<button class="act" onclick="newText()">新建文本文件</button>
-</span>
+<span class="acts"><span class="newwrap"><button id="newbtn" class="act primary" aria-haspopup="menu" aria-expanded="false"><span class="plus">+</span> 新建 ▾</button>
+<span id="newmenu" role="menu">
+<button role="menuitem" onclick="pickFiles()"><span class="nic">⬆</span>上传文件</button>
+<button role="menuitem" onclick="pickFolder()"><span class="nic">📂</span>上传整个文件夹</button>
+<div class="nsep"></div>
+<button role="menuitem" onclick="newFolder()"><span class="nic">📁</span>新建文件夹</button>
+<button role="menuitem" onclick="newText()"><span class="nic">📄</span>新建文本文件</button>
+</span></span></span>
 </nav>
 </header>
 <main>
@@ -5262,7 +5277,7 @@ function render(folders, files) {
     ? '<div class="toolbar"><button class="danger" onclick="purgeOld()">清理超过 30 天的</button>'
       + '<button class="danger" onclick="emptyTrash()">清空回收站</button></div>' : '';
   if (!folders.length && !files.length) {
-    el.innerHTML = extra + '<div class="empty"><span class="badge2">☁</span><br>这里是空的<br><span class="mut">点顶部「上传文件」，上传在后台进行</span></div>';
+    el.innerHTML = extra + '<div class="empty"><span class="badge2">☁</span><br>这里是空的<br><span class="mut">点顶部「+ 新建」→「上传文件」，上传在后台进行</span></div>';
     return;
   }
   if (grid) {
@@ -6239,8 +6254,25 @@ settingsBtn.onclick = e => {
   settingsMenu.classList.add('open'); settingsBtn.setAttribute('aria-expanded','true');
 };
 settingsMenu.addEventListener('click', closeSettings);
-document.addEventListener('click', e => { if (!settingsMenu.contains(e.target)) closeSettings(); });
-document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSettings(); });
+// 「+ 新建」下拉开关：点按钮展开/收起，点菜单项、点外部或 Esc 收起
+const newBtn = document.getElementById('newbtn');
+const newMenu = document.getElementById('newmenu');
+function closeNew(){ newMenu.classList.remove('open'); newBtn.setAttribute('aria-expanded','false'); }
+newBtn.onclick = e => {
+  e.stopPropagation();
+  if (newMenu.classList.contains('open')) { closeNew(); return; }
+  closeSettings();
+  const r = newBtn.getBoundingClientRect();
+  newMenu.style.top = (r.bottom + 6) + 'px';
+  newMenu.style.left = Math.max(8, Math.min(r.left, innerWidth - 244)) + 'px';
+  newMenu.classList.add('open'); newBtn.setAttribute('aria-expanded','true');
+};
+newMenu.addEventListener('click', closeNew);
+document.addEventListener('click', e => {
+  if (!settingsMenu.contains(e.target)) closeSettings();
+  if (!newMenu.contains(e.target)) closeNew();
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeSettings(); closeNew(); } });
 document.getElementById('logoutbtn').onclick = logout;
 document.getElementById('acclogout').onclick = logout;
 let isAdmin = false;
