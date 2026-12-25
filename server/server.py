@@ -2151,6 +2151,15 @@ UI_HTML = r"""<!DOCTYPE html>
 .toprow{display:flex;align-items:center;justify-content:safe center;gap:8px;margin-bottom:8px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
 .toprow::-webkit-scrollbar{display:none}
 .toprow button{flex:0 0 auto;white-space:nowrap}
+/* 设置下拉：分享管理/操作日志/账号设置/退出登录合并一个按钮（fixed 定位避开顶行横滑裁剪） */
+.settingswrap{position:relative;flex:0 0 auto}
+#settingsmenu{position:fixed;z-index:30;min-width:186px;display:none;background:var(--menu);color:var(--menu-ink);
+border:1px solid var(--menu-line);border-radius:14px;box-shadow:var(--menu-shadow);padding:6px}
+#settingsmenu.open{display:block}
+#settingsmenu button{display:block;width:100%;text-align:left;border:0;border-radius:9px;background:transparent;
+color:var(--menu-ink);padding:10px 12px;font-size:14px;box-shadow:none}
+#settingsmenu button:hover{background:var(--menu-hover)}
+#settingsmenu #logoutbtn{color:var(--danger)}
 .toprow h1{margin:0;flex:none}
 .toprow button{border-radius:999px;padding:7px 14px;font-size:14px;background:var(--menu);border:1px solid var(--menu-line);color:var(--menu-ink);box-shadow:0 2px 8px rgba(80,70,50,.08)}
 .toprow button:hover{background:var(--menu-hover)}
@@ -2337,10 +2346,9 @@ header{position:static;padding:8px 10px 6px}
 .toprow button{flex:0 0 auto;min-width:0;height:28px;padding:0 10px;font-size:0;white-space:nowrap}
 .toprow button::after{font-size:12px}
 #themebtn::after{content:"日夜"}
-#sharesbtn::after{content:"分享"}
-#logsbtn::after{content:"日志"}
-#accountbtn::after{content:"账号"}
-#logoutbtn::after{content:"退出"}
+#settingsbtn::after{content:"设置"}
+#settingsmenu button{font-size:14px;height:auto;padding:10px 12px}
+#settingsmenu button::after{content:none}
 #search{flex:1 1 150px;width:auto;max-width:300px;height:34px;padding:6px 12px;font-size:13px}
 #searchfilters{flex-wrap:nowrap;justify-content:center;overflow:visible;margin:0!important;gap:5px;scrollbar-width:none}
 #searchfilters::-webkit-scrollbar,nav::-webkit-scrollbar,#filters::-webkit-scrollbar,#ttabs::-webkit-scrollbar{display:none}
@@ -2395,10 +2403,13 @@ dialog{max-width:94vw;padding:16px}
 <input id="search" placeholder="搜索文件名/拼音/备注/标签">
 </div>
 <button id="themebtn" title="日夜模式切换">🌙 深色</button>
-<button id="sharesbtn">分享管理</button>
-<button id="logsbtn" style="display:none">操作日志</button>
-<button id="accountbtn">账号设置</button>
-<button id="logoutbtn">退出登录</button></div>
+<span class="settingswrap"><button id="settingsbtn" aria-haspopup="menu" aria-expanded="false">⚙ 设置 ▾</button>
+<span id="settingsmenu" role="menu">
+<button id="sharesbtn" role="menuitem">分享管理</button>
+<button id="logsbtn" role="menuitem" style="display:none">操作日志</button>
+<button id="accountbtn" role="menuitem">账号设置</button>
+<button id="logoutbtn" role="menuitem">退出登录</button>
+</span></span></div>
 <nav id="nav">
 <button data-view="list" class="on">我的文件</button>
 <button data-view="recent">最近使用</button>
@@ -6215,6 +6226,21 @@ async function logout() {
   document.getElementById('loginerr').textContent = '';
   ensureLogin().then(refresh);  // 回到登录页面，重新输入用户名密码
 }
+// 设置下拉开关：点按钮展开/收起，点菜单项、点外部或 Esc 收起
+const settingsBtn = document.getElementById('settingsbtn');
+const settingsMenu = document.getElementById('settingsmenu');
+function closeSettings(){ settingsMenu.classList.remove('open'); settingsBtn.setAttribute('aria-expanded','false'); }
+settingsBtn.onclick = e => {
+  e.stopPropagation();
+  if (settingsMenu.classList.contains('open')) { closeSettings(); return; }
+  const r = settingsBtn.getBoundingClientRect();
+  settingsMenu.style.top = (r.bottom + 6) + 'px';
+  settingsMenu.style.right = Math.max(8, innerWidth - r.right) + 'px';
+  settingsMenu.classList.add('open'); settingsBtn.setAttribute('aria-expanded','true');
+};
+settingsMenu.addEventListener('click', closeSettings);
+document.addEventListener('click', e => { if (!settingsMenu.contains(e.target)) closeSettings(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSettings(); });
 document.getElementById('logoutbtn').onclick = logout;
 document.getElementById('acclogout').onclick = logout;
 let isAdmin = false;
