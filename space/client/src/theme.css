@@ -1,0 +1,120 @@
+@import "tailwindcss";
+@import "tailwindcss-safe-area";
+
+@theme {
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 14px;
+  --text-sm--line-height: 20px;
+  --text-base: 16px;
+  --text-base--line-height: 24px;
+  --text-lg: 18px;
+  --text-lg--line-height: 28px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 32px;
+  --text-3xl: 30px;
+  --text-3xl--line-height: 36px;
+}
+
+:root {
+  color-scheme: light dark;
+  --bg: #f8fafd;
+  --surface: #ffffff;
+  --surface-alt: #eef2f7;
+  --text: #1f1f1f;
+  --dim: #5f6368;
+  --border: #e1e6ee;
+  --accent: #0b57d0;
+  --on-accent: #ffffff;
+  --accent-soft: #d3e3fd;
+  --fab: #c2e7ff;
+  --on-fab: #001d35;
+  --amber: #e8710a;
+  --on-amber: #ffffff;
+  --ok: #15803d;
+  --danger: #b3261e;
+  --brick: #b5503c;
+  /* 批量操作栏：日间暖米灰，与页面底色柔和拉开对比、不突兀 */
+  --batch-bg: #ece3d2;
+  --batch-text: #3d362a;
+  --batch-btn: #f8f3e8;
+  --batch-border: #d9cbb2;
+  /* 连体分段控件：选中浅底深图标、未选深底浅图标（夜间对应反色） */
+  --seg-bg: #4a4f55;
+  --seg-text: #f1f3f4;
+  --seg-on: #e9eef6;
+  --seg-on-text: #1f1f1f;
+  --radius: 16px;
+  --space-surface: var(--surface);
+  --space-surface-alt: var(--surface-alt);
+  --space-muted: var(--dim);
+  --space-border: var(--border);
+  --space-accent: var(--accent);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #131314;
+    --surface: #1e1f20;
+    --surface-alt: #2a2c2e;
+    --text: #e3e3e3;
+    --dim: #9aa0a6;
+    --border: #333537;
+    --accent: #a8c7fa;
+    --on-accent: #062e6f;
+    --accent-soft: #004a77;
+    --fab: #004a77;
+    --on-fab: #c2e7ff;
+    --amber: #f9ab78;
+    --on-amber: #4a2400;
+    --ok: #4ade80;
+    --danger: #f2b8b5;
+    --brick: #e08a76;
+    /* 批量操作栏：夜间深蓝灰，比页面底色略亮一档、柔和可辨 */
+    --batch-bg: #2c3850;
+    --batch-text: #e7edf7;
+    --batch-btn: #3a4a68;
+    --batch-border: #4a5d82;
+    --seg-bg: #2e3135;
+    --seg-text: #c4c7c5;
+    --seg-on: #dbe4f5;
+    --seg-on-text: #1a1c1e;
+  }
+}
+
+body {
+  font-family: "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+}
+
+.font-display {
+  font-family: "Songti SC", "STSong", "SimSun", serif;
+}
+
+.font-mono-num {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+@layer base {
+  button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
+    min-height: 2.25rem;
+  }
+}
+
+/* 顶部下拉菜单淡入上滑、勾选圈缩放（轻动效，尊重减动效设置） */
+@keyframes menu-pop {
+  from { opacity: 0; transform: translateY(-4px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes check-pop {
+  0% { transform: scale(0.6); }
+  60% { transform: scale(1.15); }
+  100% { transform: scale(1); }
+}
+.menu-pop { animation: menu-pop 140ms ease-out; transform-origin: top left; }
+.check-pop { animation: check-pop 180ms ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .menu-pop, .check-pop { animation: none; }
+}

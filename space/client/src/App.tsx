@@ -1,0 +1,5757 @@
+// 文件系统空间：主人上传文件，助手能列、读、下载。
+// Google Drive 式布局；8 MiB 分片、界面单文件上限 2 GB；
+// 上传队列 2 路并发、失败退避重试、去重自动跳过；回收站/复制/完整性。
+// 文件夹打包 ZIP 保留目录结构（含空文件夹），超 512 MB 提示分子文件夹打包；
+// 下载走居中进度弹窗，可暂停/继续/取消；三点菜单桌面锚定下拉、移动底部抽屉，
+// 点外/Esc 可关；顶部搜索 + 一行四下拉（我的文件/类型/授权/更多）。
+// 第二批：文件备注（详情编辑、列表/网格显示、搜索文件名/备注并高亮）；
+// 文本预览可在线编辑保存（冲突/只读禁用并明示原因、编码识别、非 UTF-8
+// 保存转 UTF-8 先提示）；预览加载显示进度、可取消、可重试，文本逐页、
+// 图片/PDF 逐分片加载，大文件不一次性塞进内存卡死页面。
+// 第三批：复制与移动一致先弹树形文件夹选择器选目标（含根目录，没有文件夹
+// 也要确认），取消不复制；单文件/批量/文件夹复制都走 copyItems 逐项报告，
+// 同名不覆盖、复制回原位置加「副本」。错误码：编辑冲突 409、只读/无权限
+// 403。手机批量栏与上传队列面板底边抬到离视口底 88px 预留底部导航，
+// 桌面保持原偏移。多选栏改底部两行圆角大胶囊（约 94% 屏宽、暖米灰大圆角、
+// 无分隔线：关闭/已选/总大小/取消全选蓝色链接/打包与下载并列，多选或含
+// 文件夹时两者并列、单文件只显示下载；复制/移动/星标/完整性/删除，删除
+// 克制砖红在最右），非模态可继续勾选，混选只读时写操作禁用且原因常显。
+// 第四批（参考谷歌云端硬盘 App）：顶部入口全改下拉菜单（类型含文件夹/
+// 图片/音乐/视频/文档/压缩包/其他并带计数、授权显示生效值仅主人可改、
+// 更多收纳新建/打包/全选，存储只在我的文件下拉），排序行左侧「名称 ↑」开两段式排序菜单（字段
+// +升降方向、文件夹置顶明示），右侧连体胶囊分段切换列表/网格；长按约
+// 500ms 文件/文件夹进入多选（顶部变已选状态栏、圆形勾选圈、整行/整卡
+// 高亮，之后点按逐个加选，右键同样进入，滚动/三点不冲突）；网格卡片
+// 图标+名称两行+三点在上、预览区在下（小图片真缩略图、文件夹大图标）。
+// 第五批：入口行（我的文件/最近/星标/回收站/存储）合并进「我的文件」
+// 下拉，顶部只一行四下拉（我的文件/类型/授权/更多，手机等宽不横滑、
+// 桌面同行）；多选底部胶囊第一段信息与打包/下载分开（窄屏打包/下载
+// 另起一行等宽），权限行居中，第二行五操作等宽，避免挤压重叠。
+// 第六批：「更多」下拉去掉存储（只在「我的文件」下拉）；多选栏再压缩
+// 成一行胶囊：关闭/已选项数与总大小/权限短标/取消全选/打包/下载/复制/
+// 移动/星标/完整性/删除全部同行，窄屏整行横向滑动、图标加小字，不重叠。
+// 第七批：图标（网格）模式手机/桌面一律一行三列，窄屏卡片收紧（标题小
+// 图标隐藏、预览区变矮、字号缩小，长文件名仍两行省略）；下载/打包下载/
+// 删除进回收站点击先弹确认（显示项数与总大小，取消不执行，彻底删除确认
+// 保持）；完整性从多选栏去掉，只留单文件/单文件夹三点菜单入口。
+// 第八批：多选底部栏只保留后面的操作（复制/移动/星标/删除，回收站为
+// 恢复/彻底删除），等宽一行完整可见、不横滑；前面的关闭/项数容量/权限
+// 短标/取消全选/打包/下载全部去掉（下载/删除在顶部已选栏，点按先确认）。
+// 列表底部那段警告文字去掉，改为固定底部状态栏：多选时显示已选数、
+// 总容量与权限短标，未多选时显示当前列表文件夹/文件数、合计与已用空间；
+// 状态栏在最底，批量栏/新建/上传队列抬到它上方。
+// 第九批：底部状态栏与多选子菜单合并为一个底部合并栏、两行压缩显示
+// （第一行状态、第二行复制/移动/星标/删除或回收站恢复/彻底删除；
+// 未多选收起为一行状态），多选总高约 72、未多选 32，新建/上传队列/
+// 提示坐在合并栏上方，手机仍避底部导航。
+// 第十批：底部状态栏整条去掉（未多选不显示；多选底部只留操作一行
+// 复制/移动/星标/删除或恢复/彻底删除，已选数量在顶部已选栏、容量在
+// 下载/删除确认里）；悬浮新建改圆形「+」按钮（只显 + 号，标签保留
+// 新建），右下避底部导航，上传队列/提示随之收紧偏移；单文件/文件夹
+// 三点菜单抽屉右上角加 ❌ 关闭（底部取消保留），其余弹窗（新建/移动
+// 复制/权限/重命名/文本文件/确认/完整性/下载进度）一并补右上角 ❌
+// （下载的 ❌ 即取消下载，打包阶段禁用；预览原本已有）。
+// 第十二批：新建弹窗复原原样四项（上传文件/上传整个文件夹/新建文件夹/
+// 新建文本文件，上传到当前文件夹；上一批「先选目标文件夹」树形单选撤销）。
+// 真 bug 是手机文件管理器里选不了文件夹、只能选文件：文件夹 input 的
+// webkitdirectory+directory 改为挂载时用 ref setAttribute+属性双写（点按前
+// 就位，不靠 React 非标准属性渲染）；支持 showDirectoryPicker 的浏览器
+// （桌面 Chromium）改走它递归读目录（含空文件夹）；手机/不支持时明示
+// 文件管理器限制并引导多选文件或桌面端上传，选回的文件若无相对路径
+// （说明选择器只给了文件）明示未保留目录结构、按多选文件上传，不假装。
+// 文件/文件夹选择 input 铺满整个按钮、点按直达 input 本身（不再靠
+// label 转发触发，手机 webview 里 sr-only 隐藏 input 常调不起选择器）。
+// 第十三批：主人反馈点「上传整个文件夹」没反应。根源是手机 webview
+// 拦截/不支持目录选择时选择器根本不弹，而超时/拦截提示渲染在弹窗
+// 后面的主区域、toast 与弹窗同层被盖住，看起来就是没反应。改法：
+// 点按立刻在弹窗内显示「正在打开…」状态（即时反馈）；手机一律走
+// 最兼容的 input[webkitdirectory] 直达点按，showDirectoryPicker 只在
+// 桌面且确切为函数时用，抛错/瞬间中止回退到兼容 input 并说明原因；
+// 取消、超时、只读、异常全部在弹窗内给出原因与替代（多选文件），
+// toast 层级抬到弹窗之上，绝不静默。
+// 第十五批：网格卡片三点钉在卡片右上角（绝对定位，不随名称长短漂移，
+// 列表行保持右侧）；多选栏加「重命名」批量重命名基础版：前缀+起始序号
+// +序号位数、文件保留扩展名、文件夹整名替换，预览旧名→新名可上移/下移
+// 与桌面拖拽手动排序（序号按排序后顺序重排），重名/非法名标红禁确认；
+// 服务端 batchRenameItems 两阶段落名（先临时名再新名，重排编号不互撞）、
+// 不覆盖同名、失败逐项报告，只读项入口禁用并明示。
+// 第十四批：主人反馈电脑版选完目录不上传。桌面原走 showDirectoryPicker，
+// 沙箱 iframe 里它的句柄常读不了文件（选完入不了队）；改桌面/手机统一走
+// 最兼容的 input[webkitdirectory] 直达点按（与上传文件同路），
+// showDirectoryPicker 只在 input 不支持选文件夹时兜底。入队链路逐项隔离
+// 失败（一个子目录建失败不再整批中止）、按目标文件夹分组入队、选完立刻
+// 关弹窗开队列面板；去重键带目标文件夹（不同子目录同名同大小不再误跳），
+// 传完释放去重键可再次上传。新建弹窗去掉全部说明备注，只留四项按钮，
+// 取消/失败只给简短 toast。
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  SafeAreaTopScrim,
+  bytesToBase64,
+  setFailureNoticeText,
+  useSpaceViewer,
+} from "@hatch/space-sdk/client";
+import { PdfViewer } from "@hatch/space-sdk/pdf";
+import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
+import type { Actions } from "../../server/src/actions";
+import { api, type ApiResponse } from "./api";
+import { buildZip } from "./zip";
+
+const FIELDS = actionFields<typeof Actions>();
+
+setFailureNoticeText((_error, message) => `操作失败：${message}`);
+
+type FileItem = ApiResponse<typeof api, "listFolder">["files"][number];
+type FolderItem = ApiResponse<typeof api, "listFolder">["folders"][number];
+
+// 文件夹树形展开（移动/复制选择器共用）：父级在前、子级缩进；
+// 父级不可见（单独开放的子文件夹）时按顶层显示。
+function folderTreeRows(folders: FolderItem[]): { folder: FolderItem; depth: number }[] {
+  const byId = new Map(folders.map((f) => [f.id, f]));
+  const childrenOf = new Map<number | null, FolderItem[]>();
+  for (const f of folders) {
+    const parentKey = f.parentId !== null && byId.has(f.parentId) ? f.parentId : null;
+    const list = childrenOf.get(parentKey) ?? [];
+    list.push(f);
+    childrenOf.set(parentKey, list);
+  }
+  const rows: { folder: FolderItem; depth: number }[] = [];
+  const walk = (parentKey: number | null, depth: number) => {
+    const children = [...(childrenOf.get(parentKey) ?? [])].sort((a, b) =>
+      a.name.localeCompare(b.name, "zh-Hans-CN", { numeric: true }),
+    );
+    for (const child of children) {
+      rows.push({ folder: child, depth });
+      walk(child.id, depth + 1);
+    }
+  };
+  walk(null, 0);
+  return rows;
+}
+
+// 选整个文件夹的三条路：
+// 1) showDirectoryPicker（桌面 Chromium）：真选文件夹、递归读目录结构；
+// 2) input 的 webkitdirectory（桌面 Firefox/Safari 等）：选择器给相对路径；
+// 3) 手机文件管理器/webview 常忽略 webkitdirectory、只能选文件——属性
+//    存在不等于能选，界面要明示限制并引导多选文件或桌面端上传，
+//    选回无相对路径时也要明示未保留目录结构，不能假装选了文件夹。
+const SUPPORTS_DIRECTORY_PICKER =
+  typeof document !== "undefined" && "webkitdirectory" in document.createElement("input");
+// 桌面/手机统一优先 input[webkitdirectory] 直达点按（与上传文件同路、
+// 最兼容）；showDirectoryPicker 在沙箱 iframe 里句柄常读不了文件，
+// 选完目录入不了队，只在 input 不支持选文件夹时兜底。
+const HAS_SHOW_DIRECTORY_PICKER =
+  typeof window !== "undefined" &&
+  typeof (window as Window & { showDirectoryPicker?: unknown }).showDirectoryPicker ===
+    "function";
+
+// showDirectoryPicker 的最小类型（DOM lib 未收录该 API）
+interface DirHandleLike {
+  kind: "directory";
+  name: string;
+  values(): AsyncIterable<DirHandleLike | FileHandleLike>;
+}
+interface FileHandleLike {
+  kind: "file";
+  name: string;
+  getFile(): Promise<File>;
+}
+
+const CHUNK_SIZE = 8 * 1024 * 1024;
+const MAX_FILE_SIZE = 2 * 1024 * 1024 * 1024;
+// 打包 ZIP 在浏览器内存里组装，单次上限 512 MB，超了提示分子文件夹打包。
+const ZIP_MAX_BYTES = 512 * 1024 * 1024;
+const RETRY_DELAYS = [2000, 5000, 10000];
+// 在线编辑上限（与服务端 saveTextFile 一致）：超了禁用编辑并明示原因
+const EDIT_MAX_BYTES = 2 * 1024 * 1024;
+const EDIT_MAX_CHARS = 1_000_000;
+const NOTE_MAX_CHARS = 500;
+
+function formatSize(bytes: number): string {
+  if (bytes === 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  const i = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
+  const value = bytes / 1024 ** i;
+  return `${value >= 100 || i === 0 ? value.toFixed(0) : value.toFixed(1)} ${units[i]}`;
+}
+
+function formatDate(iso: string): string {
+  const d = new Date(iso);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+async function sha256Hex(bytes: Uint8Array): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", bytes as BufferSource);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function base64ToBytes(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+
+const TEXT_EXTS = new Set([
+  "txt", "md", "markdown", "log", "json", "csv", "tsv", "xml", "html", "htm",
+  "css", "js", "ts", "tsx", "jsx", "py", "java", "c", "h", "cpp", "go", "rs",
+  "sh", "yml", "yaml", "toml", "ini", "conf", "srt", "ass", "lrc",
+]);
+const IMAGE_EXTS = new Set(["jpg", "jpeg", "png", "gif", "webp", "bmp", "svg", "avif"]);
+
+function previewKind(file: FileItem): "text" | "image" | "pdf" | "other" {
+  if (file.ext === "pdf" || file.mime === "application/pdf") return "pdf";
+  if (IMAGE_EXTS.has(file.ext) || file.mime.startsWith("image/")) return "image";
+  if (TEXT_EXTS.has(file.ext) || file.mime.startsWith("text/")) return "text";
+  return "other";
+}
+
+function fileKindLabel(file: FileItem): string {
+  if (file.status === "uploading") return "未传完";
+  const kind = previewKind(file);
+  if (kind === "image") return "图片";
+  if (kind === "pdf") return "PDF";
+  if (kind === "text") return "文本";
+  return file.ext ? file.ext.toUpperCase() : "文件";
+}
+
+// ---------- 小图标（内联 SVG，currentColor） ----------
+function Icon({ d, size = 20, className }: { d: string; size?: number; className?: string }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      aria-hidden="true"
+      className={className}
+    >
+      <path d={d} />
+    </svg>
+  );
+}
+const PATHS = {
+  folder: "M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-2z",
+  file: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z",
+  image: "M21 19V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z",
+  search: "M15.5 14h-.79l-.28-.27a6.5 6.5 0 1 0-.7.7l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0A4.5 4.5 0 1 1 14 9.5 4.5 4.5 0 0 1 9.5 14z",
+  trash: "M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z",
+  storage: "M2 20h20v-4H2v4zm2-3h2v2H4v-2zM2 4v4h20V4H2zm4 3H4V5h2v2zm-4 5h20v-4H2v4zm2-3h2v2H4v-2z",
+  dots: "M12 8a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0 2a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm0 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4z",
+  download: "M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z",
+  upload: "M9 16h6v-6h4l-7-7-7 7h4v6zm-4 2h14v2H5v-2z",
+  close: "M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z",
+  check: "M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z",
+  copy: "M16 1H4a2 2 0 0 0-2 2v14h2V3h12V1zm3 4H8a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2zm0 16H8V7h11v14z",
+  move: "M21 9l-4-4v3H4v2h13v3l4-4zM3 15l4 4v-3h13v-2H7v-3l-4 4z",
+  restore: "M13 3a9 9 0 1 0 9 9h-2a7 7 0 1 1-7-7v4l5-5-5-5v4z",
+  shield: "M12 1 3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm-2 16-4-4 1.41-1.41L10 14.17l6.59-6.59L18 9l-8 8z",
+  plus: "M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z",
+  back: "M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z",
+  star: "M12 17.27 18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z",
+  starOutline: "M22 9.24l-7.19-.62L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21 12 17.27 18.18 21l-1.63-7.03L22 9.24zM12 15.4l-3.76 2.27 1-4.28-3.32-2.88 4.38-.38L12 6.1l1.71 4.04 4.38.38-3.32 2.88 1 4.28L12 15.4z",
+  list: "M3 13h2v-2H3v2zm0 4h2v-2H3v2zm0-8h2V7H3v2zm4 4h14v-2H7v2zm0 4h14v-2H7v2zM7 7v2h14V7H7z",
+  grid: "M3 3h8v8H3V3zm10 0h8v8h-8V3zM3 13h8v8H3v-8zm10 0h8v8h-8v-8z",
+  clock: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm4.2 14.2L11 13V7h1.5v5.2l4.5 2.7-.8 1.3z",
+  rename: "M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z",
+  doc: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6z",
+  archive: "M20.54 5.23l-1.39-1.68A2 2 0 0 0 17.69 3H6.31a2 2 0 0 0-1.46.54L3.46 5.23A2 2 0 0 0 3 6.5V19a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6.5a2 2 0 0 0-.46-1.27zM12 17.5L6.5 12H10V8h4v4h3.5L12 17.5z",
+  audio: "M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z",
+  video: "M17 10.5V7a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-3.5l4 4v-11l-4 4z",
+  chevronDown: "M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6 1.41-1.41z",
+  chevronUp: "M7.41 15.41 12 10.83l4.59 4.58L18 14l-6-6-6 6 1.41 1.41z",
+  grip: "M9 5.5A1.5 1.5 0 1 1 9 2.5a1.5 1.5 0 0 1 0 3zm6 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zM9 13.5A1.5 1.5 0 1 1 9 10.5a1.5 1.5 0 0 1 0 3zm6 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zM9 21.5A1.5 1.5 0 1 1 9 18.5a1.5 1.5 0 0 1 0 3zm6 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z",
+  chevronRight: "M8.59 16.59 13.17 12 8.59 7.41 10 6l6 6-6 6-1.41-1.41z",
+  sortLines: "M3 18h6v-2H3v2zM3 6v2h18V6H3zm0 7h12v-2H3v2z",
+  pause: "M6 19h4V5H6v14zm8-14v14h4V5h-4z",
+  play: "M8 5v14l11-7z",
+  arrowUp: "M4 12l1.41 1.41L11 7.83V20h2V7.83l5.58 5.59L20 12l-8-8-8 8z",
+  arrowDown: "M20 12l-1.41-1.41L13 16.17V4h-2v12.17l-5.58-5.59L4 12l8 8 8-8z",
+};
+
+type SortKey =
+  | "nameAsc" | "nameDesc"
+  | "sizeAsc" | "sizeDesc"
+  | "dateAsc" | "dateDesc"
+  | "typeAsc" | "typeDesc";
+const SORT_OPTIONS: {
+  value: SortKey;
+  label: string;
+  short: string;
+  icon: string;
+  dir: "asc" | "desc";
+}[] = [
+  { value: "nameAsc", label: "名称（升序）", short: "名称", icon: PATHS.sortLines, dir: "asc" },
+  { value: "nameDesc", label: "名称（降序）", short: "名称", icon: PATHS.sortLines, dir: "desc" },
+  { value: "sizeAsc", label: "大小（升序）", short: "大小", icon: PATHS.storage, dir: "asc" },
+  { value: "sizeDesc", label: "大小（降序）", short: "大小", icon: PATHS.storage, dir: "desc" },
+  { value: "dateAsc", label: "日期（升序）", short: "日期", icon: PATHS.clock, dir: "asc" },
+  { value: "dateDesc", label: "日期（降序）", short: "日期", icon: PATHS.clock, dir: "desc" },
+  { value: "typeAsc", label: "类型（升序）", short: "类型", icon: PATHS.file, dir: "asc" },
+  { value: "typeDesc", label: "类型（降序）", short: "类型", icon: PATHS.file, dir: "desc" },
+];
+
+type SortField = "name" | "size" | "date" | "type";
+const SORT_FIELDS: { value: SortField; label: string; icon: string }[] = [
+  { value: "name", label: "名称", icon: PATHS.sortLines },
+  { value: "size", label: "大小", icon: PATHS.storage },
+  { value: "date", label: "日期", icon: PATHS.clock },
+  { value: "type", label: "类型", icon: PATHS.file },
+];
+function sortFieldOf(key: SortKey): SortField {
+  return key.startsWith("size") ? "size" : key.startsWith("date") ? "date" : key.startsWith("type") ? "type" : "name";
+}
+function sortKeyOf(field: SortField, dir: "asc" | "desc"): SortKey {
+  return `${field}${dir === "asc" ? "Asc" : "Desc"}` as SortKey;
+}
+
+// 旧版排序偏好迁移到八项新键
+function loadSortPref(): SortKey {
+  try {
+    const v = window.localStorage.getItem("fs-sort");
+    if (SORT_OPTIONS.some((o) => o.value === v)) return v as SortKey;
+    if (v === "name") return "nameAsc";
+    if (v === "newest") return "dateDesc";
+    if (v === "oldest") return "dateAsc";
+    if (v === "size") return "sizeDesc";
+    if (v === "type") return "typeAsc";
+  } catch {
+    // 读不到偏好就用默认
+  }
+  return "nameAsc";
+}
+
+function loadPref<T extends string>(key: string, fallback: T, allowed: readonly T[]): T {
+  try {
+    const v = window.localStorage.getItem(key);
+    return v !== null && (allowed as readonly string[]).includes(v) ? (v as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+function savePref(key: string, value: string) {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // 记住排序/视图失败不影响使用
+  }
+}
+
+const ARCHIVE_EXTS = new Set(["zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "xz", "zst"]);
+const AUDIO_EXTS = new Set(["mp3", "wav", "flac", "m4a", "aac", "ogg", "opus", "wma", "ape", "mid", "midi"]);
+const VIDEO_EXTS = new Set(["mp4", "mkv", "mov", "avi", "webm", "flv", "m4v", "wmv", "mpg", "mpeg", "3gp", "ts"]);
+function fileIconPath(file: FileItem): string {
+  const kind = previewKind(file);
+  if (kind === "image") return PATHS.image;
+  if (ARCHIVE_EXTS.has(file.ext)) return PATHS.archive;
+  if (AUDIO_EXTS.has(file.ext) || file.mime.startsWith("audio/")) return PATHS.audio;
+  if (VIDEO_EXTS.has(file.ext) || file.mime.startsWith("video/")) return PATHS.video;
+  return PATHS.file;
+}
+
+// ---------- 类型筛选（全部/文件夹/图片/音乐/视频/文档/压缩包/其他） ----------
+type TypeFilter = "all" | "folder" | "image" | "audio" | "video" | "doc" | "archive" | "other";
+const TYPE_FILTERS: { value: TypeFilter; label: string; icon: string }[] = [
+  { value: "all", label: "全部", icon: PATHS.grid },
+  { value: "folder", label: "文件夹", icon: PATHS.folder },
+  { value: "image", label: "图片", icon: PATHS.image },
+  { value: "audio", label: "音乐", icon: PATHS.audio },
+  { value: "video", label: "视频", icon: PATHS.video },
+  { value: "doc", label: "文档", icon: PATHS.doc },
+  { value: "archive", label: "压缩包", icon: PATHS.archive },
+  { value: "other", label: "其他", icon: PATHS.file },
+];
+const DOC_EXTS = new Set([
+  ...TEXT_EXTS,
+  "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp",
+  "rtf", "epub", "mobi",
+]);
+function typeFilterOf(file: FileItem): Exclude<TypeFilter, "all" | "folder"> {
+  if (IMAGE_EXTS.has(file.ext) || file.mime.startsWith("image/")) return "image";
+  if (AUDIO_EXTS.has(file.ext) || file.mime.startsWith("audio/")) return "audio";
+  if (VIDEO_EXTS.has(file.ext) || file.mime.startsWith("video/")) return "video";
+  if (ARCHIVE_EXTS.has(file.ext)) return "archive";
+  if (DOC_EXTS.has(file.ext) || file.mime.startsWith("text/") || file.mime === "application/pdf")
+    return "doc";
+  return "other";
+}
+
+// 搜索命中高亮（文件名与备注都匹配，命中片段标黄；只标第一处）
+function HighlightText({ text, query }: { text: string; query?: string }) {
+  if (!query) return <>{text}</>;
+  const idx = text.toLowerCase().indexOf(query.toLowerCase());
+  if (idx < 0) return <>{text}</>;
+  return (
+    <>
+      {text.slice(0, idx)}
+      <mark className="rounded-[3px] bg-[var(--amber)]/40 px-px text-inherit">
+        {text.slice(idx, idx + query.length)}
+      </mark>
+      {text.slice(idx + query.length)}
+    </>
+  );
+}
+
+// 长文件名保扩展名：主名省略号截断，扩展名（含点）完整保留；完整名看 title。
+function NameText({
+  name,
+  isFolder = false,
+  query,
+  className,
+}: {
+  name: string;
+  isFolder?: boolean;
+  query?: string;
+  className?: string;
+}) {
+  const dot = isFolder ? -1 : name.lastIndexOf(".");
+  const hasExt = dot > 0 && dot < name.length - 1 && name.length - dot <= 12;
+  const base = hasExt ? name.slice(0, dot) : name;
+  const ext = hasExt ? name.slice(dot) : "";
+  return (
+    <span className={`flex min-w-0 ${className ?? ""}`} title={name}>
+      <span className="min-w-0 truncate">
+        <HighlightText text={base} query={query} />
+      </span>
+      {ext && (
+        <span className="shrink-0">
+          <HighlightText text={ext} query={query} />
+        </span>
+      )}
+    </span>
+  );
+}
+
+// ---------- 协作者权限（全局 / 文件夹 / 文件三级） ----------
+type AccessSetting = FileItem["collaboratorAccess"]; // inherit/full/readonly/off
+type AccessLevel = FileItem["effectiveAccess"]; // full/readonly/off
+type AccessSource = FileItem["effectiveSource"]; // self/folder/global
+
+const ACCESS_LABEL: Record<AccessLevel, string> = {
+  full: "全读写",
+  readonly: "只读",
+  off: "已关闭",
+};
+// 菜单项/徽标用的短档位名（关闭不带「已」）
+const ACCESS_SHORT: Record<AccessLevel, string> = {
+  full: "全读写",
+  readonly: "只读",
+  off: "关闭",
+};
+
+function accessSourceLabel(kind: "file" | "folder", source: AccessSource): string {
+  if (source === "self") return "单独设置";
+  if (source === "folder") return kind === "file" ? "跟随文件夹" : "跟随父文件夹";
+  return "跟随全局";
+}
+
+// 行/卡片上的权限小徽标：只有单独设置过的项才显示「协作者只读」这类徽标，
+// 跟随上级的项不标（上级那项的徽标/全局开关已说明口径）。
+function AccessBadge({ item }: { item: FileItem | FolderItem }) {
+  if (item.collaboratorAccess === "inherit") return null;
+  return (
+    <span
+      className={`inline-flex h-5 shrink-0 items-center gap-0.5 rounded px-1.5 py-[2px] text-xs font-bold leading-none sm:h-[18px] sm:text-[11px] ${
+        item.effectiveAccess === "off"
+          ? "bg-[var(--danger)]/10 text-[var(--danger)]"
+          : item.effectiveAccess === "readonly"
+            ? "bg-[var(--amber)]/15 text-[var(--amber)]"
+            : "bg-[var(--accent-soft)] text-[var(--accent)]"
+      }`}
+      aria-label={`协作者权限${ACCESS_LABEL[item.effectiveAccess]}（单独设置）`}
+    >
+      <Icon d={PATHS.shield} size={12} />
+      协作者{ACCESS_SHORT[item.effectiveAccess]}
+    </span>
+  );
+}
+
+// 主人给单个文件夹/文件设置协作者权限的单选列表（只有主人看得到）。
+// 本地状态记住刚选的值与服务端回算的生效权限，弹窗不关也能连续改。
+function AccessControl({
+  kind,
+  itemName,
+  initialSetting,
+  initialEffective,
+  initialSource,
+  pending,
+  onSet,
+}: {
+  kind: "file" | "folder";
+  itemName: string;
+  initialSetting: AccessSetting;
+  initialEffective: AccessLevel;
+  initialSource: AccessSource;
+  pending: boolean;
+  onSet: (setting: AccessSetting) => Promise<{
+    effectiveAccess: AccessLevel;
+    effectiveSource: AccessSource;
+  }>;
+}) {
+  const [setting, setSetting] = useState<AccessSetting>(initialSetting);
+  const [effective, setEffective] = useState<AccessLevel>(initialEffective);
+  const [source, setSource] = useState<AccessSource>(initialSource);
+  const options: { value: AccessSetting; label: string; desc: string }[] = [
+    {
+      value: "inherit",
+      label: "跟随上级",
+      desc:
+        kind === "file"
+          ? "默认。跟随所在文件夹的权限，根目录文件跟随全局开关。"
+          : "默认。子文件夹跟随父文件夹，顶层文件夹跟随全局开关。",
+    },
+    {
+      value: "full",
+      label: "全读写",
+      desc: "协作者可查看、下载、修改（只读角色仍只能看和下载）。",
+    },
+    { value: "readonly", label: "只读", desc: "协作者只能查看和下载，不能修改。" },
+    {
+      value: "off",
+      label: "关闭",
+      desc: "协作者看不到也打不开这一项；里面单独开放的子项不受影响。",
+    },
+  ];
+  return (
+    <div className="mt-4 rounded-[var(--radius)] border border-[var(--border)] px-3 py-3">
+      <p className="flex items-center gap-1.5 text-sm font-medium">
+        <Icon d={PATHS.shield} size={16} />
+        协作者权限
+      </p>
+      <p className="text-xs text-[var(--dim)] mt-1">
+        当前生效：{ACCESS_LABEL[effective]}（{accessSourceLabel(kind, source)}）。
+        单独设置优先于{kind === "file" ? "所在文件夹与全局开关" : "父文件夹与全局开关"}，只有主人能改。
+      </p>
+      <div role="radiogroup" aria-label={`${itemName} 的协作者权限`} className="mt-2">
+        {options.map((opt) => (
+          <label
+            key={opt.value}
+            className="flex items-start gap-3 px-2 py-2 rounded-[var(--radius)] cursor-pointer hover:bg-[var(--surface-alt)] min-h-11"
+          >
+            <input
+              type="radio"
+              name={`access-${kind}-${itemName}`}
+              aria-label={`协作者权限设为${opt.label}`}
+              className="mt-0.5 w-5 h-5 shrink-0 accent-[#0b57d0]"
+              checked={setting === opt.value}
+              disabled={pending}
+              onChange={() => {
+                if (setting === opt.value) return;
+                const prev = setting;
+                setSetting(opt.value);
+                onSet(opt.value)
+                  .then((res) => {
+                    setEffective(res.effectiveAccess);
+                    setSource(res.effectiveSource);
+                  })
+                  .catch(() => setSetting(prev));
+              }}
+            />
+            <span>
+              <span className="block text-sm font-medium">{opt.label}</span>
+              <span className="block text-xs text-[var(--dim)] mt-0.5">{opt.desc}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// 文件备注编辑器（详情/三点菜单里）：草稿本地持有，保存才落库；
+// 只读时禁用并明示原因。key 带文件 id+备注，换文件自动重置草稿。
+function NoteEditor({
+  file,
+  pending,
+  onSave,
+}: {
+  file: FileItem;
+  pending: boolean;
+  onSave: (note: string) => Promise<void>;
+}) {
+  const [draft, setDraft] = useState(file.note);
+  const [error, setError] = useState("");
+  const dirty = draft.trim() !== file.note;
+  return (
+    <div className="mt-3 rounded-[var(--radius)] border border-[var(--border)] px-3 py-3">
+      <label htmlFor={`note-${file.id}`} className="block text-sm font-medium">
+        备注
+      </label>
+      <p className="text-xs text-[var(--dim)] mt-0.5">
+        显示在列表/网格里，搜索文件名/备注都能找到。
+        {!file.canWrite && "当前是只读权限，不能改备注。"}
+      </p>
+      <textarea
+        id={`note-${file.id}`}
+        {...FIELDS.setFileNote.note}
+        aria-label={`${file.name} 的备注`}
+        value={draft}
+        disabled={!file.canWrite || pending}
+        rows={2}
+        placeholder="给这个文件加一句备注（可清空）"
+        onChange={(e) => {
+          setDraft(e.target.value);
+          setError("");
+        }}
+        className="mt-2 w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm outline-none focus:border-[var(--accent)] disabled:opacity-50"
+      />
+      <div className="mt-1.5 flex items-center gap-2">
+        <span className="text-xs text-[var(--dim)] font-mono-num">
+          {draft.trim().length}/{NOTE_MAX_CHARS} 字
+        </span>
+        {error && <span className="text-xs text-[var(--danger)]">{error}</span>}
+        <button
+          type="button"
+          aria-label="保存备注"
+          disabled={!file.canWrite || pending || !dirty}
+          className="ml-auto px-4 py-1.5 rounded-full bg-[var(--accent)] text-[var(--on-accent)] text-sm font-medium disabled:opacity-45"
+          onClick={() => {
+            onSave(draft.trim()).catch((err: Error) => setError(err.message));
+          }}
+        >
+          {pending ? "保存中…" : "保存备注"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ---------- 上传队列 ----------
+type QueueStatus = "queued" | "uploading" | "retry-wait" | "done" | "skipped" | "failed" | "discarded";
+interface QueueItem {
+  key: number;
+  file: File;
+  folderId: number | null;
+  // 去重键带目标文件夹：不同子目录里的同名同大小文件互不误跳
+  dedupeKey: string;
+  status: QueueStatus;
+  uploadedBytes: number;
+  attempts: number;
+  message: string;
+  fileId: number | null;
+  cancelled: boolean;
+}
+
+class PermanentError extends Error {}
+class CancelledError extends Error {}
+
+let queueKeySeq = 1;
+
+async function uploadOne(item: QueueItem, bump: () => void): Promise<"done" | "skipped"> {
+  const { file } = item;
+  if (file.size > MAX_FILE_SIZE) {
+    throw new PermanentError(`超过单文件上限 2 GB（${formatSize(file.size)}），已拒绝`);
+  }
+  if (
+    file.name.includes("/") ||
+    file.name.includes("\\") ||
+    file.name.trim() === "." ||
+    file.name.trim() === ".."
+  ) {
+    throw new PermanentError(`文件名「${file.name}」含路径分隔符或 .. 段，已拒绝上传`);
+  }
+  const mime = file.type || "application/octet-stream";
+  // 小文件先直传，失败自动切分片
+  if (file.size <= CHUNK_SIZE && item.fileId === null) {
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const hash = await sha256Hex(bytes);
+      const res = await api.directUpload({
+        name: file.name,
+        size: file.size,
+        mime,
+        folderId: item.folderId,
+        sha256: hash,
+        dataBase64: bytesToBase64(bytes),
+      });
+      if (res.status === "skipped") {
+        item.message = res.reason ?? "同名同大小，已自动跳过";
+        return "skipped";
+      }
+      item.fileId = res.fileId;
+      item.uploadedBytes = file.size;
+      bump();
+      return "done";
+    } catch (err) {
+      if (item.cancelled) throw new CancelledError("已丢弃");
+      item.message = `直传失败（${err instanceof Error ? err.message : "未知错误"}），改走分片上传…`;
+      bump();
+    }
+  }
+  const init = await api.initUpload({
+    name: file.name,
+    size: file.size,
+    mime,
+    folderId: item.folderId,
+  });
+  if (init.status === "skipped" || init.fileId === null) {
+    item.message = init.reason ?? "同名同大小，已自动跳过";
+    return "skipped";
+  }
+  item.fileId = init.fileId;
+  const chunkCount = file.size === 0 ? 1 : Math.ceil(file.size / CHUNK_SIZE);
+  const existing = new Set(init.existingChunks);
+  item.uploadedBytes = [...existing].reduce(
+    (sum, idx) => sum + Math.min(CHUNK_SIZE, file.size - idx * CHUNK_SIZE),
+    0,
+  );
+  if (existing.size > 0) item.message = `断点续传：已传 ${existing.size}/${chunkCount} 片`;
+  bump();
+  for (let idx = 0; idx < chunkCount; idx += 1) {
+    if (existing.has(idx)) continue;
+    if (item.cancelled) throw new CancelledError("已丢弃");
+    const slice = file.slice(idx * CHUNK_SIZE, Math.min(file.size, (idx + 1) * CHUNK_SIZE));
+    const bytes = new Uint8Array(await slice.arrayBuffer());
+    const hash = await sha256Hex(bytes);
+    await api.uploadChunk({
+      fileId: init.fileId,
+      idx,
+      sha256: hash,
+      dataBase64: bytesToBase64(bytes),
+    });
+    item.uploadedBytes += bytes.length;
+    bump();
+  }
+  if (item.cancelled) throw new CancelledError("已丢弃");
+  await api.completeUpload({ fileId: init.fileId });
+  item.uploadedBytes = file.size;
+  bump();
+  return "done";
+}
+
+// ---------- 下载引擎：进度弹窗 + 暂停/继续/取消 ----------
+// 暂停在分片之间生效（正在传的那一片传完并校验后停住），取消立即放弃
+// 后续分片、丢弃已下内容。同一时间只跑一个下载，避免进度互相覆盖。
+interface DownloadState {
+  title: string;
+  current: string;
+  done: number;
+  total: number;
+  paused: boolean;
+  phase: "downloading" | "packing";
+  fileIndex: number;
+  fileCount: number;
+}
+
+interface DownloadControl {
+  paused: boolean;
+  cancelled: boolean;
+  waiters: (() => void)[];
+}
+
+class DownloadCancelledError extends Error {
+  constructor() {
+    super("已取消下载");
+  }
+}
+
+function wakeDownload(control: DownloadControl) {
+  const waiters = control.waiters.splice(0);
+  for (const wake of waiters) wake();
+}
+
+// 每片下载前过这道闸：取消抛错，暂停则挂起等继续/取消唤醒。
+async function downloadGate(control: DownloadControl): Promise<void> {
+  while (control.paused && !control.cancelled) {
+    await new Promise<void>((resolve) => control.waiters.push(resolve));
+  }
+  if (control.cancelled) throw new DownloadCancelledError();
+}
+
+type View = "files" | "recent" | "starred" | "trash" | "storage";
+// 三点菜单锚点：桌面版下拉贴着按钮定位（按钮的视口矩形）
+interface MenuAnchor {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+type Modal =
+  | { type: "new" }
+  | { type: "folder" }
+  | { type: "move"; fileIds: number[]; folderIds: number[] }
+  | { type: "copy"; fileIds: number[]; folderIds: number[] }
+  | { type: "rename"; file?: FileItem; folder?: FolderItem }
+  | { type: "batchRename" }
+  | { type: "textfile" }
+  | { type: "folderAccess" }
+  | { type: "item"; file?: FileItem; folder?: FolderItem; anchor?: MenuAnchor | null }
+  | { type: "itemAccess"; file?: FileItem; folder?: FolderItem; anchor?: MenuAnchor | null }
+  | {
+      type: "confirm";
+      title: string;
+      body: string;
+      confirmLabel: string;
+      danger?: boolean;
+      hideCancel?: boolean;
+      onConfirm: () => void;
+    }
+  | { type: "integrity"; running: boolean; results: { name: string; ok: boolean; detail: string }[] }
+  | null;
+
+// 批量重命名预览项：打开弹窗时从选中项快照，顺序即编号顺序，可手动调序。
+// ext 含点（如 .jpg），文件保留、文件夹为空串（整名替换）。
+interface BatchRenameItem {
+  key: string;
+  kind: "file" | "folder";
+  id: number;
+  name: string;
+  ext: string;
+}
+
+interface Preview {
+  file: FileItem;
+  kind: "text" | "image" | "pdf" | "other";
+  loading: boolean;
+  error: string;
+  text: string;
+  encoding: string;
+  nextOffset: number | null;
+  totalChars: number;
+  url: string;
+  objectUrl: boolean;
+  // 加载进度（文本按字符、图片/PDF 按字节）；total=0 表示还没拿到总量
+  progressDone: number;
+  progressTotal: number;
+  progressLabel: string;
+  cancelled: boolean;
+  loadingMore: boolean;
+  // 在线编辑：草稿与已加载全文分离，保存冲突/失败时草稿不丢
+  editing: boolean;
+  draft: string;
+  saving: boolean;
+  editError: string;
+  confirmDiscard: boolean;
+}
+
+// 网格缩略图：小图片（≤3 MB、单分片内）取真图，对象 URL 按文件缓存复用；
+// 大图/失败回落图标占位，不为缩略图把大文件整份拉下来。
+const thumbCache = new Map<number, Promise<string | null>>();
+function ImageThumb({ file }: { file: FileItem }) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (file.size > 3 * 1024 * 1024 || file.status !== "ready") return;
+    let alive = true;
+    let pending = thumbCache.get(file.id);
+    if (!pending) {
+      pending = (async () => {
+        try {
+          const res = await api.downloadChunk({ fileId: file.id, idx: 0 });
+          const bytes = base64ToBytes(res.dataBase64);
+          return URL.createObjectURL(
+            new Blob([bytes as BlobPart], { type: file.mime || "image/jpeg" }),
+          );
+        } catch {
+          return null;
+        }
+      })();
+      thumbCache.set(file.id, pending);
+    }
+    void pending.then((u) => {
+      if (alive) setUrl(u);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [file.id, file.size, file.status, file.mime]);
+  if (!url) {
+    return (
+      <span className="flex h-full w-full animate-pulse items-center justify-center text-[var(--dim)]">
+        <Icon d={PATHS.image} size={40} />
+      </span>
+    );
+  }
+  return <img src={url} alt="" className="h-full w-full object-cover" loading="lazy" />;
+}
+
+export function App() {
+  const queryClient = useQueryClient();
+  // 协作者在场时靠它接收他人改动并自动刷新（主人与 sisi 互相实时可见）。
+  useSpaceViewer();
+  const [view, setView] = useState<View>("files");
+  const [folderId, setFolderId] = useState<number | null>(null);
+  const [searchInput, setSearchInput] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [selection, setSelection] = useState<Set<string>>(new Set());
+  const [modal, setModal] = useState<Modal>(null);
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [toast, setToast] = useState("");
+  const [folderName, setFolderName] = useState("");
+  const [folderNameError, setFolderNameError] = useState("");
+  const [transferTarget, setTransferTarget] = useState<number | null>(null);
+  // 新建弹窗原样四项，上传/新建都进当前文件夹；弹窗内不放说明文字，
+  // 取消/失败只给简短 toast。
+  const openNewModal = () => setModal({ type: "new" });
+  const [dragging, setDragging] = useState(false);
+  const [queueOpen, setQueueOpen] = useState(true);
+  const [downloadState, setDownloadState] = useState<DownloadState | null>(null);
+  const downloadControlRef = useRef<DownloadControl | null>(null);
+  // 排序默认名称、文件夹在前；排序与视图状态记住（localStorage）
+  const [sortKey, setSortKey] = useState<SortKey>(loadSortPref);
+  // 顶部下拉菜单（我的文件/类型/排序/授权/更多），同一时间只开一个，点外/Esc 关闭。
+  // 面板用 fixed 定位到按钮锚点并夹紧在视口内，避免被顶部栏/卡片遮挡或溢出屏幕。
+  const [topMenu, setTopMenu] = useState<null | "view" | "type" | "sort" | "access" | "more">(null);
+  const [topMenuAnchor, setTopMenuAnchor] = useState<{
+    left: number;
+    right: number;
+    top: number;
+    bottom: number;
+  } | null>(null);
+  const toggleTopMenu = (
+    menu: "view" | "type" | "sort" | "access" | "more",
+    e: React.MouseEvent<HTMLButtonElement>,
+  ) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    setTopMenuAnchor({ left: r.left, right: r.right, top: r.top, bottom: r.bottom });
+    setTopMenu((prev) => (prev === menu ? null : menu));
+  };
+  // 面板锚点是打开瞬间的位置：窗口缩放直接关；手机顶部栏不吸顶，页面滚动后
+  // 按钮会离开锚点，也关（面板内部滚动不算；桌面吸顶栏滚动不影响锚点）。
+  useEffect(() => {
+    if (!topMenu) return;
+    const onResize = () => setTopMenu(null);
+    const onScroll = (e: Event) => {
+      const t = e.target;
+      if (t instanceof Element && t.closest("[data-top-menu-panel]")) return;
+      if (window.innerWidth < 1024) setTopMenu(null);
+    };
+    window.addEventListener("resize", onResize);
+    window.addEventListener("scroll", onScroll, true);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("scroll", onScroll, true);
+    };
+  }, [topMenu]);
+  const [layout, setLayout] = useState<"list" | "grid">(() =>
+    loadPref<"list" | "grid">("fs-layout", "list", ["list", "grid"]),
+  );
+  const [typeFilter, setTypeFilter] = useState<TypeFilter>("all");
+  // 桌面（≥640px）三点菜单锚定下拉，移动端底部抽屉
+  const [isDesktop, setIsDesktop] = useState(
+    () => typeof window !== "undefined" && window.matchMedia("(min-width: 640px)").matches,
+  );
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width: 640px)");
+    const onChange = () => setIsDesktop(mq.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+  const [renameName, setRenameName] = useState("");
+  const [renameError, setRenameError] = useState("");
+  // 批量重命名：预览顺序/前缀/起始序号/序号位数/失败报告/拖拽中的项
+  const [batchRenameItems, setBatchRenameItems] = useState<BatchRenameItem[]>([]);
+  const [batchPrefix, setBatchPrefix] = useState("");
+  const [batchStart, setBatchStart] = useState("1");
+  const [batchDigits, setBatchDigits] = useState(3);
+  const [batchRenameNote, setBatchRenameNote] = useState("");
+  const [batchDragKey, setBatchDragKey] = useState<string | null>(null);
+  const [textFileName, setTextFileName] = useState("");
+  const [textFileContent, setTextFileContent] = useState("");
+  const [textFileError, setTextFileError] = useState("");
+  useEffect(() => savePref("fs-sort", sortKey), [sortKey]);
+  // Esc 关闭三点菜单/排序菜单/新建/移动/权限等菜单类弹窗（表单与删除确认不关，防误触）
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (topMenu) {
+        setTopMenu(null);
+        return;
+      }
+      if (
+        modal &&
+        (modal.type === "item" ||
+          modal.type === "itemAccess" ||
+          modal.type === "new" ||
+          modal.type === "move" ||
+          modal.type === "copy" ||
+          modal.type === "folderAccess")
+      ) {
+        setModal(null);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [modal, topMenu]);
+  // 打开三点菜单：记下按钮位置，桌面版下拉锚定它，移动版走底部抽屉
+  const openItemMenu = useCallback(
+    (
+      e: React.MouseEvent<HTMLButtonElement>,
+      item: { file?: FileItem; folder?: FolderItem },
+    ) => {
+      const r = e.currentTarget.getBoundingClientRect();
+      setModal({
+        type: "item",
+        ...item,
+        anchor: { left: r.left, right: r.right, top: r.top, bottom: r.bottom },
+      });
+    },
+    [],
+  );
+  useEffect(() => savePref("fs-layout", layout), [layout]);
+
+  const toastTimer = useRef<number | undefined>(undefined);
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(""), 4500);
+  }, []);
+
+  const invalidateAll = useCallback(() => {
+    void queryClient.invalidateQueries();
+  }, [queryClient]);
+
+  // ---------- 协作者权限：全局开关 + 文件夹/文件单独设置（只有主人能改） ----------
+  const accessQuery = useQuery({
+    queryKey: ["accessSettings"],
+    queryFn: () => api.getAccessSettings({}),
+  });
+  const access = accessQuery.data;
+  const isOwner = access?.canManage ?? false;
+  // 按全局开关能否写（根目录口径）；单独设置的位置以各自生效权限为准。
+  const globalCanWrite = access?.canWrite ?? false;
+  const setAccessMut = useMutation({
+    mutationFn: (collaboratorAccess: "full" | "readonly" | "off") =>
+      api.setAccessSettings({ collaboratorAccess }),
+    onSuccess: (res) =>
+      showToast(
+        `全局协作者权限已设为${
+          res.collaboratorAccess === "full"
+            ? "全读写"
+            : res.collaboratorAccess === "readonly"
+              ? "只读"
+              : "关闭"
+        }，立即生效（单独设置的文件夹/文件不受影响）`,
+      ),
+    onError: (err: Error) => showToast(`操作失败：${err.message}`),
+    onSettled: invalidateAll,
+  });
+  const setItemAccessMut = useMutation({
+    mutationFn: (args: {
+      fileId: number | null;
+      folderId: number | null;
+      collaboratorAccess: AccessSetting;
+      itemName: string;
+    }) =>
+      api.setItemAccess({
+        fileId: args.fileId,
+        folderId: args.folderId,
+        collaboratorAccess: args.collaboratorAccess,
+      }),
+    onSuccess: (res, args) =>
+      showToast(
+        `「${args.itemName}」协作者权限当前生效：${ACCESS_LABEL[res.effectiveAccess]}，立即生效`,
+      ),
+    onError: (err: Error) => showToast(`操作失败：${err.message}`),
+    onSettled: invalidateAll,
+  });
+  // 上传位置能否写（当前文件夹的生效权限在数据区算好后写入这个 ref，
+  // 上传队列在它之前定义，靠 ref 读最新值；文件夹上传刚建的子文件夹
+  // 不在已知列表里，按可写放行，服务端兜底拦截）。
+  const uploadGateRef = useRef<(targetFolderId: number | null) => boolean>(() => true);
+
+  // ---------- 上传队列引擎：2 路并发，失败排队尾退避重试 ----------
+  const queueRef = useRef<QueueItem[]>([]);
+  const [, setQueueVersion] = useState(0);
+  const bumpQueue = useCallback(() => setQueueVersion((v) => v + 1), []);
+  const workersRef = useRef(0);
+  const seenRef = useRef<Set<string>>(new Set());
+
+  const processItem = useCallback(
+    async (item: QueueItem) => {
+      item.status = "uploading";
+      item.attempts += 1;
+      bumpQueue();
+      try {
+        const result = await uploadOne(item, bumpQueue);
+        item.status = result;
+        if (result === "done") item.message = "上传完成";
+        // 传完/跳过后释放去重键，之后再选同一文件还能正常入队
+        // （同文件夹同名同大小由服务端判跳过，不靠这里拦）。
+        seenRef.current.delete(item.dedupeKey);
+        bumpQueue();
+        invalidateAll();
+      } catch (err) {
+        if (err instanceof CancelledError || item.cancelled) {
+          item.status = "discarded";
+          item.message = "已丢弃，未完成分片已清理";
+          seenRef.current.delete(item.dedupeKey);
+          if (item.fileId !== null) {
+            await api.abortUpload({ fileId: item.fileId }).catch(() => undefined);
+            item.fileId = null;
+          }
+          bumpQueue();
+          invalidateAll();
+          return;
+        }
+        const reason = err instanceof Error ? err.message : "未知错误";
+        const retriesUsed = item.attempts - 1;
+        if (!(err instanceof PermanentError) && retriesUsed < RETRY_DELAYS.length) {
+          const delay = RETRY_DELAYS[retriesUsed] as number;
+          item.status = "retry-wait";
+          item.message = `失败：${reason}。${delay / 1000} 秒后排队尾重试（第 ${retriesUsed + 1}/3 次）`;
+          bumpQueue();
+          window.setTimeout(() => {
+            if (item.status !== "retry-wait") return;
+            item.status = "queued";
+            // 排到队尾
+            queueRef.current = [...queueRef.current.filter((q) => q !== item), item];
+            bumpQueue();
+            ensureWorkers();
+          }, delay);
+        } else {
+          item.status = "failed";
+          item.message = `上传失败，已丢弃并清理未完成分片。原因：${reason}`;
+          seenRef.current.delete(item.dedupeKey);
+          if (item.fileId !== null) {
+            await api.abortUpload({ fileId: item.fileId }).catch(() => undefined);
+            item.fileId = null;
+          }
+          bumpQueue();
+          invalidateAll();
+        }
+      }
+    },
+    [bumpQueue, invalidateAll],
+  );
+
+  const ensureWorkers = useCallback(() => {
+    while (workersRef.current < 2) {
+      const next = queueRef.current.find((q) => q.status === "queued");
+      if (!next) return;
+      workersRef.current += 1;
+      void processItem(next).finally(() => {
+        workersRef.current -= 1;
+        ensureWorkers();
+      });
+    }
+  }, [processItem]);
+
+  // 返回真正入队的文件数（去重跳过的不算）；被只读闸拦下返回 0。
+  const enqueueFiles = useCallback(
+    (files: File[], targetFolderId: number | null): number => {
+      if (files.length === 0) return 0;
+      if (!uploadGateRef.current(targetFolderId)) {
+        showToast("当前文件夹只读，不能上传");
+        return 0;
+      }
+      // 选文件后队列面板立刻出现
+      setQueueOpen(true);
+      const items: QueueItem[] = files.map((file) => {
+        const dedupeKey = `${targetFolderId ?? "root"}\n${file.name}\n${file.size}`;
+        const dupInBatch = seenRef.current.has(dedupeKey);
+        if (!dupInBatch) seenRef.current.add(dedupeKey);
+        return {
+          key: queueKeySeq++,
+          file,
+          folderId: targetFolderId,
+          dedupeKey,
+          status: dupInBatch ? ("skipped" as const) : ("queued" as const),
+          uploadedBytes: 0,
+          attempts: 0,
+          message: dupInBatch ? "本批已有同名同大小文件，自动跳过" : "排队中",
+          fileId: null,
+          cancelled: false,
+        };
+      });
+      queueRef.current = [...queueRef.current, ...items];
+      bumpQueue();
+      ensureWorkers();
+      return items.filter((i) => i.status === "queued").length;
+    },
+    [bumpQueue, ensureWorkers, showToast],
+  );
+
+  const discardItem = useCallback(
+    (item: QueueItem) => {
+      item.cancelled = true;
+      seenRef.current.delete(item.dedupeKey);
+      if (item.status === "queued" || item.status === "retry-wait") {
+        item.status = "discarded";
+        item.message = "已丢弃";
+        if (item.fileId !== null) {
+          void api.abortUpload({ fileId: item.fileId }).catch(() => undefined);
+          item.fileId = null;
+        }
+        bumpQueue();
+        invalidateAll();
+      } else if (item.status === "uploading") {
+        item.message = "正在丢弃…";
+        bumpQueue();
+      }
+    },
+    [bumpQueue, invalidateAll],
+  );
+
+  // ---------- 文件选择器 ----------
+  // 点按直达 input 本身调起选择器（桌面/手机同路，文件夹走
+  // webkitdirectory 保留目录结构）；showDirectoryPicker 只在 input
+  // 不支持选文件夹时兜底。取消/被拦截只给简短 toast，弹窗里不堆说明。
+  type PickerKind = "file" | "folder";
+  const pickerRef = useRef<{
+    startedAt: number;
+    blurred: boolean;
+    kind: PickerKind;
+    timer: number;
+  } | null>(null);
+
+  const clearPicker = useCallback(() => {
+    if (pickerRef.current) window.clearTimeout(pickerRef.current.timer);
+    pickerRef.current = null;
+  }, []);
+
+  const onPickerLabelClick = useCallback(
+    (kind: PickerKind = "file") => {
+      clearPicker();
+      const timer = window.setTimeout(() => {
+        const p = pickerRef.current;
+        if (p && !p.blurred) {
+          pickerRef.current = null;
+          showToast("选择器没打开，请再点一次");
+        }
+      }, 4000);
+      pickerRef.current = { startedAt: Date.now(), blurred: false, kind, timer };
+    },
+    [clearPicker, showToast],
+  );
+
+  useEffect(() => {
+    const onLeave = () => {
+      if (pickerRef.current) pickerRef.current.blurred = true;
+    };
+    const onReturn = () => {
+      const p = pickerRef.current;
+      if (!p || !p.blurred) return;
+      window.setTimeout(() => {
+        if (pickerRef.current !== p) return;
+        clearPicker();
+        showToast(Date.now() - p.startedAt < 600 ? "选择器没打开，请再点一次" : "已取消选择");
+      }, 500);
+    };
+    const onVisibility = () => {
+      if (document.hidden) onLeave();
+      else onReturn();
+    };
+    window.addEventListener("blur", onLeave);
+    window.addEventListener("focus", onReturn);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("blur", onLeave);
+      window.removeEventListener("focus", onReturn);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [clearPicker, showToast]);
+
+  const onPickerChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      const files = event.target.files ? Array.from(event.target.files) : [];
+      event.target.value = "";
+      clearPicker();
+      if (files.length > 0) {
+        setModal(null);
+        setView("files");
+        enqueueFiles(files, folderId);
+      } else {
+        showToast("没有选到文件");
+      }
+    },
+    [clearPicker, enqueueFiles, folderId, showToast],
+  );
+
+  // 上传整个文件夹：以当前文件夹为根，按相对路径逐级建目录（服务端同名
+  // 幂等），再按目标子文件夹分组入队，保留目录结构。emptyDirs 是
+  // showDirectoryPicker 读到的全部目录（含空文件夹），input 路径传空数组。
+  // 逐项隔离失败：一个子目录建失败只丢它下面的文件，其余照常入队；
+  // 选完立刻关弹窗、开队列面板，进度马上可见。
+  const enqueueFolderEntries = useCallback(
+    async (
+      entries: { file: File; relPath: string }[],
+      emptyDirs: string[],
+    ): Promise<void> => {
+      if (!uploadGateRef.current(folderId)) {
+        showToast("当前文件夹只读，不能上传");
+        return;
+      }
+      setModal(null);
+      setView("files");
+      setQueueOpen(true);
+      const dirIds = new Map<string, number | null>([["", folderId]]);
+      const failedDirs = new Map<string, string>();
+      const ensureDir = async (dirPath: string): Promise<number | null> => {
+        const cached = dirIds.get(dirPath);
+        if (cached !== undefined) return cached;
+        const failed = failedDirs.get(dirPath);
+        if (failed) throw new Error(failed);
+        const parts = dirPath.split("/").filter(Boolean);
+        let parentId: number | null = folderId;
+        let pathKey = "";
+        for (const dir of parts) {
+          pathKey = pathKey ? `${pathKey}/${dir}` : dir;
+          const hit = dirIds.get(pathKey);
+          if (hit !== undefined) {
+            parentId = hit;
+            continue;
+          }
+          const hitFail = failedDirs.get(pathKey);
+          if (hitFail) throw new Error(hitFail);
+          try {
+            const res = await api.createFolder({ name: dir, parentId });
+            parentId = res.folder.id;
+            dirIds.set(pathKey, parentId);
+          } catch (err) {
+            failedDirs.set(pathKey, err instanceof Error ? err.message : "未知错误");
+            throw err;
+          }
+        }
+        return parentId;
+      };
+      const badPath = (path: string) =>
+        path
+          .split("/")
+          .filter(Boolean)
+          .some((part) => part === "." || part === ".." || part.includes("\\"));
+      let failed = 0;
+      let firstError = "";
+      const noteFail = (err: unknown) => {
+        failed += 1;
+        if (!firstError) firstError = err instanceof Error ? err.message : "未知错误";
+      };
+      // 先建全部目录（含空文件夹），建失败的只记数不中断
+      for (const dirPath of [...emptyDirs].sort(
+        (a, b) => a.split("/").length - b.split("/").length,
+      )) {
+        if (badPath(dirPath)) {
+          noteFail(new Error(`路径「${dirPath}」不合法`));
+          continue;
+        }
+        try {
+          await ensureDir(dirPath);
+        } catch (err) {
+          noteFail(err);
+        }
+      }
+      const byParent = new Map<number | null, File[]>();
+      for (const entry of entries) {
+        if (badPath(entry.relPath)) {
+          noteFail(new Error(`路径「${entry.relPath}」不合法`));
+          continue;
+        }
+        try {
+          const dirs = entry.relPath.split("/").filter(Boolean).slice(0, -1);
+          const parentId = await ensureDir(dirs.join("/"));
+          const list = byParent.get(parentId) ?? [];
+          list.push(entry.file);
+          byParent.set(parentId, list);
+        } catch (err) {
+          noteFail(err);
+        }
+      }
+      let queued = 0;
+      for (const [parentId, files] of byParent) {
+        const accepted = enqueueFiles(files, parentId);
+        queued += accepted;
+        if (accepted === 0 && files.length > 0) {
+          failed += files.length;
+          if (!firstError) firstError = "目标文件夹只读";
+        }
+      }
+      if (queued > 0) {
+        showToast(`已加入上传队列：${queued} 个文件`);
+      } else if (entries.length > 0 && failed === 0) {
+        showToast("没有新文件加入队列（同名同大小已跳过）");
+      } else if (entries.length === 0 && emptyDirs.length > 0 && failed === 0) {
+        showToast("已新建空文件夹");
+      }
+      if (failed > 0) {
+        showToast(`${failed} 项未能加入上传队列${firstError ? `：${firstError}` : ""}`);
+      }
+      invalidateAll();
+    },
+    [enqueueFiles, folderId, invalidateAll, showToast],
+  );
+
+  // input 路径（webkitdirectory）：选回的文件带 webkitRelativePath 才算真
+  // 选了文件夹；没有相对路径说明选择器只给了文件，按多选文件上传并明示。
+  const handleFolderFiles = useCallback(
+    (files: File[]) => {
+      clearPicker();
+      if (files.length === 0) {
+        showToast("没有选到文件");
+        return;
+      }
+      const entries = files.map((file) => ({
+        file,
+        relPath:
+          (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name,
+      }));
+      if (!entries.some((e) => e.relPath.includes("/"))) {
+        setModal(null);
+        setView("files");
+        enqueueFiles(files, folderId);
+        showToast("已按多选文件上传（未保留目录结构）");
+        return;
+      }
+      void enqueueFolderEntries(entries, []);
+    },
+    [clearPicker, enqueueFiles, enqueueFolderEntries, folderId, showToast],
+  );
+
+  const onFolderPickerChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      const files = event.target.files ? Array.from(event.target.files) : [];
+      event.target.value = "";
+      handleFolderFiles(files);
+    },
+    [handleFolderFiles],
+  );
+
+  // showDirectoryPicker 不可用/抛错时的回退：临时挂一个兼容的
+  // input[webkitdirectory] 并直接 click 调起（透明但不是 display:none）。
+  const fallbackFolderInput = useCallback(() => {
+    onPickerLabelClick("folder");
+    try {
+      const input = document.createElement("input");
+      input.type = "file";
+      input.multiple = true;
+      if (SUPPORTS_DIRECTORY_PICKER) {
+        input.setAttribute("webkitdirectory", "");
+        input.setAttribute("directory", "");
+        (input as HTMLInputElement & { webkitdirectory?: boolean }).webkitdirectory = true;
+      }
+      input.setAttribute("aria-label", "选择要上传的文件夹");
+      input.style.cssText =
+        "position:fixed;left:0;right:0;bottom:0;height:1px;opacity:0;";
+      input.addEventListener("change", () => {
+        const files = input.files ? Array.from(input.files) : [];
+        input.remove();
+        handleFolderFiles(files);
+      });
+      input.addEventListener("cancel", () => {
+        input.remove();
+        clearPicker();
+        showToast("已取消选择");
+      });
+      document.body.appendChild(input);
+      input.click();
+    } catch (err) {
+      clearPicker();
+      showToast(`打开选择器失败：${err instanceof Error ? err.message : "未知错误"}`);
+    }
+  }, [clearPicker, handleFolderFiles, onPickerLabelClick, showToast]);
+
+  // showDirectoryPicker 兜底路径（仅 input 不支持选文件夹时）：递归读
+  // 全部文件与子目录（含空文件夹），相对路径以所选文件夹名为根。
+  // 读不到文件时明示失败，不假装空文件夹；异常回退兼容 input。
+  const onPickDirectory = useCallback(async () => {
+    if (!uploadGateRef.current(folderId)) {
+      showToast("当前文件夹只读，不能上传");
+      return;
+    }
+    onPickerLabelClick("folder");
+    const picker = (
+      window as Window & { showDirectoryPicker?: () => Promise<DirHandleLike> }
+    ).showDirectoryPicker;
+    if (typeof picker !== "function") {
+      fallbackFolderInput();
+      return;
+    }
+    const startedAt = Date.now();
+    let root: DirHandleLike;
+    try {
+      root = await picker.call(window);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError" && Date.now() - startedAt >= 600) {
+        clearPicker();
+        showToast("已取消选择");
+        return;
+      }
+      fallbackFolderInput();
+      return;
+    }
+    clearPicker();
+    const entries: { file: File; relPath: string }[] = [];
+    const dirs: string[] = [root.name];
+    let skipped = 0;
+    const walk = async (dir: DirHandleLike, prefix: string): Promise<void> => {
+      for await (const handle of dir.values()) {
+        const relPath = `${prefix}/${handle.name}`;
+        if (handle.kind === "directory") {
+          dirs.push(relPath);
+          await walk(handle, relPath);
+        } else {
+          try {
+            entries.push({ file: await handle.getFile(), relPath });
+          } catch {
+            skipped += 1;
+          }
+        }
+      }
+    };
+    try {
+      await walk(root, root.name);
+    } catch (err) {
+      showToast(`读取所选文件夹失败：${err instanceof Error ? err.message : "未知错误"}`);
+      return;
+    }
+    if (entries.length === 0 && skipped > 0) {
+      showToast("读取所选文件夹失败，请改用「上传文件」多选");
+      return;
+    }
+    await enqueueFolderEntries(entries, dirs);
+    if (skipped > 0) {
+      showToast(`${skipped} 个文件读取失败已跳过`);
+    }
+  }, [
+    clearPicker,
+    enqueueFolderEntries,
+    fallbackFolderInput,
+    folderId,
+    onPickerLabelClick,
+    showToast,
+  ]);
+
+  const onPickerCancel = useCallback(() => {
+    const p = pickerRef.current;
+    clearPicker();
+    showToast(
+      p && Date.now() - p.startedAt < 600 && !p.blurred
+        ? "选择器没打开，请再点一次"
+        : "已取消选择",
+    );
+  }, [clearPicker, showToast]);
+
+  const onPickerCancelRef = useRef(onPickerCancel);
+  onPickerCancelRef.current = onPickerCancel;
+  const attachCancel = useCallback((el: HTMLInputElement | null) => {
+    if (el && !el.dataset.cancelBound) {
+      el.dataset.cancelBound = "1";
+      el.addEventListener("cancel", () => onPickerCancelRef.current());
+    }
+  }, []);
+
+  // 拖拽 + 粘贴上传
+  useEffect(() => {
+    let dragDepth = 0;
+    const onDragEnter = (e: DragEvent) => {
+      if (e.dataTransfer?.types.includes("Files")) {
+        dragDepth += 1;
+        setDragging(true);
+        setTopMenu(null);
+      }
+    };
+    const onDragLeave = () => {
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (dragDepth === 0) setDragging(false);
+    };
+    const onDragOver = (e: DragEvent) => e.preventDefault();
+    const onDrop = (e: DragEvent) => {
+      e.preventDefault();
+      dragDepth = 0;
+      setDragging(false);
+      const files = e.dataTransfer ? Array.from(e.dataTransfer.files) : [];
+      if (files.length > 0) {
+        setView("files");
+        enqueueFiles(files, folderId);
+      }
+    };
+    const onPaste = (e: ClipboardEvent) => {
+      const files = e.clipboardData ? Array.from(e.clipboardData.files) : [];
+      if (files.length > 0) {
+        setView("files");
+        enqueueFiles(files, folderId);
+        showToast(`已粘贴 ${files.length} 个文件，加入上传队列`);
+      }
+    };
+    window.addEventListener("dragenter", onDragEnter);
+    window.addEventListener("dragleave", onDragLeave);
+    window.addEventListener("dragover", onDragOver);
+    window.addEventListener("drop", onDrop);
+    window.addEventListener("paste", onPaste);
+    return () => {
+      window.removeEventListener("dragenter", onDragEnter);
+      window.removeEventListener("dragleave", onDragLeave);
+      window.removeEventListener("dragover", onDragOver);
+      window.removeEventListener("drop", onDrop);
+      window.removeEventListener("paste", onPaste);
+    };
+  }, [enqueueFiles, folderId, showToast]);
+
+  // 搜索防抖
+  useEffect(() => {
+    const t = window.setTimeout(() => setSearchQuery(searchInput.trim()), 300);
+    return () => window.clearTimeout(t);
+  }, [searchInput]);
+
+  useEffect(() => {
+    setSelection(new Set());
+  }, [folderId, view, searchQuery, typeFilter]);
+
+  // ---------- 数据 ----------
+  const searching = searchQuery.length > 0 && view !== "trash" && view !== "storage";
+  const listQuery = useQuery({
+    queryKey: ["listFolder", folderId],
+    queryFn: () => api.listFolder({ folderId }),
+    enabled: view === "files" && !searching,
+  });
+  const searchResult = useQuery({
+    queryKey: ["search", searchQuery],
+    queryFn: () => api.searchFiles({ query: searchQuery }),
+    enabled: searching,
+  });
+  const recentQuery = useQuery({
+    queryKey: ["recent"],
+    queryFn: () => api.listRecent({ limit: 100 }),
+    enabled: view === "recent" && !searching,
+  });
+  const starredQuery = useQuery({
+    queryKey: ["starred"],
+    queryFn: () => api.listStarred({}),
+    enabled: view === "starred" && !searching,
+  });
+  const trashQuery = useQuery({
+    queryKey: ["trash"],
+    queryFn: () => api.listTrash({}),
+    enabled: view === "trash",
+  });
+  const capacityQuery = useQuery({
+    queryKey: ["capacity"],
+    queryFn: () => api.capacity({}),
+  });
+  const duplicatesQuery = useQuery({
+    queryKey: ["duplicates"],
+    queryFn: () => api.duplicates({}),
+    enabled: view === "storage",
+  });
+  const allFoldersQuery = useQuery({
+    queryKey: ["allFolders"],
+    queryFn: () => api.listAllFolders({}),
+    enabled: modal?.type === "move" || modal?.type === "copy",
+  });
+
+  const mutationOpts = {
+    onError: (err: Error) => showToast(`操作失败：${err.message}`),
+    onSettled: invalidateAll,
+  };
+  const createFolderMut = useMutation({
+    mutationFn: (name: string) => api.createFolder({ name, parentId: folderId }),
+    onSuccess: () => {
+      setModal(null);
+      setFolderName("");
+      showToast("文件夹已新建");
+    },
+    ...mutationOpts,
+  });
+  const trashMut = useMutation({
+    mutationFn: (args: { fileIds: number[]; folderIds: number[] }) => api.trashItems(args),
+    onSuccess: (res) => {
+      setSelection(new Set());
+      showToast(`已移入回收站 ${res.trashed} 项，可在回收站恢复`);
+    },
+    ...mutationOpts,
+  });
+  const restoreMut = useMutation({
+    mutationFn: (args: { fileIds: number[]; folderIds: number[] }) => api.restoreItems(args),
+    onSuccess: (res) => {
+      setSelection(new Set());
+      showToast(
+        res.renamed.length > 0
+          ? `已恢复 ${res.restored} 项；同名冲突 ${res.renamed.length} 项已改名：${res.renamed.map((r) => `「${r.from}」→「${r.to}」`).join("、")}`
+          : `已恢复 ${res.restored} 项`,
+      );
+    },
+    ...mutationOpts,
+  });
+  const purgeMut = useMutation({
+    mutationFn: (args: { fileIds: number[]; folderIds: number[] }) => api.purgeItems(args),
+    onSuccess: (res) => {
+      setSelection(new Set());
+      showToast(`已彻底删除 ${res.purgedFiles} 个文件、${res.purgedFolders} 个文件夹`);
+    },
+    ...mutationOpts,
+  });
+  const setNoteMut = useMutation({
+    mutationFn: (args: { fileId: number; note: string }) => api.setFileNote(args),
+    onSuccess: (res) =>
+      showToast(res.file.note ? `「${res.file.name}」备注已保存` : `「${res.file.name}」备注已清空`),
+    ...mutationOpts,
+  });
+  const copyMut = useMutation({
+    mutationFn: (args: { fileIds: number[]; folderIds: number[]; targetFolderId: number | null }) =>
+      api.copyItems(args),
+    onSuccess: (res) => {
+      setModal(null);
+      const copied = res.results.filter((r) => r.status === "copied");
+      const skipped = res.results.filter((r) => r.status === "skipped");
+      const copiedLabel =
+        copied.length === 1
+          ? `已复制为「${copied[0]?.newName ?? copied[0]?.name}」`
+          : `已复制 ${copied.length} 项`;
+      showToast(
+        skipped.length > 0
+          ? `${copiedLabel}；跳过 ${skipped.length} 项：${skipped.map((r) => `「${r.name}」${r.reason ?? ""}`).join("、")}`
+          : copiedLabel,
+      );
+    },
+    ...mutationOpts,
+  });
+  // 移动/复制先选目标：记下要操作的项与默认目标，弹树形选择器，
+  // 确认后才真正移动/复制，取消或点外关闭都不执行。
+  const openTransfer = (
+    type: "move" | "copy",
+    fileIds: number[],
+    folderIds: number[],
+    defaultTarget: number | null,
+  ) => {
+    setTransferTarget(defaultTarget);
+    setModal({ type, fileIds, folderIds });
+  };
+  const moveMut = useMutation({
+    mutationFn: (args: { fileIds: number[]; folderIds: number[]; targetFolderId: number | null }) =>
+      api.moveItems(args),
+    onSuccess: (res) => {
+      setModal(null);
+      setSelection(new Set());
+      const skipped = res.results.filter((r) => r.status === "skipped");
+      showToast(
+        skipped.length > 0
+          ? `已移动 ${res.movedFiles + res.movedFolders} 项；跳过 ${skipped.length} 项：${skipped.map((r) => `「${r.name}」${r.reason ?? ""}`).join("、")}`
+          : `已移动 ${res.movedFiles + res.movedFolders} 项`,
+      );
+    },
+    ...mutationOpts,
+  });
+  const renameMut = useMutation({
+    mutationFn: (args: { fileId: number | null; folderId: number | null; name: string }) =>
+      api.renameItem(args),
+    onSuccess: (res) => {
+      setModal(null);
+      showToast(`已重命名为「${res.name}」`);
+    },
+    onError: (err: Error) => setRenameError(err.message),
+    onSettled: invalidateAll,
+  });
+  // 批量重命名提交：全成功关弹窗清选择；部分失败只把失败项留在预览里
+  // （序号按剩余顺序重排），报告逐项原因，调整后可直接重试。
+  const batchRenameMut = useMutation({
+    mutationFn: (args: {
+      snapshot: BatchRenameItem[];
+      items: { fileId: number | null; folderId: number | null; name: string }[];
+    }) => api.batchRenameItems({ items: args.items }),
+    onSuccess: (res, args) => {
+      const failed = res.results
+        .map((r, i) => ({ result: r, item: args.snapshot[i] }))
+        .filter((x) => !x.result.ok);
+      if (failed.length === 0) {
+        setModal(null);
+        setSelection(new Set());
+        setBatchRenameItems([]);
+        showToast(`已批量重命名 ${res.results.length} 项`);
+        return;
+      }
+      setBatchRenameItems(
+        failed
+          .map((x) => x.item)
+          .filter((x): x is BatchRenameItem => x !== undefined),
+      );
+      setBatchRenameNote(
+        `已成功 ${res.results.length - failed.length} 项，失败 ${failed.length} 项：${failed
+          .map((x) => `「${x.result.oldName || x.item?.name || ""}」${x.result.reason ?? "重命名失败"}`)
+          .join("；")}。失败项留在下面，调整后可重试。`,
+      );
+    },
+    onError: (err: Error) => setBatchRenameNote(`操作失败：${err.message}`),
+    onSettled: invalidateAll,
+  });
+  const starMut = useMutation({
+    mutationFn: (args: { fileIds: number[]; folderIds: number[]; starred: boolean }) =>
+      api.setStarred(args),
+    onSuccess: (_res, args) => showToast(args.starred ? "已加星标" : "已取消星标"),
+    ...mutationOpts,
+  });
+  const purgeExpiredMut = useMutation({
+    mutationFn: () => api.purgeExpiredTrash({}),
+    onSuccess: (res) =>
+      showToast(`已清理删除超过 30 天的 ${res.purgedFiles} 个文件、${res.purgedFolders} 个文件夹`),
+    ...mutationOpts,
+  });
+  const dedupeMut = useMutation({
+    mutationFn: (keep: "oldest" | "newest") => api.dedupeCleanup({ keep }),
+    onSuccess: (res) =>
+      showToast(`重复清理完成：${res.groups} 组重复，${res.trashed} 个文件已移入回收站`),
+    ...mutationOpts,
+  });
+
+  const selectedFileIds = useMemo(
+    () => [...selection].filter((k) => k.startsWith("f:")).map((k) => Number(k.slice(2))),
+    [selection],
+  );
+  const selectedFolderIds = useMemo(
+    () => [...selection].filter((k) => k.startsWith("d:")).map((k) => Number(k.slice(2))),
+    [selection],
+  );
+
+  const toggleSelect = (key: string) => {
+    setSelection((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+  const selecting = selection.size > 0;
+  // 长按约 500ms 进入多选并选中该项（已选中则保持）；右键同样进入。
+  // 移动超过 10px 视为滚动取消；三点/勾选/下载按钮带 data-no-longpress 不触发；
+  // 长按触发后吞掉随之而来的 click，避免误开文件。
+  const longPressRef = useRef<{
+    timer: number;
+    key: string;
+    x: number;
+    y: number;
+  } | null>(null);
+  const longPressFiredRef = useRef(0);
+  const cancelLongPress = useCallback(() => {
+    if (longPressRef.current) window.clearTimeout(longPressRef.current.timer);
+    longPressRef.current = null;
+  }, []);
+  const enterSelect = useCallback((key: string) => {
+    longPressFiredRef.current = Date.now();
+    setSelection((prev) => (prev.has(key) ? prev : new Set(prev).add(key)));
+    try {
+      navigator.vibrate?.(12);
+    } catch {
+      // 无震动能力不影响使用
+    }
+  }, []);
+  const longPressProps = (key: string) => ({
+    onPointerDown: (e: React.PointerEvent) => {
+      if (e.button !== 0) return;
+      if ((e.target as HTMLElement).closest("[data-no-longpress]")) return;
+      cancelLongPress();
+      const timer = window.setTimeout(() => {
+        longPressRef.current = null;
+        enterSelect(key);
+      }, 500);
+      longPressRef.current = { timer, key, x: e.clientX, y: e.clientY };
+    },
+    onPointerMove: (e: React.PointerEvent) => {
+      const cur = longPressRef.current;
+      if (cur && Math.hypot(e.clientX - cur.x, e.clientY - cur.y) > 10) cancelLongPress();
+    },
+    onPointerUp: cancelLongPress,
+    onPointerCancel: cancelLongPress,
+    onPointerLeave: cancelLongPress,
+    onContextMenu: (e: React.MouseEvent) => {
+      if ((e.target as HTMLElement).closest("[data-no-longpress]")) return;
+      e.preventDefault();
+      cancelLongPress();
+      enterSelect(key);
+    },
+    onClickCapture: (e: React.MouseEvent) => {
+      if (Date.now() - longPressFiredRef.current < 700) {
+        e.preventDefault();
+        e.stopPropagation();
+        longPressFiredRef.current = 0;
+      }
+    },
+  });
+  // 圆形勾选圈（多选模式下代替三点菜单位置，点按切换勾选）
+  const renderCheckCircle = (key: string, name: string, compact = false) => {
+    const checked = selection.has(key);
+    return (
+      <button
+        type="button"
+        data-no-longpress
+        aria-label={checked ? `取消选择 ${name}` : `选择 ${name}`}
+        aria-pressed={checked}
+        className={`flex shrink-0 items-center justify-center rounded-full ${
+          // 网格卡片（compact）勾选圈与三点同位：钉在卡片右上角
+          compact ? "absolute right-1 top-1 z-10 h-9 w-9" : "h-11 w-11"
+        } ${checked ? "check-pop" : ""}`}
+        onClick={() => toggleSelect(key)}
+      >
+        <span
+          className={`flex items-center justify-center rounded-full border-2 transition-colors ${
+            compact ? "h-6 w-6 sm:h-7 sm:w-7" : "h-7 w-7"
+          } ${
+            checked
+              ? "border-transparent bg-[var(--text)] text-[var(--bg)]"
+              : "border-[var(--dim)] text-transparent"
+          }`}
+        >
+          <Icon d={PATHS.check} size={17} />
+        </span>
+      </button>
+    );
+  };
+
+  // ---------- 下载：按序拼回 + 逐片校验，进度弹窗可暂停/继续/取消 ----------
+  // 返回分片数组而非拼成一整块：保存/ZIP 都能直接吃分片，省一次大内存复制。
+  const fetchFileBytes = useCallback(
+    async (
+      fileId: number,
+      opts?: {
+        control?: DownloadControl;
+        onProgress?: (doneInFile: number, fileSize: number) => void;
+      },
+    ): Promise<{ name: string; mime: string; size: number; parts: Uint8Array[] }> => {
+      const meta = await api.getFileMeta({ fileId });
+      const parts: Uint8Array[] = [];
+      let done = 0;
+      opts?.onProgress?.(0, meta.file.size);
+      for (const chunk of meta.chunks) {
+        if (opts?.control) await downloadGate(opts.control);
+        const res = await api.downloadChunk({ fileId, idx: chunk.idx });
+        const bytes = base64ToBytes(res.dataBase64);
+        const hash = await sha256Hex(bytes);
+        if (hash !== chunk.sha256 || bytes.length !== chunk.size) {
+          throw new Error(`「${meta.file.name}」分片 ${chunk.idx + 1} 校验失败，下载中止`);
+        }
+        parts.push(bytes);
+        done += bytes.length;
+        opts?.onProgress?.(done, meta.file.size);
+      }
+      if (opts?.control) await downloadGate(opts.control);
+      if (done !== meta.file.size) throw new Error(`「${meta.file.name}」拼回大小不符，下载中止`);
+      return { name: meta.file.name, mime: meta.file.mime, size: meta.file.size, parts };
+    },
+    [],
+  );
+
+  // 开一个下载任务并弹出进度窗；已有下载在跑时拒绝并提示。
+  const beginDownload = useCallback(
+    (title: string): DownloadControl | null => {
+      if (downloadControlRef.current) {
+        showToast("已有下载进行中，先等它完成或取消它再下新的");
+        return null;
+      }
+      const control: DownloadControl = { paused: false, cancelled: false, waiters: [] };
+      downloadControlRef.current = control;
+      setDownloadState({
+        title,
+        current: "准备中…",
+        done: 0,
+        total: 0,
+        paused: false,
+        phase: "downloading",
+        fileIndex: 0,
+        fileCount: 0,
+      });
+      return control;
+    },
+    [showToast],
+  );
+
+  const endDownload = useCallback((control: DownloadControl) => {
+    if (downloadControlRef.current === control) {
+      downloadControlRef.current = null;
+      setDownloadState(null);
+    }
+  }, []);
+
+  const patchDownload = useCallback(
+    (control: DownloadControl, patch: Partial<DownloadState>) => {
+      if (downloadControlRef.current !== control) return;
+      setDownloadState((prev) => (prev ? { ...prev, ...patch } : prev));
+    },
+    [],
+  );
+
+  const pauseDownload = useCallback(() => {
+    const control = downloadControlRef.current;
+    if (!control) return;
+    control.paused = true;
+    setDownloadState((prev) => (prev ? { ...prev, paused: true } : prev));
+  }, []);
+
+  const resumeDownload = useCallback(() => {
+    const control = downloadControlRef.current;
+    if (!control) return;
+    control.paused = false;
+    wakeDownload(control);
+    setDownloadState((prev) => (prev ? { ...prev, paused: false } : prev));
+  }, []);
+
+  const cancelDownload = useCallback(() => {
+    const control = downloadControlRef.current;
+    if (!control) return;
+    control.cancelled = true;
+    control.paused = false;
+    wakeDownload(control);
+  }, []);
+
+  const saveBlob = (blob: Blob, name: string) => {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  };
+
+  const downloadSingle = useCallback(
+    async (file: FileItem) => {
+      const control = beginDownload("下载文件");
+      if (!control) return;
+      void api.touchFile({ fileId: file.id }).catch(() => undefined);
+      try {
+        patchDownload(control, { current: file.name, total: file.size, fileIndex: 1, fileCount: 1 });
+        const { name, mime, parts } = await fetchFileBytes(file.id, {
+          control,
+          onProgress: (doneInFile) => patchDownload(control, { done: doneInFile }),
+        });
+        saveBlob(new Blob(parts as BlobPart[], { type: mime }), name);
+        showToast(`「${name}」下载完成，逐片校验通过`);
+      } catch (err) {
+        if (err instanceof DownloadCancelledError) {
+          showToast("已取消下载");
+        } else {
+          showToast(`下载失败：${err instanceof Error ? err.message : "未知错误"}`);
+        }
+      } finally {
+        endDownload(control);
+      }
+    },
+    [beginDownload, endDownload, fetchFileBytes, patchDownload, showToast],
+  );
+
+  // 文件夹/多选打包 ZIP：保留目录结构（含空文件夹）；总大小超 512 MB
+  // 在下载任何分片前就拦下，明确提示分子文件夹打包。
+  const downloadZip = useCallback(
+    async (
+      fileIds: number[],
+      folderIds: number[],
+      opts?: { zipName?: string; title?: string },
+    ) => {
+      const control = beginDownload(opts?.title ?? "打包下载 ZIP");
+      if (!control) return;
+      try {
+        patchDownload(control, { current: "正在统计文件…" });
+        const { files, directories, totalSize } = await api.listDescendants({
+          fileIds,
+          folderIds,
+        });
+        await downloadGate(control);
+        if (files.length === 0 && directories.length === 0) {
+          showToast("选中项里没有可打包的已传完文件");
+          return;
+        }
+        if (totalSize > ZIP_MAX_BYTES) {
+          setModal({
+            type: "confirm",
+            title: "内容太大，无法一次打包",
+            body: `选中内容共 ${formatSize(totalSize)}，超过单次打包上限 512 MB。打包在浏览器内存里组装，一次打太大的包容易失败甚至让页面崩溃。请打开这个文件夹，分子文件夹逐个打包下载——每个子文件夹在它右侧 ⋯ 菜单里选「打包下载 ZIP」；也可以少选一些文件再试。`,
+            confirmLabel: "知道了",
+            hideCancel: true,
+            onConfirm: () => undefined,
+          });
+          return;
+        }
+        const entries: { path: string; data: Uint8Array[]; directory?: boolean }[] =
+          directories.map((path) => ({ path, data: [], directory: true }));
+        const usedPaths = new Set<string>(directories.map((d) => `${d}/`));
+        let baseDone = 0;
+        for (let i = 0; i < files.length; i += 1) {
+          const f = files[i] as (typeof files)[number];
+          const displayPath = f.path ?? f.name;
+          patchDownload(control, {
+            current: displayPath,
+            done: baseDone,
+            total: totalSize,
+            fileIndex: i + 1,
+            fileCount: files.length,
+          });
+          const { parts } = await fetchFileBytes(f.id, {
+            control,
+            onProgress: (doneInFile) =>
+              patchDownload(control, { done: baseDone + doneInFile }),
+          });
+          baseDone += f.size;
+          let path = displayPath;
+          for (let n = 2; usedPaths.has(path); n += 1) {
+            const dot = displayPath.lastIndexOf(".");
+            const slash = displayPath.lastIndexOf("/");
+            path =
+              dot > slash + 1
+                ? `${displayPath.slice(0, dot)} (${n})${displayPath.slice(dot)}`
+                : `${displayPath} (${n})`;
+          }
+          usedPaths.add(path);
+          entries.push({ path, data: parts });
+        }
+        patchDownload(control, {
+          phase: "packing",
+          current: "正在生成 ZIP…",
+          done: totalSize,
+          total: totalSize,
+        });
+        // 让「正在生成 ZIP」先画出来，再做同步的 CRC + 组装
+        await new Promise((resolve) => window.setTimeout(resolve, 30));
+        const stamp = new Date().toISOString().slice(0, 10);
+        const zipName = (opts?.zipName ?? `文件打包-${stamp}.zip`).replace(
+          /[/\\:*?"<>|]/g,
+          "_",
+        );
+        saveBlob(buildZip(entries), zipName);
+        showToast(
+          files.length > 0
+            ? `已打包 ${files.length} 个文件为 ZIP（保留目录结构），逐片校验通过`
+            : "已打包空文件夹为 ZIP",
+        );
+      } catch (err) {
+        if (err instanceof DownloadCancelledError) {
+          showToast("已取消打包下载");
+        } else {
+          showToast(`打包下载失败：${err instanceof Error ? err.message : "未知错误"}`);
+        }
+      } finally {
+        endDownload(control);
+      }
+    },
+    [beginDownload, endDownload, fetchFileBytes, patchDownload, showToast],
+  );
+
+  const runIntegrity = useCallback(
+    async (fileIds: number[], folderIds: number[]) => {
+      setModal({ type: "integrity", running: true, results: [] });
+      try {
+        const { files } = await api.listDescendants({ fileIds, folderIds });
+        const results: { name: string; ok: boolean; detail: string }[] = [];
+        for (const f of files) {
+          const res = await api.integrityCheck({ fileId: f.id });
+          results.push({ name: f.path ?? f.name, ok: res.ok, detail: res.detail });
+          setModal({ type: "integrity", running: true, results: [...results] });
+        }
+        setModal({ type: "integrity", running: false, results });
+      } catch (err) {
+        setModal(null);
+        showToast(`完整性检查失败：${err instanceof Error ? err.message : "未知错误"}`);
+      }
+    },
+    [showToast],
+  );
+
+  // ---------- 预览：进度 / 取消 / 重试，文本逐页、图片/PDF 逐分片 ----------
+  // 取消口径：令牌自增使在途请求结果作废（单片/单页请求无法中途撤回），
+  // 分片闸门让后续分片不再发出；关预览、取消、重试、换文件都走同一套。
+  const previewTokenRef = useRef(0);
+  const previewControlRef = useRef<DownloadControl | null>(null);
+
+  const stopPreviewLoad = useCallback(() => {
+    previewTokenRef.current += 1;
+    const control = previewControlRef.current;
+    if (control) {
+      control.cancelled = true;
+      control.paused = false;
+      wakeDownload(control);
+      previewControlRef.current = null;
+    }
+  }, []);
+
+  const closePreview = useCallback(() => {
+    stopPreviewLoad();
+    setPreview((prev) => {
+      if (prev?.objectUrl && prev.url) URL.revokeObjectURL(prev.url);
+      return null;
+    });
+  }, [stopPreviewLoad]);
+
+  // 取消加载：首屏加载中取消显示「已取消+重试」；逐页/加载全文时取消保留已显示内容。
+  const cancelPreviewLoad = useCallback(() => {
+    stopPreviewLoad();
+    setPreview((prev) =>
+      prev
+        ? {
+            ...prev,
+            loading: false,
+            loadingMore: false,
+            cancelled: prev.loading ? true : prev.cancelled,
+          }
+        : prev,
+    );
+    showToast("已取消预览加载");
+  }, [showToast, stopPreviewLoad]);
+
+  const openPreview = useCallback(
+    async (file: FileItem) => {
+      stopPreviewLoad();
+      const token = previewTokenRef.current;
+      const control: DownloadControl = { paused: false, cancelled: false, waiters: [] };
+      previewControlRef.current = control;
+      const alive = () => previewTokenRef.current === token;
+      void api.touchFile({ fileId: file.id }).catch(() => undefined);
+      const kind = previewKind(file);
+      const base: Preview = {
+        file, kind, loading: true, error: "", text: "", encoding: "",
+        nextOffset: null, totalChars: 0, url: "", objectUrl: false,
+        progressDone: 0,
+        progressTotal: kind === "text" ? 0 : file.size,
+        progressLabel: kind === "text" ? "正在读取文本…" : "正在加载预览…",
+        cancelled: false, loadingMore: false,
+        editing: false, draft: "", saving: false, editError: "", confirmDiscard: false,
+      };
+      setPreview((prev) => {
+        if (prev?.objectUrl && prev.url) URL.revokeObjectURL(prev.url);
+        return base;
+      });
+      try {
+        if (kind === "text") {
+          // 文本逐页：首屏只取 20000 字符，大文件点「加载更多」逐页续读，不卡死。
+          const res = await api.getFileText({ fileId: file.id, offset: 0, limit: 20000 });
+          if (!alive()) return;
+          setPreview({
+            ...base, loading: false, text: res.text, encoding: res.encoding,
+            nextOffset: res.nextOffset, totalChars: res.totalChars,
+            progressDone: res.text.length, progressTotal: res.totalChars,
+            file: { ...file, updatedAt: res.updatedAt, canWrite: res.canWrite },
+          });
+        } else if (kind === "image" || kind === "pdf") {
+          const { url } = await api.getBlobUrl({ fileId: file.id });
+          if (!alive()) return;
+          if (url) {
+            setPreview({ ...base, loading: false, url, progressDone: file.size });
+          } else if (file.size <= 64 * 1024 * 1024) {
+            // 逐分片拼回并报进度；取消在分片之间生效。
+            const { parts, mime } = await fetchFileBytes(file.id, {
+              control,
+              onProgress: (done, total) => {
+                if (!alive()) return;
+                setPreview((prev) =>
+                  prev ? { ...prev, progressDone: done, progressTotal: total } : prev,
+                );
+              },
+            });
+            if (!alive()) return;
+            const objectUrl = URL.createObjectURL(new Blob(parts as BlobPart[], { type: mime }));
+            setPreview({ ...base, loading: false, url: objectUrl, objectUrl: true, progressDone: file.size });
+          } else {
+            setPreview({ ...base, loading: false, error: "文件较大（多分片且超过 64 MB），请下载后查看。" });
+          }
+        } else {
+          setPreview({ ...base, loading: false });
+        }
+      } catch (err) {
+        if (!alive() || err instanceof DownloadCancelledError) return;
+        setPreview({ ...base, loading: false, error: err instanceof Error ? err.message : "预览失败" });
+      }
+    },
+    [fetchFileBytes, stopPreviewLoad],
+  );
+
+  const loadMoreText = useCallback(async () => {
+    if (!preview || preview.nextOffset === null || preview.loadingMore) return;
+    const token = previewTokenRef.current;
+    const { file, text, nextOffset } = preview;
+    setPreview({ ...preview, loadingMore: true, progressLabel: "正在加载下一页…" });
+    try {
+      const res = await api.getFileText({ fileId: file.id, offset: nextOffset, limit: 20000 });
+      if (previewTokenRef.current !== token) return;
+      const merged = text + res.text;
+      setPreview((prev) =>
+        prev
+          ? {
+              ...prev, text: merged, nextOffset: res.nextOffset, loadingMore: false,
+              progressDone: merged.length, progressTotal: res.totalChars,
+            }
+          : prev,
+      );
+    } catch (err) {
+      if (previewTokenRef.current !== token) return;
+      setPreview((prev) => (prev ? { ...prev, loadingMore: false } : prev));
+      showToast(`加载失败，可重试：${err instanceof Error ? err.message : "未知错误"}`);
+    }
+  }, [preview, showToast]);
+
+  // 进入在线编辑：先把全文逐页加载完（带进度、可取消），再打开编辑框。
+  const startEditText = useCallback(async () => {
+    if (!preview || preview.kind !== "text" || preview.loadingMore) return;
+    if (preview.nextOffset === null) {
+      setPreview({ ...preview, editing: true, draft: preview.text, editError: "", confirmDiscard: false });
+      return;
+    }
+    const token = previewTokenRef.current;
+    let text = preview.text;
+    let offset: number | null = preview.nextOffset;
+    const total = preview.totalChars;
+    setPreview({ ...preview, loadingMore: true, progressLabel: "正在加载全文以便编辑…" });
+    try {
+      while (offset !== null) {
+        const res = await api.getFileText({ fileId: preview.file.id, offset, limit: 20000 });
+        if (previewTokenRef.current !== token) return;
+        text += res.text;
+        offset = res.nextOffset;
+        const doneText = text;
+        const doneOffset = offset;
+        setPreview((prev) =>
+          prev
+            ? {
+                ...prev, text: doneText, nextOffset: doneOffset,
+                progressDone: doneText.length, progressTotal: total,
+              }
+            : prev,
+        );
+      }
+      setPreview((prev) =>
+        prev
+          ? { ...prev, loadingMore: false, editing: true, draft: text, editError: "", confirmDiscard: false }
+          : prev,
+      );
+    } catch (err) {
+      if (previewTokenRef.current !== token) return;
+      setPreview((prev) => (prev ? { ...prev, loadingMore: false } : prev));
+      showToast(`加载全文失败，可重试：${err instanceof Error ? err.message : "未知错误"}`);
+    }
+  }, [preview, showToast]);
+
+  // 保存编辑：baseUpdatedAt 是打开预览时的修改时间，别处改过则服务端报冲突，
+  // 草稿保留在编辑框里，可重新加载最新内容后再决定。
+  const saveEditText = useCallback(async () => {
+    if (!preview || !preview.editing || preview.saving) return;
+    const { file, draft, encoding } = preview;
+    setPreview({ ...preview, saving: true, editError: "" });
+    try {
+      const res = await api.saveTextFile({
+        fileId: file.id,
+        text: draft,
+        baseUpdatedAt: file.updatedAt,
+        encoding,
+      });
+      setPreview((prev) =>
+        prev
+          ? {
+              ...prev, file: res.file, text: draft, totalChars: draft.length,
+              nextOffset: null, encoding: res.encoding, editing: false,
+              saving: false, editError: "", confirmDiscard: false,
+              progressDone: draft.length, progressTotal: draft.length,
+            }
+          : prev,
+      );
+      showToast(`「${res.file.name}」已保存（${res.encoding}）`);
+      invalidateAll();
+    } catch (err) {
+      setPreview((prev) =>
+        prev
+          ? { ...prev, saving: false, editError: err instanceof Error ? err.message : "保存失败" }
+          : prev,
+      );
+    }
+  }, [invalidateAll, preview, showToast]);
+
+  const enterFolder = (id: number | null) => {
+    setView("files");
+    setSearchInput("");
+    setSearchQuery("");
+    setFolderId(id);
+  };
+
+  // ---------- 列表行 ----------
+  const rawFolders: FolderItem[] = searching
+    ? (searchResult.data?.folders ?? [])
+    : view === "trash"
+      ? (trashQuery.data?.folders ?? [])
+      : view === "starred"
+        ? (starredQuery.data?.folders ?? [])
+        : view === "recent"
+          ? []
+          : (listQuery.data?.folders ?? []);
+  const rawFiles: FileItem[] = searching
+    ? (searchResult.data?.files ?? [])
+    : view === "trash"
+      ? (trashQuery.data?.files ?? [])
+      : view === "starred"
+        ? (starredQuery.data?.files ?? [])
+        : view === "recent"
+          ? (recentQuery.data?.files ?? [])
+          : (listQuery.data?.files ?? []);
+  // 排序：文件夹永远在前；组内按所选规则（名称用中文自然序，大小文件夹按总大小）
+  const byName = (a: string, b: string) => a.localeCompare(b, "zh-Hans-CN", { numeric: true });
+  const sortedFolders = [...rawFolders].sort((a, b) => {
+    if (sortKey === "dateAsc") return a.updatedAt.localeCompare(b.updatedAt) || byName(a.name, b.name);
+    if (sortKey === "dateDesc") return b.updatedAt.localeCompare(a.updatedAt) || byName(a.name, b.name);
+    if (sortKey === "sizeAsc") return a.totalSize - b.totalSize || byName(a.name, b.name);
+    if (sortKey === "sizeDesc") return b.totalSize - a.totalSize || byName(a.name, b.name);
+    if (sortKey === "nameDesc" || sortKey === "typeDesc") return byName(b.name, a.name);
+    // 名称（升序）与类型（升序）：文件夹同属一类，组内按名称
+    return byName(a.name, b.name);
+  });
+  const sortedFiles = [...rawFiles].sort((a, b) => {
+    // 最近使用页保持服务端「最近打开」顺序，除非用户改了排序
+    if (view === "recent" && !searching && sortKey === "nameAsc") {
+      const ta = a.lastOpenedAt ?? a.updatedAt;
+      const tb = b.lastOpenedAt ?? b.updatedAt;
+      return tb.localeCompare(ta);
+    }
+    if (sortKey === "dateAsc") return a.updatedAt.localeCompare(b.updatedAt) || byName(a.name, b.name);
+    if (sortKey === "dateDesc") return b.updatedAt.localeCompare(a.updatedAt) || byName(a.name, b.name);
+    if (sortKey === "sizeAsc") return a.size - b.size || byName(a.name, b.name);
+    if (sortKey === "sizeDesc") return b.size - a.size || byName(a.name, b.name);
+    if (sortKey === "typeAsc" || sortKey === "typeDesc") {
+      // 按扩展名分组（无扩展名的在升序时排最后），同类型按名称
+      const ea = a.ext || "￿";
+      const eb = b.ext || "￿";
+      const cmp = ea.localeCompare(eb) || byName(a.name, b.name);
+      return sortKey === "typeAsc" ? cmp : -cmp;
+    }
+    if (sortKey === "nameDesc") return byName(b.name, a.name);
+    return byName(a.name, b.name);
+  });
+  // 类型筛选：非「全部」时只留该类型文件（文件夹只在「全部」下显示）；
+  // 回收站/存储空间不套用筛选，免得进去看不到东西。
+  const effectiveTypeFilter: TypeFilter =
+    view === "trash" || view === "storage" ? "all" : typeFilter;
+  const visibleFolders =
+    effectiveTypeFilter === "all" || effectiveTypeFilter === "folder" ? sortedFolders : [];
+  const visibleFiles =
+    effectiveTypeFilter === "all"
+      ? sortedFiles
+      : effectiveTypeFilter === "folder"
+        ? []
+        : sortedFiles.filter((f) => typeFilterOf(f) === effectiveTypeFilter);
+  // 类型下拉里的计数（当前列表口径）
+  const typeCounts: Record<TypeFilter, number> = {
+    all: rawFolders.length + rawFiles.length,
+    folder: rawFolders.length,
+    image: 0, audio: 0, video: 0, doc: 0, archive: 0, other: 0,
+  };
+  for (const f of rawFiles) typeCounts[typeFilterOf(f)] += 1;
+  const currentType =
+    TYPE_FILTERS.find((t) => t.value === typeFilter) ?? (TYPE_FILTERS[0] as (typeof TYPE_FILTERS)[number]);
+  const visibleKeys = [
+    ...visibleFolders.map((f) => `d:${f.id}`),
+    ...visibleFiles.map((f) => `f:${f.id}`),
+  ];
+  const allSelected = visibleKeys.length > 0 && visibleKeys.every((k) => selection.has(k));
+  // 全选半选态：选了一部分时复选框显示半选
+  const someSelected = !allSelected && visibleKeys.some((k) => selection.has(k));
+
+  // 当前位置（上传/新建目标）能否写：根目录看全局开关，文件夹看它的生效权限。
+  // access 还没读到时先按可写显示，服务端会兜底拦截。
+  const currentFolder =
+    listQuery.data?.folder && listQuery.data.folder.id === folderId
+      ? listQuery.data.folder
+      : null;
+  const canWriteHere =
+    access === undefined
+      ? true
+      : folderId === null
+        ? isOwner || globalCanWrite
+        : (currentFolder?.canWrite ?? (isOwner || globalCanWrite));
+  uploadGateRef.current = (targetFolderId) => {
+    if (isOwner) return true;
+    if (targetFolderId === null) return access === undefined || globalCanWrite;
+    if (targetFolderId === folderId) return canWriteHere;
+    const known = allFoldersQuery.data?.folders.find((f) => f.id === targetFolderId);
+    // 已知文件夹按它的生效权限；未知的是上传整个文件夹时刚建的子文件夹，
+    // 跟随当前文件夹权限（已在入队前校验），服务端也会兜底拦截。
+    return known ? known.canWrite : true;
+  };
+  // 选中项是否全部可写（批量移动/删除/恢复等写操作的前提）
+  const canWriteByKey = new Map<string, boolean>([
+    ...visibleFolders.map((f) => [`d:${f.id}`, f.canWrite] as const),
+    ...visibleFiles.map((f) => [`f:${f.id}`, f.canWrite] as const),
+  ]);
+  const selectedCanWrite =
+    selection.size > 0 && [...selection].every((k) => canWriteByKey.get(k) === true);
+  const allVisibleCanWrite =
+    visibleKeys.length > 0 && visibleKeys.every((k) => canWriteByKey.get(k) === true);
+  const dupCanWrite = (duplicatesQuery.data?.groups ?? []).some((g) =>
+    g.files.some((f) => f.canWrite),
+  );
+  // 选中项明细：多选胶囊栏算总大小、只读数量，并常显协作者权限档位。
+  const selectedItems: { kind: "file" | "folder"; item: FileItem | FolderItem }[] = [
+    ...visibleFolders
+      .filter((f) => selection.has(`d:${f.id}`))
+      .map((item) => ({ kind: "folder" as const, item })),
+    ...visibleFiles
+      .filter((f) => selection.has(`f:${f.id}`))
+      .map((item) => ({ kind: "file" as const, item })),
+  ];
+  const singleSelected = selectedItems.length === 1 ? selectedItems[0] : undefined;
+  // 混选里只读项的数量：>0 时批量写按钮禁用并明示原因（下载不受影响）
+  const selectedReadonlyCount = selectedItems.filter((x) => !x.item.canWrite).length;
+  const selectedBytes = selectedItems.reduce(
+    (sum, x) => sum + (x.kind === "folder" ? (x.item as FolderItem).totalSize : (x.item as FileItem).size),
+    0,
+  );
+  const currentSort =
+    SORT_OPTIONS.find((o) => o.value === sortKey) ?? (SORT_OPTIONS[0] as (typeof SORT_OPTIONS)[number]);
+
+  // ---------- 批量重命名（基础版）----------
+  // 打开时按当前列表顺序快照选中项（文件夹在前，与列表一致）；
+  // 预览里上移/下移/拖拽调序，序号按调序后顺序重排。
+  const openBatchRename = () => {
+    setBatchRenameItems(
+      selectedItems.map(({ kind, item }) => {
+        const dot = item.name.lastIndexOf(".");
+        return {
+          key: `${kind === "folder" ? "d" : "f"}:${item.id}`,
+          kind,
+          id: item.id,
+          name: item.name,
+          ext: kind === "file" && dot > 0 ? item.name.slice(dot) : "",
+        };
+      }),
+    );
+    setBatchPrefix("");
+    setBatchStart("1");
+    setBatchDigits(3);
+    setBatchRenameNote("");
+    setBatchDragKey(null);
+    setModal({ type: "batchRename" });
+  };
+  const moveBatchItem = (index: number, delta: -1 | 1) => {
+    setBatchRenameItems((prev) => {
+      const target = index + delta;
+      if (target < 0 || target >= prev.length) return prev;
+      const next = [...prev];
+      const [moved] = next.splice(index, 1);
+      if (!moved) return prev;
+      next.splice(target, 0, moved);
+      return next;
+    });
+  };
+  // 预览行：新名=前缀+序号（补零）+原扩展名；问题行标红并禁确认。
+  // 同文件夹视图下还比对未选中的同级项重名；搜索/最近/星标跨文件夹时
+  // 只查批内重名，同级冲突由服务端逐项报告。
+  const batchStartNum = /^\d+$/.test(batchStart.trim()) ? Number(batchStart.trim()) : NaN;
+  const batchPreview = batchRenameItems.map((item, i) => {
+    const seq = Number.isNaN(batchStartNum)
+      ? ""
+      : String(batchStartNum + i).padStart(batchDigits, "0");
+    const newName = `${batchPrefix}${seq}${item.ext}`;
+    let problem = "";
+    if (batchPrefix.includes("/") || batchPrefix.includes("\\")) {
+      problem = "前缀不能包含 / 或 \\";
+    } else if (Number.isNaN(batchStartNum)) {
+      problem = "起始序号要是 0 或正整数";
+    } else if (newName.trim() === "" || newName === "." || newName === "..") {
+      problem = "新名不合法";
+    } else if (item.kind === "folder" && newName.length > 255) {
+      problem = "文件夹名最长 255 个字符";
+    } else if (newName.length > 512) {
+      problem = "名称最长 512 个字符";
+    }
+    return { item, newName, problem };
+  });
+  const batchNewNameCounts = new Map<string, number>();
+  for (const row of batchPreview) {
+    batchNewNameCounts.set(row.newName, (batchNewNameCounts.get(row.newName) ?? 0) + 1);
+  }
+  const batchSiblingNames =
+    view === "files" && !searching
+      ? new Set(
+          [
+            ...visibleFolders
+              .filter((f) => !selection.has(`d:${f.id}`))
+              .map((f) => f.name),
+            ...visibleFiles.filter((f) => !selection.has(`f:${f.id}`)).map((f) => f.name),
+          ],
+        )
+      : null;
+  for (const row of batchPreview) {
+    if (row.problem) continue;
+    if ((batchNewNameCounts.get(row.newName) ?? 0) > 1) {
+      row.problem = "与预览中另一项重名";
+    } else if (
+      batchSiblingNames?.has(row.newName) &&
+      row.newName !== row.item.name
+    ) {
+      row.problem = "同一文件夹里已有同名项";
+    }
+  }
+  const batchHasProblem = batchPreview.some((row) => row.problem !== "");
+
+  // ---------- 下载/删除先确认：显示项数与总大小，确认才执行，取消不执行 ----------
+  const confirmDownloadSingle = (file: FileItem) => {
+    setModal({
+      type: "confirm",
+      title: "下载这个文件？",
+      body: `将下载 1 项「${file.name}」，总大小 ${formatSize(file.size)}。逐片校验通过后保存到本机。`,
+      confirmLabel: "下载",
+      onConfirm: () => void downloadSingle(file),
+    });
+  };
+  const confirmDownloadZip = (
+    fileIds: number[],
+    folderIds: number[],
+    opts: {
+      count: number;
+      totalBytes: number;
+      subject?: string;
+      zipName?: string;
+      title?: string;
+    },
+  ) => {
+    setModal({
+      type: "confirm",
+      title: "打包下载 ZIP？",
+      body: `将把 ${opts.count} 项${opts.subject ? `「${opts.subject}」` : ""}打包成一个 ZIP 下载，总大小 ${formatSize(opts.totalBytes)}，保留目录结构。`,
+      confirmLabel: "打包下载",
+      onConfirm: () =>
+        void downloadZip(fileIds, folderIds, { zipName: opts.zipName, title: opts.title }),
+    });
+  };
+  const confirmTrashItems = (
+    fileIds: number[],
+    folderIds: number[],
+    count: number,
+    totalBytes: number,
+    subject?: string,
+    uploading?: boolean,
+  ) => {
+    setModal({
+      type: "confirm",
+      title: "删除到回收站？",
+      body: `将删除 ${count} 项${subject ? `「${subject}」` : ""}，总大小 ${formatSize(totalBytes)}。删除后进回收站，可以恢复${uploading ? "；未传完的分片会一并清理" : ""}。`,
+      confirmLabel: "删除",
+      danger: true,
+      onConfirm: () => trashMut.mutate({ fileIds, folderIds }),
+    });
+  };
+
+  // 列表行（参考云端硬盘）：左图标、中名称+修改日期副信息、右三点；
+  // 多选时右端变圆形勾选圈、整行高亮，点按整行切换勾选；桌面保留左勾选框。
+  const rowClass =
+    "flex min-h-[64px] items-center gap-[11px] rounded-[20px] px-[14px] py-2 transition-colors select-none [-webkit-touch-callout:none] [touch-action:pan-y]";
+  const rowNameClass =
+    "min-w-0 flex-1 text-[17px] font-semibold leading-5 text-[var(--text)] sm:text-[15px]";
+  const rowSubClass =
+    "block text-sm leading-[18px] text-[var(--dim)] mt-0.5 font-mono-num sm:text-[13px]";
+  const rowIconClass = "h-[26px] w-[30px] sm:h-6 sm:w-7";
+  const iconBtnClass =
+    "shrink-0 flex items-center justify-center w-11 h-11 sm:w-9 sm:h-9 rounded-full text-[var(--dim)] hover:bg-[var(--surface-alt)]";
+  const toolbarBtnClass =
+    "flex h-10 items-center gap-1.5 rounded-lg px-3 text-[15px] bg-[var(--surface-alt)] text-[var(--text)] disabled:opacity-50 sm:h-9 sm:text-sm";
+  const primaryBtnClass =
+    "px-4 py-2 rounded-full bg-[var(--accent)] text-[var(--on-accent)] font-medium disabled:opacity-50";
+  const dangerBtnClass =
+    "px-4 py-2 rounded-full bg-[var(--danger)] text-white font-medium disabled:opacity-50";
+  const selectedRowClass = (key: string) =>
+    selection.has(key)
+      ? "bg-[var(--accent-soft)]/60"
+      : selecting
+        ? "hover:bg-[var(--surface-alt)]"
+        : "hover:bg-[var(--surface-alt)]/60";
+
+  const renderFolderRow = (folder: FolderItem) => {
+    const key = `d:${folder.id}`;
+    return (
+      <div key={key} className={`${rowClass} ${selectedRowClass(key)}`} {...longPressProps(key)}>
+        {!selecting && (
+          <input
+            type="checkbox"
+            data-no-longpress
+            aria-label={`选择文件夹 ${folder.name}`}
+            className="hidden h-5 w-5 shrink-0 accent-[#0b57d0] sm:block"
+            checked={selection.has(key)}
+            onChange={() => toggleSelect(key)}
+          />
+        )}
+        <span className="shrink-0 text-[var(--amber)]">
+          <Icon d={PATHS.folder} size={30} className={rowIconClass} />
+        </span>
+        <button
+          type="button"
+          className="min-h-11 flex-1 min-w-0 text-left"
+          aria-label={selecting ? `切换选择文件夹 ${folder.name}` : `打开文件夹 ${folder.name}`}
+          onClick={() =>
+            selecting ? toggleSelect(key) : view !== "trash" && enterFolder(folder.id)
+          }
+        >
+          <span className="flex items-center gap-[6px]">
+            <NameText
+              name={folder.name}
+              isFolder
+              query={searching ? searchQuery : undefined}
+              className={rowNameClass}
+            />
+            {folder.starred && (
+              <span className="shrink-0 text-[var(--amber)]" aria-label="已加星标">
+                <Icon d={PATHS.star} size={16} />
+              </span>
+            )}
+            <AccessBadge item={folder} />
+          </span>
+          <span className={rowSubClass}>
+            {folder.fileCount} 个文件 · {formatSize(folder.totalSize)}
+            {folder.path ? ` · 位于 ${folder.path}` : ""}
+            {folder.trashedAt
+              ? ` · 删除于 ${formatDate(folder.trashedAt)}`
+              : ` · 修改日期 ${formatDate(folder.updatedAt)}`}
+          </span>
+        </button>
+        {selecting ? (
+          renderCheckCircle(key, folder.name)
+        ) : (
+          view !== "trash" && (
+            <button
+              type="button"
+              data-no-longpress
+              className={iconBtnClass}
+              aria-label={`${folder.name} 的更多操作`}
+              onClick={(e) => openItemMenu(e, { folder })}
+            >
+              <Icon d={PATHS.dots} />
+            </button>
+          )
+        )}
+      </div>
+    );
+  };
+
+  const renderFileRow = (file: FileItem) => {
+    const key = `f:${file.id}`;
+    return (
+      <div key={key} className={`${rowClass} ${selectedRowClass(key)}`} {...longPressProps(key)}>
+        {!selecting && (
+          <input
+            type="checkbox"
+            data-no-longpress
+            aria-label={`选择文件 ${file.name}`}
+            className="hidden h-5 w-5 shrink-0 accent-[#0b57d0] sm:block"
+            checked={selection.has(key)}
+            onChange={() => toggleSelect(key)}
+          />
+        )}
+        <span className="shrink-0 text-[var(--dim)]">
+          <Icon d={fileIconPath(file)} size={30} className={rowIconClass} />
+        </span>
+        <button
+          type="button"
+          className="min-h-11 flex-1 min-w-0 text-left"
+          aria-label={selecting ? `切换选择文件 ${file.name}` : `预览文件 ${file.name}`}
+          onClick={() =>
+            selecting
+              ? toggleSelect(key)
+              : file.status === "ready" && void openPreview(file)
+          }
+        >
+          <span className="flex items-center gap-[6px]">
+            <NameText
+              name={file.name}
+              query={searching ? searchQuery : undefined}
+              className={rowNameClass}
+            />
+            {file.starred && (
+              <span className="shrink-0 text-[var(--amber)]" aria-label="已加星标">
+                <Icon d={PATHS.star} size={16} />
+              </span>
+            )}
+            <AccessBadge item={file} />
+          </span>
+          <span className={rowSubClass}>
+            {fileKindLabel(file)} · {formatSize(file.size)} · 修改日期 {formatDate(file.updatedAt)}
+            {file.path !== undefined && file.path !== "" ? ` · 位于 ${file.path}` : ""}
+            {file.trashedAt ? ` · 删除于 ${formatDate(file.trashedAt)}` : ""}
+          </span>
+          {file.note && (
+            <span
+              className="mt-0.5 block truncate text-[13px] leading-[18px] text-[var(--dim)]"
+              title={file.note}
+            >
+              备注：<HighlightText text={file.note} query={searching ? searchQuery : undefined} />
+            </span>
+          )}
+          {file.status === "uploading" && (
+            <span className="block text-xs mt-0.5 text-[var(--amber)]">
+              未传完——重新选择同名同大小文件即可断点续传，或删除清理
+            </span>
+          )}
+        </button>
+        {selecting ? (
+          renderCheckCircle(key, file.name)
+        ) : (
+          <>
+            {view !== "trash" && file.status === "ready" && (
+              <button
+                type="button"
+                data-no-longpress
+                className={`${iconBtnClass} hidden sm:flex`}
+                aria-label={`下载 ${file.name}`}
+                onClick={() => confirmDownloadSingle(file)}
+              >
+                <Icon d={PATHS.download} />
+              </button>
+            )}
+            {view !== "trash" && (
+              <button
+                type="button"
+                data-no-longpress
+                className={iconBtnClass}
+                aria-label={`${file.name} 的更多操作`}
+                onClick={(e) => openItemMenu(e, { file })}
+              >
+                <Icon d={PATHS.dots} />
+              </button>
+            )}
+          </>
+        )}
+      </div>
+    );
+  };
+
+  // 网格卡片（参考云端硬盘）：一行三列（手机/桌面同），上行小图标+名称两行
+  // 省略+三点（多选时变勾选圈），下方预览区（图片真缩略图、文件夹大图标、
+  // 其余类型大图标占位），底部一行副信息；选中整卡高亮，点按切换勾选。
+  // 手机三列卡窄：标题小图标隐藏（预览区已示类型）、字号与预览区收紧，
+  // 桌面恢复原尺寸。
+  const cardNameClass =
+    "line-clamp-2 min-h-9 break-words text-[13px] font-medium leading-[18px] sm:min-h-10 sm:text-[15px] sm:leading-5";
+  // 三点钉在卡片右上角（绝对定位，不随名称长短/副信息漂移）；
+  // 标题行右侧留 pr-9 给它让位，名称不钻到按钮下面。
+  const cardDotsClass =
+    "absolute right-1 top-1 z-10 flex h-9 w-9 items-center justify-center rounded-full text-[var(--dim)] hover:bg-[var(--surface-alt)]";
+  const cardPreviewClass =
+    "mt-1.5 flex h-[72px] w-full cursor-pointer items-center justify-center overflow-hidden rounded-xl sm:mt-2 sm:h-24 sm:rounded-[14px]";
+  const renderFolderCard = (folder: FolderItem) => {
+    const key = `d:${folder.id}`;
+    return (
+      <div
+        key={key}
+        className={`relative flex h-full flex-col rounded-2xl px-2 py-2.5 transition-colors select-none [-webkit-touch-callout:none] [touch-action:pan-y] sm:rounded-[20px] sm:px-3 sm:py-3 ${
+          selection.has(key) ? "bg-[var(--accent-soft)]/70" : "bg-[var(--surface-alt)]"
+        }`}
+        {...longPressProps(key)}
+      >
+        <div className="flex items-start gap-1 pr-9 sm:gap-2">
+          <span className="mt-0.5 hidden shrink-0 text-[var(--amber)] sm:block">
+            <Icon d={PATHS.folder} size={24} />
+          </span>
+          <button
+            type="button"
+            className="min-w-0 flex-1 text-left"
+            aria-label={selecting ? `切换选择文件夹 ${folder.name}` : `打开文件夹 ${folder.name}`}
+            title={folder.name}
+            onClick={() =>
+              selecting ? toggleSelect(key) : view !== "trash" && enterFolder(folder.id)
+            }
+          >
+            <span className={cardNameClass}>
+              <HighlightText text={folder.name} query={searching ? searchQuery : undefined} />
+              {folder.starred && (
+                <span className="ml-1 inline-block align-[-2px] text-[var(--amber)]" aria-label="已加星标">
+                  <Icon d={PATHS.star} size={15} className="h-3.5 w-3.5 sm:h-[15px] sm:w-[15px]" />
+                </span>
+              )}
+            </span>
+          </button>
+          {selecting ? (
+            renderCheckCircle(key, folder.name, true)
+          ) : (
+            view !== "trash" && (
+              <button
+                type="button"
+                data-no-longpress
+                className={cardDotsClass}
+                aria-label={`${folder.name} 的更多操作`}
+                onClick={(e) => openItemMenu(e, { folder })}
+              >
+                <Icon d={PATHS.dots} />
+              </button>
+            )
+          )}
+        </div>
+        <div
+          aria-hidden="true"
+          className={`${cardPreviewClass} bg-[var(--surface)] text-[var(--amber)]`}
+          onClick={() =>
+            selecting ? toggleSelect(key) : view !== "trash" && enterFolder(folder.id)
+          }
+        >
+          <Icon d={PATHS.folder} size={64} className="h-11 w-11 sm:h-16 sm:w-16" />
+        </div>
+        <span className="mt-1.5 flex min-h-5 flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] leading-4 text-[var(--dim)] font-mono-num sm:mt-2 sm:flex-nowrap sm:text-xs">
+          <span className="min-w-0 truncate">
+            {folder.fileCount} 个文件 · {formatSize(folder.totalSize)}
+            {folder.path ? ` · 位于 ${folder.path}` : ""}
+          </span>
+          <AccessBadge item={folder} />
+        </span>
+        {!selecting && (
+          <input
+            type="checkbox"
+            data-no-longpress
+            aria-label={`选择文件夹 ${folder.name}`}
+            className="absolute bottom-2.5 right-3 hidden h-5 w-5 accent-[#0b57d0] sm:block"
+            checked={selection.has(key)}
+            onChange={() => toggleSelect(key)}
+          />
+        )}
+      </div>
+    );
+  };
+
+  const renderFileCard = (file: FileItem) => {
+    const key = `f:${file.id}`;
+    const isImage = previewKind(file) === "image";
+    return (
+      <div
+        key={key}
+        className={`relative flex h-full flex-col rounded-2xl border px-2 py-2.5 transition-colors select-none [-webkit-touch-callout:none] [touch-action:pan-y] sm:rounded-[20px] sm:px-3 sm:py-3 ${
+          selection.has(key)
+            ? "border-transparent bg-[var(--accent-soft)]/70"
+            : "border-[var(--border)] bg-[var(--surface)]"
+        }`}
+        {...longPressProps(key)}
+      >
+        <div className="flex items-start gap-1 pr-9 sm:gap-2">
+          <span className="mt-0.5 hidden shrink-0 text-[var(--dim)] sm:block">
+            <Icon d={fileIconPath(file)} size={24} />
+          </span>
+          <button
+            type="button"
+            className="min-w-0 flex-1 text-left"
+            aria-label={selecting ? `切换选择文件 ${file.name}` : `预览文件 ${file.name}`}
+            title={file.name}
+            onClick={() =>
+              selecting
+                ? toggleSelect(key)
+                : file.status === "ready" && void openPreview(file)
+            }
+          >
+            <span className={cardNameClass}>
+              <HighlightText text={file.name} query={searching ? searchQuery : undefined} />
+              {file.starred && (
+                <span className="ml-1 inline-block align-[-2px] text-[var(--amber)]" aria-label="已加星标">
+                  <Icon d={PATHS.star} size={15} className="h-3.5 w-3.5 sm:h-[15px] sm:w-[15px]" />
+                </span>
+              )}
+            </span>
+          </button>
+          {selecting ? (
+            renderCheckCircle(key, file.name, true)
+          ) : (
+            view !== "trash" && (
+              <button
+                type="button"
+                data-no-longpress
+                className={cardDotsClass}
+                aria-label={`${file.name} 的更多操作`}
+                onClick={(e) => openItemMenu(e, { file })}
+              >
+                <Icon d={PATHS.dots} />
+              </button>
+            )
+          )}
+        </div>
+        <div
+          aria-hidden="true"
+          className={`${cardPreviewClass} bg-[var(--surface-alt)] text-[var(--dim)]`}
+          onClick={() =>
+            selecting
+              ? toggleSelect(key)
+              : file.status === "ready" && void openPreview(file)
+          }
+        >
+          {isImage && file.size <= 3 * 1024 * 1024 ? (
+            <ImageThumb file={file} />
+          ) : (
+            <span className="flex flex-col items-center gap-0.5 sm:gap-1">
+              <Icon d={fileIconPath(file)} size={44} className="h-9 w-9 sm:h-11 sm:w-11" />
+              <span className="text-[11px] font-medium sm:text-xs">{fileKindLabel(file)}</span>
+            </span>
+          )}
+        </div>
+        <span className="mt-1.5 block truncate text-[11px] leading-4 text-[var(--dim)] font-mono-num sm:mt-2 sm:text-xs">
+          {formatSize(file.size)} · {formatDate(file.updatedAt)}
+          {file.path ? ` · 位于 ${file.path}` : ""}
+        </span>
+        {file.note && (
+          <span className="mt-0.5 block truncate text-[11px] leading-4 text-[var(--dim)] sm:text-xs" title={file.note}>
+            备注：<HighlightText text={file.note} query={searching ? searchQuery : undefined} />
+          </span>
+        )}
+        {file.status === "uploading" && (
+          <span className="mt-0.5 block text-[11px] leading-4 text-[var(--amber)] sm:text-xs">未传完，可断点续传</span>
+        )}
+        <span className="mt-1 flex min-h-5 items-center">
+          <AccessBadge item={file} />
+        </span>
+        {!selecting && (
+          <input
+            type="checkbox"
+            data-no-longpress
+            aria-label={`选择文件 ${file.name}`}
+            className="absolute bottom-2.5 right-3 hidden h-5 w-5 accent-[#0b57d0] sm:block"
+            checked={selection.has(key)}
+            onChange={() => toggleSelect(key)}
+          />
+        )}
+      </div>
+    );
+  };
+
+  const queue = queueRef.current;
+  const queueCounts = {
+    active: queue.filter((q) => q.status === "queued" || q.status === "uploading" || q.status === "retry-wait").length,
+    done: queue.filter((q) => q.status === "done").length,
+    skipped: queue.filter((q) => q.status === "skipped").length,
+    failed: queue.filter((q) => q.status === "failed" || q.status === "discarded").length,
+  };
+  const capacity = capacityQuery.data;
+  const listLoading =
+    (searching && searchResult.isPending) ||
+    (view === "files" && !searching && listQuery.isPending) ||
+    (view === "recent" && !searching && recentQuery.isPending) ||
+    (view === "starred" && !searching && starredQuery.isPending) ||
+    (view === "trash" && trashQuery.isPending);
+  const listError = searching
+    ? searchResult.error
+    : view === "trash"
+      ? trashQuery.error
+      : view === "recent"
+        ? recentQuery.error
+        : view === "starred"
+          ? starredQuery.error
+          : listQuery.error;
+
+  // 三点菜单面板：桌面锚定下拉（贴按钮、靠边夹紧、放不下向上翻），移动底部抽屉
+  const isItemMenu = modal?.type === "item" || modal?.type === "itemAccess";
+  const menuAnchor = isItemMenu ? modal.anchor : null;
+  const menuPanelStyle: React.CSSProperties | undefined =
+    isItemMenu && isDesktop && menuAnchor
+      ? (() => {
+          const width = Math.min(320, window.innerWidth - 16);
+          const left = Math.min(
+            Math.max(8, menuAnchor.right - width),
+            Math.max(8, window.innerWidth - width - 8),
+          );
+          const spaceBelow = window.innerHeight - menuAnchor.bottom - 12;
+          const flipUp = spaceBelow < 260 && menuAnchor.top > window.innerHeight / 2;
+          return flipUp
+            ? {
+                left,
+                width,
+                bottom: window.innerHeight - menuAnchor.top + 4,
+                maxHeight: Math.max(160, menuAnchor.top - 12),
+              }
+            : {
+                left,
+                width,
+                top: menuAnchor.bottom + 4,
+                maxHeight: Math.max(160, spaceBelow),
+              };
+        })()
+      : undefined;
+
+  // 顶部下拉菜单统一样式（我的文件/类型/排序/授权/更多）
+  // 四下拉手机等宽一格（w-full 撑满格子、文字截断不溢出），桌面自然宽
+  const dropBtnClass =
+    "flex h-10 w-full min-w-0 items-center justify-center gap-1 rounded-full bg-[var(--surface-alt)] px-2 text-[13px] transition-colors hover:bg-[var(--border)] disabled:opacity-50 sm:w-auto sm:gap-1.5 sm:px-3.5 sm:text-sm";
+  const dropBtnActiveClass =
+    "flex h-10 w-full min-w-0 items-center justify-center gap-1 rounded-full bg-[var(--accent-soft)] px-2 text-[13px] font-medium text-[var(--accent)] transition-colors disabled:opacity-50 sm:w-auto sm:gap-1.5 sm:px-3.5 sm:text-sm";
+  const dropPanelClass =
+    "menu-pop fixed z-[90] overflow-y-auto rounded-[20px] border border-[var(--border)] bg-[var(--surface)] py-2 shadow-2xl";
+  // 面板定位：贴按钮下方，横向夹紧在屏幕内（靠边自动改对齐），
+  // 高度只占按钮下方到屏幕底部（手机再预留底部导航 96px），放不下且按钮在下半屏时向上翻。
+  const topPanelStyle = (
+    preferredWidth: number,
+    align: "left" | "right",
+  ): React.CSSProperties => {
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const width = Math.min(preferredWidth, vw - 16);
+    const a = topMenuAnchor;
+    if (!a) return { width, left: 8, top: 8 };
+    const rawLeft = align === "right" ? a.right - width : a.left;
+    const left = Math.min(Math.max(8, rawLeft), Math.max(8, vw - width - 8));
+    const top = a.bottom + 6;
+    const spaceBelow = vh - top - (vw < 640 ? 96 : 16);
+    if (spaceBelow < 220 && a.top > vh / 2) {
+      return { width, left, bottom: vh - a.top + 6, maxHeight: Math.max(160, a.top - 16) };
+    }
+    return { width, left, top, maxHeight: Math.max(160, spaceBelow) };
+  };
+  const dropItemClass =
+    "flex min-h-11 w-full items-center gap-2.5 px-4 py-2 text-left text-[15px] hover:bg-[var(--surface-alt)] disabled:opacity-60";
+
+  const navTabs: { key: View; label: string; short: string; icon: string }[] = [
+    { key: "files", label: "我的文件", short: "我的文件", icon: PATHS.folder },
+    { key: "recent", label: "最近使用", short: "最近", icon: PATHS.clock },
+    { key: "starred", label: "已加星标", short: "星标", icon: PATHS.star },
+    { key: "trash", label: "回收站", short: "回收站", icon: PATHS.trash },
+    { key: "storage", label: "存储空间", short: "存储", icon: PATHS.storage },
+  ];
+  const goView = (key: View) => {
+    setSearchInput("");
+    setSearchQuery("");
+    if (key === "files") setFolderId(null);
+    setView(key);
+  };
+  // 「我的文件」下拉按钮上显示当前视图（搜索时按我的文件算）
+  const currentViewTab = navTabs.find(
+    (t) => t.key === (searching ? "files" : view),
+  ) ?? { key: "files" as View, label: "我的文件", short: "我的文件", icon: PATHS.folder };
+
+  return (
+    <div className="min-h-dvh-safe bg-[var(--bg)] text-[var(--text)]">
+      <SafeAreaTopScrim backgroundColor="var(--bg)" />
+      {/* 点外关闭顶部下拉：遮罩放根层全屏，盖住文件卡片/FAB/批量栏，
+          菜单打开时 header 抬到遮罩之上，面板可点、菜单可直接切换 */}
+      {topMenu && (
+        <button
+          type="button"
+          aria-label="关闭下拉菜单"
+          className="fixed inset-0 z-[80] cursor-default"
+          onClick={() => setTopMenu(null)}
+        />
+      )}
+      {dragging && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--accent)]/80 pointer-events-none px-6">
+          <p className="text-white text-xl font-display text-center">
+            松手上传到{folderId === null ? "「我的文件」" : "当前文件夹"}
+          </p>
+        </div>
+      )}
+
+      {/* 单列布局：入口已合并进顶部「我的文件」下拉，手机/桌面同一行四下拉 */}
+      <div className="mx-auto w-full max-w-[1000px]">
+        <div className="min-w-0">
+      <header className={`${topMenu ? "z-[85]" : "z-30"} relative bg-[var(--bg)] pt-safe lg:sticky lg:top-0`}>
+        <div className="px-[14px] pt-2 pb-1 sm:px-6 lg:pt-6 lg:pb-2">
+          <div className="relative">
+            <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--dim)]">
+              <Icon d={PATHS.search} size={20} />
+            </span>
+            <input
+              {...FIELDS.searchFiles.query}
+              aria-label="搜索文件名/备注"
+              placeholder="搜索文件名/备注"
+              value={searchInput}
+              onChange={(e) => {
+                setSearchInput(e.target.value);
+                if (e.target.value.trim() && (view === "trash" || view === "storage")) {
+                  setView("files");
+                }
+              }}
+              className="h-11 w-full rounded-full bg-[var(--surface-alt)] border border-transparent pl-11 pr-10 text-sm outline-none focus:bg-[var(--surface)] focus:border-[var(--accent)] lg:h-12"
+            />
+            {searchInput && (
+              <button
+                type="button"
+                aria-label="清除搜索"
+                className="absolute right-1 top-1/2 -translate-y-1/2 w-9 h-9 flex items-center justify-center rounded-full text-[var(--dim)]"
+                onClick={() => setSearchInput("")}
+              >
+                <Icon d={PATHS.close} size={18} />
+              </button>
+            )}
+          </div>
+
+          {/* 工具行：一行四下拉（我的文件/类型/授权/更多）；多选时变已选状态栏 */}
+          {selecting ? (
+            <div className="relative z-[60] mt-1.5 flex items-center gap-1 lg:mt-2">
+              <button
+                type="button"
+                aria-label="退出多选"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full hover:bg-[var(--surface-alt)]"
+                onClick={() => setSelection(new Set())}
+              >
+                <Icon d={PATHS.close} size={22} />
+              </button>
+              <span className="min-w-0 truncate text-[17px] font-medium" role="status">
+                已选择 {selection.size} 项
+              </span>
+              <span className="flex-1" />
+              <button
+                type="button"
+                aria-label="下载已选项"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[var(--accent)] hover:bg-[var(--surface-alt)]"
+                onClick={() => {
+                  if (singleSelected?.kind === "file") {
+                    confirmDownloadSingle(singleSelected.item as FileItem);
+                  } else {
+                    confirmDownloadZip(selectedFileIds, selectedFolderIds, {
+                      count: selection.size,
+                      totalBytes: selectedBytes,
+                    });
+                  }
+                }}
+              >
+                <Icon d={PATHS.download} size={22} />
+              </button>
+              {view === "trash" ? (
+                <button
+                  type="button"
+                  aria-label="恢复已选项"
+                  disabled={!selectedCanWrite}
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[var(--accent)] hover:bg-[var(--surface-alt)] disabled:opacity-45"
+                  onClick={() =>
+                    restoreMut.mutate({ fileIds: selectedFileIds, folderIds: selectedFolderIds })
+                  }
+                >
+                  <Icon d={PATHS.restore} size={22} />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  aria-label="删除已选项"
+                  disabled={!selectedCanWrite}
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[var(--brick)] hover:bg-[var(--surface-alt)] disabled:opacity-45"
+                  onClick={() =>
+                    confirmTrashItems(
+                      selectedFileIds,
+                      selectedFolderIds,
+                      selection.size,
+                      selectedBytes,
+                    )
+                  }
+                >
+                  <Icon d={PATHS.trash} size={22} />
+                </button>
+              )}
+              <button
+                type="button"
+                aria-label={allSelected ? "取消全选当前列表" : "全选当前列表"}
+                aria-pressed={allSelected}
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[var(--accent)] hover:bg-[var(--surface-alt)]"
+                onClick={() =>
+                  setSelection(allSelected ? new Set() : new Set(visibleKeys))
+                }
+              >
+                <Icon d={PATHS.grid} size={22} />
+              </button>
+            </div>
+          ) : (
+            <div className="relative z-[60] mt-2 grid grid-cols-[1.35fr_0.9fr_0.9fr_0.85fr] items-center gap-1.5 sm:flex sm:gap-2">
+              {/* 我的文件下拉：入口行合并于此（我的文件/最近/星标/回收站/存储），
+                  按钮上显示当前视图 */}
+              <div className="relative min-w-0">
+                <button
+                  type="button"
+                  aria-label={`云盘入口，当前${currentViewTab.label}`}
+                  aria-haspopup="menu"
+                  aria-expanded={topMenu === "view"}
+                  className={topMenu === "view" || view !== "files" ? dropBtnActiveClass : dropBtnClass}
+                  onClick={(e) => toggleTopMenu("view", e)}
+                >
+                  <span className="hidden shrink-0 sm:block">
+                    <Icon d={currentViewTab.icon} size={17} />
+                  </span>
+                  <span className="min-w-0 truncate sm:hidden">{currentViewTab.short}</span>
+                  <span className="hidden truncate sm:inline">{currentViewTab.label}</span>
+                  <span className="shrink-0">
+                    <Icon d={PATHS.chevronDown} size={16} />
+                  </span>
+                </button>
+                {topMenu === "view" && (
+                  <div role="menu" aria-label="云盘入口" data-top-menu-panel="" style={topPanelStyle(248, "left")} className={dropPanelClass}>
+                    {navTabs.map((tab) => {
+                      const active = !searching && view === tab.key;
+                      return (
+                        <button
+                          key={tab.key}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={active}
+                          aria-label={tab.label}
+                          aria-current={active ? "page" : undefined}
+                          className={`${dropItemClass} ${active ? "font-medium text-[var(--accent)]" : ""}`}
+                          onClick={() => {
+                            setTopMenu(null);
+                            goView(tab.key);
+                          }}
+                        >
+                          <span className="shrink-0 text-[var(--dim)]">
+                            <Icon d={tab.icon} size={19} />
+                          </span>
+                          <span className="flex-1">{tab.label}</span>
+                          {tab.key === "storage" && (
+                            <span className="text-[13px] text-[var(--dim)] font-mono-num">
+                              {capacity ? formatSize(capacity.usedBytes) : "…"}
+                            </span>
+                          )}
+                          {active && <Icon d={PATHS.check} size={18} />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* 类型下拉：全部/文件夹/图片/音乐/视频/文档/压缩包/其他，带计数；
+                  回收站/存储里不套用筛选，按钮保留占位但禁用明示 */}
+              <div className="relative min-w-0">
+                  <button
+                    type="button"
+                    aria-label={
+                      view === "trash" || view === "storage"
+                        ? "类型筛选（当前页面不适用）"
+                        : `类型筛选，当前${currentType.label}`
+                    }
+                    aria-haspopup="menu"
+                    aria-expanded={topMenu === "type"}
+                    disabled={view === "trash" || view === "storage"}
+                    title={view === "trash" || view === "storage" ? "当前页面不按类型筛选" : undefined}
+                    className={typeFilter !== "all" || topMenu === "type" ? dropBtnActiveClass : dropBtnClass}
+                    onClick={(e) => toggleTopMenu("type", e)}
+                  >
+                    <span className="hidden shrink-0 sm:block">
+                      <Icon d={currentType.icon} size={17} />
+                    </span>
+                    <span className="min-w-0 truncate sm:hidden">
+                      {typeFilter === "all" ? "类型" : currentType.label}
+                    </span>
+                    <span className="hidden truncate sm:inline">类型·{currentType.label}</span>
+                    <span className="shrink-0">
+                      <Icon d={PATHS.chevronDown} size={16} />
+                    </span>
+                  </button>
+                  {topMenu === "type" && (
+                    <div role="menu" aria-label="类型筛选" data-top-menu-panel="" style={topPanelStyle(240, "left")} className={dropPanelClass}>
+                      <p className="px-4 pb-1 pt-1.5 text-sm font-medium text-[var(--dim)]">按类型查看</p>
+                      {TYPE_FILTERS.map((t) => (
+                        <button
+                          key={t.value}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={typeFilter === t.value}
+                          aria-label={t.value === "all" ? "全部类型" : `只看${t.label}`}
+                          className={`${dropItemClass} ${typeFilter === t.value ? "font-medium text-[var(--accent)]" : ""}`}
+                          onClick={() => {
+                            setTypeFilter(t.value);
+                            setTopMenu(null);
+                          }}
+                        >
+                          <span className="shrink-0 text-[var(--dim)]">
+                            <Icon d={t.icon} size={19} />
+                          </span>
+                          <span className="flex-1">{t.label}</span>
+                          <span className="text-[13px] text-[var(--dim)] font-mono-num">
+                            {typeCounts[t.value]}
+                          </span>
+                          {typeFilter === t.value && <Icon d={PATHS.check} size={18} />}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+              </div>
+
+              {/* 授权下拉：全局协作者权限生效值，只有主人能改，协作者只看 */}
+              <div className="relative min-w-0">
+                <button
+                  type="button"
+                  aria-label={`协作者权限，当前${access ? ACCESS_SHORT[access.collaboratorAccess] : "读取中"}`}
+                  aria-haspopup="menu"
+                  aria-expanded={topMenu === "access"}
+                  className={topMenu === "access" ? dropBtnActiveClass : dropBtnClass}
+                  onClick={(e) => toggleTopMenu("access", e)}
+                >
+                  <span className="hidden shrink-0 sm:block">
+                    <Icon d={PATHS.shield} size={17} />
+                  </span>
+                  <span className="min-w-0 truncate sm:hidden">授权</span>
+                  <span className="hidden truncate sm:inline">
+                    授权·{access ? ACCESS_SHORT[access.collaboratorAccess] : "…"}
+                  </span>
+                  <span className="shrink-0">
+                    <Icon d={PATHS.chevronDown} size={16} />
+                  </span>
+                </button>
+                {topMenu === "access" && (
+                  <div role="menu" aria-label="协作者权限" data-top-menu-panel="" style={topPanelStyle(288, "left")} className={dropPanelClass}>
+                    <p className="px-4 pb-1 pt-1.5 text-sm font-medium text-[var(--dim)]">
+                      协作者权限（全局）
+                    </p>
+                    {(
+                      [
+                        { value: "full", label: "全读写", desc: "协作者可查看、下载和修改" },
+                        { value: "readonly", label: "只读", desc: "协作者只能查看和下载" },
+                        { value: "off", label: "关闭", desc: "协作者看不到（单独开放的除外）" },
+                      ] as { value: "full" | "readonly" | "off"; label: string; desc: string }[]
+                    ).map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={access?.collaboratorAccess === opt.value}
+                        aria-label={`协作者权限设为${opt.label}`}
+                        disabled={!access?.canManage || setAccessMut.isPending}
+                        className={`${dropItemClass} ${access?.collaboratorAccess === opt.value ? "font-medium text-[var(--accent)]" : ""}`}
+                        onClick={() => {
+                          if (access && access.collaboratorAccess !== opt.value) {
+                            setAccessMut.mutate(opt.value);
+                          }
+                          setTopMenu(null);
+                        }}
+                      >
+                        <span className="min-w-0 flex-1">
+                          <span className="block">{opt.label}</span>
+                          <span className="block truncate text-[13px] font-normal text-[var(--dim)]">
+                            {opt.desc}
+                          </span>
+                        </span>
+                        {access?.collaboratorAccess === opt.value && (
+                          <Icon d={PATHS.check} size={18} />
+                        )}
+                      </button>
+                    ))}
+                    {!access?.canManage && (
+                      <p className="px-4 pb-1.5 pt-1 text-[13px] text-[var(--dim)]">
+                        只有主人能修改权限，你当前只能查看。
+                      </p>
+                    )}
+                    {view === "files" && !searching && folderId !== null && currentFolder && (
+                      <>
+                        <div className="mx-4 my-1.5 border-t border-[var(--border)]" />
+                        <p className="px-4 pb-1 text-sm font-medium text-[var(--dim)]">本文件夹</p>
+                        <div className="flex items-center gap-2 px-4 py-1.5 text-[15px]">
+                          <span className="flex-1">
+                            {ACCESS_LABEL[currentFolder.effectiveAccess]}
+                            <span className="text-[13px] text-[var(--dim)]">
+                              （{accessSourceLabel("folder", currentFolder.effectiveSource)}）
+                            </span>
+                          </span>
+                          {isOwner && (
+                            <button
+                              type="button"
+                              aria-label="设置本文件夹协作者权限"
+                              className="shrink-0 rounded-full bg-[var(--surface-alt)] px-3 py-1.5 text-sm font-medium text-[var(--accent)]"
+                              onClick={() => {
+                                setTopMenu(null);
+                                setModal({ type: "folderAccess" });
+                              }}
+                            >
+                              单独设置
+                            </button>
+                          )}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <span className="hidden sm:block sm:flex-1" />
+
+              {/* 更多下拉：新建/打包下载/全选收纳于此（存储只在「我的文件」下拉，不重复） */}
+              <div className="relative min-w-0">
+                <button
+                  type="button"
+                  aria-label="更多"
+                  aria-haspopup="menu"
+                  aria-expanded={topMenu === "more"}
+                  className={topMenu === "more" ? dropBtnActiveClass : dropBtnClass}
+                  onClick={(e) => toggleTopMenu("more", e)}
+                >
+                  <span className="min-w-0 truncate">更多</span>
+                  <span className="shrink-0">
+                    <Icon d={PATHS.chevronDown} size={16} />
+                  </span>
+                </button>
+                {topMenu === "more" && (
+                  <div role="menu" aria-label="更多" data-top-menu-panel="" style={topPanelStyle(256, "right")} className={dropPanelClass}>
+                    {view !== "trash" && view !== "storage" && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        aria-label="新建文件或文件夹"
+                        className={dropItemClass}
+                        onClick={() => {
+                          setTopMenu(null);
+                          openNewModal();
+                        }}
+                      >
+                        <span className="shrink-0 text-[var(--dim)]"><Icon d={PATHS.plus} size={19} /></span>
+                        新建文件/文件夹
+                      </button>
+                    )}
+                    {view === "files" && !searching && folderId !== null && currentFolder && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        aria-label="打包下载本文件夹 ZIP"
+                        className={dropItemClass}
+                        onClick={() => {
+                          setTopMenu(null);
+                          confirmDownloadZip([], [currentFolder.id], {
+                            count: 1,
+                            totalBytes: currentFolder.totalSize,
+                            subject: currentFolder.name,
+                            zipName: `${currentFolder.name}.zip`,
+                            title: `打包下载「${currentFolder.name}」`,
+                          });
+                        }}
+                      >
+                        <span className="shrink-0 text-[var(--dim)]"><Icon d={PATHS.download} size={19} /></span>
+                        打包下载本文件夹
+                      </button>
+                    )}
+                    {view !== "storage" && visibleKeys.length > 0 && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        aria-label="全选当前列表"
+                        className={dropItemClass}
+                        onClick={() => {
+                          setTopMenu(null);
+                          setSelection(new Set(visibleKeys));
+                        }}
+                      >
+                        <span className="shrink-0 text-[var(--dim)]"><Icon d={PATHS.check} size={19} /></span>
+                        全选当前列表（{visibleKeys.length} 项）
+                      </button>
+                    )}
+                    <p className="px-4 pb-1.5 pt-2 text-[13px] leading-relaxed text-[var(--dim)]">
+                      长按文件或文件夹可进入多选，之后点按逐个加选。
+                    </p>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+          {access && !access.canManage && (
+            <p className="mt-1 truncate px-1 text-xs text-[var(--dim)] lg:text-[13px]">
+              {access.collaboratorAccess === "off"
+                ? access.hasOpenOverrides
+                  ? "全局已关闭，单独开放的文件夹/文件仍可访问"
+                  : "主人已关闭协作者访问"
+                : access.canWrite
+                  ? "你可以查看、下载和修改文件（单独设置的位置以其权限为准）"
+                  : "你可以查看和下载，不能修改（单独开放的位置除外）"}
+            </p>
+          )}
+          <div className="flex items-center gap-2 lg:flex-col lg:items-stretch lg:gap-0">
+          <nav aria-label="面包屑" className="flex shrink-0 items-center gap-1 overflow-x-auto whitespace-nowrap py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:min-w-0 lg:shrink">
+            {view === "files" && !searching &&
+              (listQuery.data?.breadcrumb ?? [
+                { id: null, name: "我的文件", accessible: true },
+              ]).map((crumb, i, arr) => (
+                <span key={`${crumb.id}-${i}`} className="flex items-center gap-1">
+                  {i > 0 && <span className="text-[var(--dim)]">/</span>}
+                  {crumb.accessible ? (
+                    <button
+                      type="button"
+                      aria-label={`返回 ${crumb.name}`}
+                      className={`px-1 py-0.5 rounded-full text-base ${
+                        i === arr.length - 1
+                          ? "font-bold"
+                          : "text-[var(--dim)] hover:bg-[var(--surface-alt)]"
+                      }`}
+                      onClick={() => enterFolder(crumb.id)}
+                    >
+                      {crumb.name}
+                    </button>
+                  ) : (
+                    // 被关闭的祖先文件夹：名字打码、不可点（当前文件夹是单独开放的）
+                    <span className="px-1 py-0.5 text-base text-[var(--dim)]" aria-label="已关闭的文件夹">
+                      {crumb.name}
+                    </span>
+                  )}
+                </span>
+              ))}
+            {searching && (
+              <span className="px-1 text-base font-bold">
+                搜索「{searchQuery}」
+                <span className="ml-2 text-[13px] font-normal text-[var(--dim)]">
+                  按文件名/备注匹配
+                </span>
+              </span>
+            )}
+            {!searching && view === "recent" && (
+              <span className="text-base font-bold px-1">最近使用</span>
+            )}
+            {!searching && view === "starred" && (
+              <span className="text-base font-bold px-1">已加星标</span>
+            )}
+            {view === "trash" && <span className="text-base font-bold px-1">回收站</span>}
+            {view === "storage" && <span className="text-base font-bold px-1">存储空间</span>}
+            {(view === "files" || searching) && (
+              <span className="px-1 text-[13px] text-[var(--dim)] font-mono-num">
+                {visibleFolders.length + visibleFiles.length} 项
+              </span>
+            )}
+          </nav>
+
+          </div>
+
+          {/* 排序行（参考云端硬盘）：左「名称 ↑」开两段式排序下拉，
+              右连体胶囊分段切换列表/网格（选中浅底深图标、未选深底浅图标） */}
+          {view !== "storage" && (
+            <div className="relative z-50 flex items-center justify-between gap-2 pb-1 pt-0.5">
+              <div className="relative">
+                <button
+                  type="button"
+                  aria-label={`排序，当前${currentSort.label}，文件夹置顶`}
+                  aria-haspopup="menu"
+                  aria-expanded={topMenu === "sort"}
+                  className="flex h-11 items-center gap-2 rounded-full px-2 text-[15px] font-medium hover:bg-[var(--surface-alt)]"
+                  onClick={(e) => toggleTopMenu("sort", e)}
+                >
+                  {currentSort.short}
+                  <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--surface-alt)] text-[var(--text)]">
+                    <Icon
+                      d={currentSort.dir === "asc" ? PATHS.arrowUp : PATHS.arrowDown}
+                      size={17}
+                    />
+                  </span>
+                </button>
+                {topMenu === "sort" && (
+                  <div role="menu" aria-label="排序" data-top-menu-panel="" style={topPanelStyle(240, "left")} className={dropPanelClass}>
+                    <p className="px-4 pb-1 pt-1.5 text-sm font-medium text-[var(--dim)]">
+                      排序方式（文件夹始终置顶）
+                    </p>
+                    {SORT_FIELDS.map((f) => {
+                      const active = sortFieldOf(sortKey) === f.value;
+                      return (
+                        <button
+                          key={f.value}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={active}
+                          aria-label={`按${f.label}排序`}
+                          className={`${dropItemClass} ${active ? "font-medium text-[var(--accent)]" : ""}`}
+                          onClick={() =>
+                            setSortKey(sortKeyOf(f.value, currentSort.dir))
+                          }
+                        >
+                          <span className="shrink-0 text-[var(--dim)]">
+                            <Icon d={f.icon} size={19} />
+                          </span>
+                          <span className="flex-1">{f.label}</span>
+                          {active && <Icon d={PATHS.check} size={18} />}
+                        </button>
+                      );
+                    })}
+                    <div className="mx-4 my-1.5 border-t border-[var(--border)]" />
+                    {(
+                      [
+                        { dir: "asc" as const, label: "升序", icon: PATHS.arrowUp },
+                        { dir: "desc" as const, label: "降序", icon: PATHS.arrowDown },
+                      ]
+                    ).map((d) => {
+                      const active = currentSort.dir === d.dir;
+                      return (
+                        <button
+                          key={d.dir}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={active}
+                          aria-label={`${currentSort.short}${d.label}`}
+                          className={`${dropItemClass} ${active ? "font-medium text-[var(--accent)]" : ""}`}
+                          onClick={() => {
+                            setSortKey(sortKeyOf(sortFieldOf(sortKey), d.dir));
+                            setTopMenu(null);
+                          }}
+                        >
+                          <span className="shrink-0 text-[var(--dim)]">
+                            <Icon d={d.icon} size={19} />
+                          </span>
+                          <span className="flex-1">{d.label}</span>
+                          {active && <Icon d={PATHS.check} size={18} />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+              <div
+                role="group"
+                aria-label="视图切换"
+                className="flex shrink-0 rounded-full bg-[var(--seg-bg)] p-0"
+              >
+                <button
+                  type="button"
+                  aria-label="列表视图"
+                  aria-pressed={layout === "list"}
+                  className={`flex h-10 w-14 items-center justify-center rounded-full transition-colors ${
+                    layout === "list"
+                      ? "bg-[var(--seg-on)] text-[var(--seg-on-text)]"
+                      : "text-[var(--seg-text)]"
+                  }`}
+                  onClick={() => setLayout("list")}
+                >
+                  <Icon d={PATHS.list} size={20} />
+                </button>
+                <button
+                  type="button"
+                  aria-label="网格视图"
+                  aria-pressed={layout === "grid"}
+                  className={`flex h-10 w-14 items-center justify-center rounded-full transition-colors ${
+                    layout === "grid"
+                      ? "bg-[var(--seg-on)] text-[var(--seg-on-text)]"
+                      : "text-[var(--seg-text)]"
+                  }`}
+                  onClick={() => setLayout("grid")}
+                >
+                  <Icon d={PATHS.grid} size={20} />
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </header>
+
+      <main className="px-[14px] pb-64 sm:px-6">
+        {view !== "storage" && (
+          <>
+            {view === "trash" && (
+              <div className="mt-3 rounded-[var(--radius)] bg-[var(--surface-alt)] px-4 py-3">
+                <p className="text-sm leading-relaxed">
+                  回收站里的文件不会自动删除。删除超过 30 天的可以一键清理；恢复时若原位置已有同名，恢复项会自动改名为「原名 (已恢复)」，不会覆盖。
+                </p>
+                <div className="flex gap-2 mt-2.5 flex-wrap">
+                  {capacity && capacity.trashExpiredCount > 0 && (
+                    <button
+                      type="button"
+                      className={`${toolbarBtnClass} !text-[var(--danger)]`}
+                      aria-label="清理删除超过30天的文件"
+                      onClick={() =>
+                        setModal({
+                          type: "confirm",
+                          title: "清理过期文件？",
+                          body: `回收站里删除超过 30 天的 ${capacity.trashExpiredCount} 项将被彻底删除，无法恢复。30 天内的一律不动。`,
+                          confirmLabel: "清理过期",
+                          danger: true,
+                          onConfirm: () => purgeExpiredMut.mutate(),
+                        })
+                      }
+                    >
+                      清理超过 30 天（{capacity.trashExpiredCount} 项）
+                    </button>
+                  )}
+                  {allVisibleCanWrite && (
+                    <button
+                      type="button"
+                      className={`${toolbarBtnClass} !text-[var(--danger)]`}
+                      aria-label="清空回收站"
+                      onClick={() =>
+                        setModal({
+                          type: "confirm",
+                          title: "清空回收站？",
+                          body: "回收站里全部文件与文件夹将被永久删除，无法恢复。",
+                          confirmLabel: "清空回收站",
+                          danger: true,
+                          onConfirm: () =>
+                            purgeMut.mutate({
+                              fileIds: visibleFiles.map((f) => f.id),
+                              folderIds: visibleFolders.map((f) => f.id),
+                            }),
+                        })
+                      }
+                    >
+                      清空回收站
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            <div className="mt-1 hidden items-center gap-2 sm:flex">
+              <label className="flex items-center gap-2 px-1 py-1.5 text-sm cursor-pointer min-h-9">
+                <input
+                  type="checkbox"
+                  aria-label="全选"
+                  className="w-5 h-5 accent-[#0b57d0]"
+                  checked={allSelected}
+                  ref={(el) => {
+                    if (el) el.indeterminate = someSelected;
+                  }}
+                  onChange={(e) => setSelection(e.target.checked ? new Set(visibleKeys) : new Set())}
+                />
+                全选
+              </label>
+              <span className="text-sm text-[var(--dim)] font-mono-num">
+                {visibleFolders.length > 0 ? `${visibleFolders.length} 个文件夹 · ` : ""}
+                {visibleFiles.length} 个文件
+                {selection.size > 0 ? ` · 已选 ${selection.size} 项` : ""}
+              </span>
+              <span className="ml-auto min-w-0 truncate text-xs text-[var(--dim)] font-mono-num lg:hidden">
+                {capacity
+                  ? `已用 ${formatSize(capacity.usedBytes)} · ${capacity.fileCount} 个文件`
+                  : "读取容量…"}
+              </span>
+            </div>
+
+            {listLoading && (
+              <p className="px-4 py-10 text-center text-[var(--dim)]">正在读取…</p>
+            )}
+            {!listLoading && listError && (
+              <p className="px-4 py-10 text-center text-[var(--danger)]">
+                读取失败：{listError instanceof Error ? listError.message : "未知错误"}
+              </p>
+            )}
+            {!listLoading && !listError && visibleKeys.length === 0 && (
+              <div className="px-4 py-14 text-center">
+                <p className="text-lg font-medium">
+                  {effectiveTypeFilter !== "all" && (rawFolders.length > 0 || rawFiles.length > 0)
+                    ? effectiveTypeFilter === "folder"
+                      ? "这里没有文件夹"
+                      : `没有${TYPE_FILTERS.find((t) => t.value === effectiveTypeFilter)?.label ?? ""}类型的文件`
+                    : view === "trash"
+                    ? "回收站是空的"
+                    : searching
+                      ? "没有找到匹配的文件"
+                      : view === "recent"
+                        ? "还没有最近使用的文件"
+                        : view === "starred"
+                          ? "还没有星标文件"
+                          : "这里还没有文件"}
+                </p>
+                <p className="text-[13px] text-[var(--dim)] mt-2 leading-relaxed">
+                  {effectiveTypeFilter !== "all" && (rawFolders.length > 0 || rawFiles.length > 0)
+                    ? "换个类型筛选，或选「全部」看所有文件。"
+                    : searching
+                    ? "搜索按文件名/备注匹配，换个关键词试试。"
+                    : view === "starred"
+                      ? "在文件的更多操作里点「加星标」，就会出现在这里。"
+                      : view === "recent"
+                        ? "预览或下载过的文件会出现在这里，按最近打开排序。"
+                        : view === "trash"
+                          ? "删除的文件先到这里，可以恢复或彻底删除。"
+                          : !canWriteHere
+                            ? "你当前在这个位置是只读权限，可以查看和下载文件；要上传请先进入可写文件夹。"
+                            : "点右下「+」上传文件或整个文件夹，也可以把文件拖进来、粘贴进来。单文件上限 2 GB，8 MiB 分片断点续传。"}
+                </p>
+                {view === "files" && !searching && (
+                  <button
+                    type="button"
+                    aria-label="新建"
+                    title="新建"
+                    className="mt-4 inline-flex h-14 w-14 items-center justify-center rounded-full bg-[var(--fab)] text-[var(--on-fab)] shadow-lg"
+                    onClick={openNewModal}
+                  >
+                    <Icon d={PATHS.plus} size={28} />
+                  </button>
+                )}
+              </div>
+            )}
+
+            {!listLoading && !listError && visibleFolders.length > 0 && (
+              <>
+                <h2 className={`mt-2 mb-1 text-sm font-bold lg:text-[13px] ${layout === "grid" ? "px-1" : "px-[14px]"}`}>文件夹</h2>
+                {layout === "grid" ? (
+                  <div className="grid grid-cols-3 gap-2 sm:gap-2.5">
+                    {visibleFolders.map(renderFolderCard)}
+                  </div>
+                ) : (
+                  <section
+                    aria-label="文件夹列表"
+                    className=""
+                  >
+                    {visibleFolders.map(renderFolderRow)}
+                  </section>
+                )}
+              </>
+            )}
+            {!listLoading && !listError && visibleFiles.length > 0 && (
+              <>
+                <h2 className={`mt-3 mb-1 text-sm font-bold lg:mt-4 lg:text-[13px] ${layout === "grid" ? "px-1" : "px-[14px]"}`}>文件</h2>
+                {layout === "grid" ? (
+                  <div className="grid grid-cols-3 gap-2 sm:gap-2.5">
+                    {visibleFiles.map(renderFileCard)}
+                  </div>
+                ) : (
+                  <section
+                    aria-label={view === "trash" ? "回收站列表" : "文件列表"}
+                    className=""
+                  >
+                    {visibleFiles.map(renderFileRow)}
+                  </section>
+                )}
+              </>
+            )}
+          </>
+        )}
+
+        {view === "storage" && (
+          <div className="mt-3 space-y-4">
+            <section aria-label="容量" className="rounded-[var(--radius)] bg-[var(--surface)] border border-[var(--border)] px-4 py-4">
+              <p className="text-sm text-[var(--dim)]">实测已用空间（按实际存储分片计算）</p>
+              <p className="font-display text-4xl font-bold mt-1 font-mono-num">
+                {capacity ? formatSize(capacity.usedBytes) : "…"}
+              </p>
+              <p className="text-[13px] text-[var(--dim)] mt-2 leading-relaxed">
+                总配额：平台未公布，未知——这里不编数字。界面单文件上限 2 GB 是配置上限，
+                不是已证实的平台上限。分片大小 8 MiB。
+              </p>
+              {capacity && (
+                <dl className="grid grid-cols-2 gap-x-4 gap-y-2 mt-4 text-sm font-mono-num">
+                  <div><dt className="text-[var(--dim)]">文件</dt><dd>{capacity.fileCount} 个</dd></div>
+                  <div><dt className="text-[var(--dim)]">文件夹</dt><dd>{capacity.folderCount} 个</dd></div>
+                  <div><dt className="text-[var(--dim)]">回收站</dt><dd>{capacity.trashFileCount} 个 · {formatSize(capacity.trashBytes)}</dd></div>
+                  <div><dt className="text-[var(--dim)]">未传完</dt><dd>{capacity.uploadingCount} 个</dd></div>
+                </dl>
+              )}
+              <button
+                type="button"
+                className={`${toolbarBtnClass} mt-4`}
+                aria-label="检查全部文件完整性"
+                onClick={() => {
+                  void (async () => {
+                    const [foldersRes, rootRes] = await Promise.all([
+                      api.listAllFolders({}),
+                      api.listFolder({ folderId: null }),
+                    ]);
+                    const topFolderIds = foldersRes.folders.filter((f) => f.parentId === null).map((f) => f.id);
+                    const rootFileIds = rootRes.files.filter((f) => f.status === "ready").map((f) => f.id);
+                    await runIntegrity(rootFileIds, topFolderIds);
+                  })();
+                }}
+              >
+                <Icon d={PATHS.shield} size={16} /> 检查全部文件完整性
+              </button>
+            </section>
+
+            <section aria-label="按类型占用" className="rounded-[var(--radius)] bg-[var(--surface)] border border-[var(--border)] px-4 py-4">
+              <h2 className="text-lg font-medium">按类型占用</h2>
+              {capacity ? (
+                <ul className="mt-3 space-y-3">
+                  {capacity.byType.map((t) => {
+                    const label =
+                      t.category === "skill"
+                        ? "技能"
+                        : t.category === "doc"
+                          ? "文档"
+                          : t.category === "image"
+                            ? "图片"
+                            : t.category === "archive"
+                              ? "压缩包"
+                              : "其他";
+                    const pct =
+                      capacity.logicalBytes > 0
+                        ? Math.round((t.bytes / capacity.logicalBytes) * 100)
+                        : 0;
+                    return (
+                      <li key={t.category}>
+                        <div className="flex items-baseline justify-between text-sm">
+                          <span>{label}</span>
+                          <span className="text-[var(--dim)] font-mono-num">
+                            {t.count} 个 · {formatSize(t.bytes)} · {pct}%
+                          </span>
+                        </div>
+                        <div className="h-2 rounded-full bg-[var(--surface-alt)] mt-1 overflow-hidden">
+                          <div
+                            className="h-full bg-[var(--accent)]"
+                            style={{ width: `${t.bytes > 0 ? Math.max(2, pct) : 0}%` }}
+                          />
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : (
+                <p className="text-sm text-[var(--dim)] mt-2">正在统计…</p>
+              )}
+              <p className="text-xs text-[var(--dim)] mt-3">
+                按文件逻辑大小统计（不含回收站）；实际存储因分片去重可能更小。
+              </p>
+            </section>
+
+            {capacity && capacity.largestFiles.length > 0 && (
+              <section aria-label="最大的文件" className="rounded-[var(--radius)] bg-[var(--surface)] border border-[var(--border)] px-4 py-4">
+                <h2 className="text-lg font-medium">最大的文件</h2>
+                <ul className="mt-2">
+                  {capacity.largestFiles.map((f) => (
+                    <li
+                      key={f.id}
+                      className="flex items-center gap-2 py-2 border-b border-[var(--border)] last:border-b-0"
+                    >
+                      <span className="shrink-0 text-[var(--dim)]">
+                        <Icon d={fileIconPath(f)} size={22} />
+                      </span>
+                      <button
+                        type="button"
+                        className="flex-1 min-w-0 text-left"
+                        aria-label={`预览文件 ${f.name}`}
+                        onClick={() => void openPreview(f)}
+                      >
+                        <NameText name={f.name} className="text-sm font-medium" />
+                        <span className="block text-xs text-[var(--dim)] font-mono-num">
+                          {formatSize(f.size)}
+                          {f.path ? ` · 位于 ${f.path}` : ""} · {formatDate(f.updatedAt)}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className={iconBtnClass}
+                        aria-label={`下载 ${f.name}`}
+                        onClick={() => confirmDownloadSingle(f)}
+                      >
+                        <Icon d={PATHS.download} size={19} />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            <section aria-label="重复文件" className="rounded-[var(--radius)] bg-[var(--surface)] border border-[var(--border)] px-4 py-4">
+              <h2 className="font-display text-lg font-bold">重复文件</h2>
+              <p className="text-sm text-[var(--dim)] mt-1">
+                同名 + 同大小视为重复。上传时自动跳过不弹窗；这里可批量清理（经回收站，可恢复）。
+              </p>
+              {duplicatesQuery.isPending && <p className="text-sm text-[var(--dim)] mt-3">正在扫描…</p>}
+              {duplicatesQuery.data && duplicatesQuery.data.groups.length === 0 && (
+                <p className="text-sm mt-3">没有重复文件。</p>
+              )}
+              {duplicatesQuery.data && duplicatesQuery.data.groups.length > 0 && (
+                <>
+                  <ul className="mt-3 space-y-2">
+                    {duplicatesQuery.data.groups.map((g) => (
+                      <li key={`${g.name}-${g.size}`} className="text-sm border-b border-[var(--border)] pb-2 last:border-b-0">
+                        <NameText name={g.name} className="font-medium" />
+                        <span className="text-[var(--dim)] font-mono-num"> · {formatSize(g.size)} · {g.files.length} 份</span>
+                        <span className="block text-xs text-[var(--dim)] mt-0.5">
+                          {g.files.map((f) => `${f.path ? `${f.path}/` : ""}${formatDate(f.createdAt)}`).join("；")}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                  {dupCanWrite && (
+                  <div className="flex gap-2 mt-4 flex-wrap">
+                    <button
+                      type="button"
+                      className={toolbarBtnClass}
+                      aria-label="批量删除重复文件保留最旧"
+                      onClick={() =>
+                        setModal({
+                          type: "confirm",
+                          title: "删新留旧？",
+                          body: "每组重复文件保留最旧一份，其余移入回收站（可恢复）。",
+                          confirmLabel: "删新留旧",
+                          onConfirm: () => dedupeMut.mutate("oldest"),
+                        })
+                      }
+                    >
+                      删新留旧
+                    </button>
+                    <button
+                      type="button"
+                      className={toolbarBtnClass}
+                      aria-label="批量删除重复文件保留最新"
+                      onClick={() =>
+                        setModal({
+                          type: "confirm",
+                          title: "删旧留新？",
+                          body: "每组重复文件保留最新一份，其余移入回收站（可恢复）。",
+                          confirmLabel: "删旧留新",
+                          onConfirm: () => dedupeMut.mutate("newest"),
+                        })
+                      }
+                    >
+                      删旧留新
+                    </button>
+                  </div>
+                  )}
+                </>
+              )}
+            </section>
+
+            <section aria-label="说明" className="rounded-[var(--radius)] bg-[var(--surface)] border border-[var(--border)] px-4 py-4 text-sm leading-relaxed space-y-2">
+              <h2 className="font-display text-lg font-bold">访问模型与边界</h2>
+              <p>主人与主人的助手始终可以列出、读取、下载、修改这里的文件。已分享的协作者按三级权限访问：文件单独设置优先于所在文件夹，文件夹单独设置优先于工具行的全局开关；子文件夹默认跟随父文件夹、文件默认跟随所在文件夹。每一级都可以设为全读写（只读角色仍只能看和下载）、只读或关闭，关闭的项协作者看不到也打不开。只有主人能改权限；无关人员与公开链接访客一律拦截。</p>
+              <p>这不是端到端加密保险箱，平台层可见。密码、密钥、证件不要放。</p>
+              <p>删除这个空间 = 永久删除全部文件。重要文件请另留一份备份。</p>
+            </section>
+          </div>
+        )}
+      </main>
+        </div>
+      </div>
+
+      {/* 悬浮新建按钮：圆形「+」号（只显 +，悬停/无障碍标签保留新建），
+          右下避开底部导航（手机底边 96 = 88 导航 + 8 间距，桌面 offset-6） */}
+      {view !== "trash" && view !== "storage" && selection.size === 0 && (
+        <button
+          type="button"
+          aria-label="新建"
+          title="新建"
+          className="fixed right-4 bottom-[96px] sm:bottom-safe-offset-6 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-[var(--fab)] text-[var(--on-fab)] shadow-lg"
+          onClick={openNewModal}
+        >
+          <Icon d={PATHS.plus} size={28} />
+        </button>
+      )}
+
+      {/* 多选底部操作栏：状态栏已去掉，未多选不显示；多选操作一行
+          （复制/移动/星标/删除，回收站为恢复/彻底删除，等宽完整可见
+          不横滑），下面加一行小字居中显示已选数量与总大小（回收站
+          同样），高度压缩。手机底边 88px 预留应用底部导航，桌面
+          offset-4；上传队列/提示坐在它上方。非模态，列表可继续勾选。 */}
+      {view !== "storage" && selection.size > 0 && (
+        <div className="fixed left-[2%] right-[2%] sm:left-1/2 sm:right-auto sm:w-[min(640px,96vw)] sm:-translate-x-1/2 bottom-[88px] sm:bottom-safe-offset-4 z-40 rounded-[20px] bg-[var(--batch-bg)] px-1.5 py-1.5 text-[var(--batch-text)] shadow-xl">
+          <div role="toolbar" aria-label="批量操作" className="flex items-center gap-1">
+            {view !== "trash" ? (
+              <>
+                <button
+                  type="button"
+                  aria-label="复制选中项"
+                  disabled={!selectedCanWrite}
+                  title={
+                    selectedCanWrite
+                      ? undefined
+                      : `含只读项 ${selectedReadonlyCount} 项，不能复制`
+                  }
+                  className="flex h-9 flex-1 items-center justify-center gap-0.5 rounded-full bg-[var(--batch-btn)] px-1 text-[12px] sm:gap-1 sm:px-1.5 sm:text-[13px] font-medium text-[var(--batch-text)] disabled:opacity-45"
+                  onClick={() =>
+                    openTransfer(
+                      "copy",
+                      selectedFileIds,
+                      selectedFolderIds,
+                      view === "files" && !searching ? folderId : null,
+                    )
+                  }
+                >
+                  <Icon d={PATHS.copy} size={16} /> 复制
+                </button>
+                <button
+                  type="button"
+                  aria-label="移动选中项"
+                  disabled={!selectedCanWrite}
+                  title={
+                    selectedCanWrite
+                      ? undefined
+                      : `含只读项 ${selectedReadonlyCount} 项，不能移动`
+                  }
+                  className="flex h-9 flex-1 items-center justify-center gap-0.5 rounded-full bg-[var(--batch-btn)] px-1 text-[12px] sm:gap-1 sm:px-1.5 sm:text-[13px] font-medium text-[var(--batch-text)] disabled:opacity-45"
+                  onClick={() =>
+                    openTransfer("move", selectedFileIds, selectedFolderIds, null)
+                  }
+                >
+                  <Icon d={PATHS.move} size={16} /> 移动
+                </button>
+                <button
+                  type="button"
+                  aria-label="批量重命名选中项"
+                  disabled={!selectedCanWrite}
+                  title={
+                    selectedCanWrite
+                      ? undefined
+                      : `含只读项 ${selectedReadonlyCount} 项，不能批量重命名`
+                  }
+                  className="flex h-9 flex-1 items-center justify-center gap-0.5 rounded-full bg-[var(--batch-btn)] px-1 text-[12px] font-medium text-[var(--batch-text)] disabled:opacity-45 sm:gap-1 sm:px-1.5 sm:text-[13px]"
+                  onClick={openBatchRename}
+                >
+                  <Icon d={PATHS.rename} size={16} /> 重命名
+                </button>
+                <button
+                  type="button"
+                  aria-label="给选中项加星标"
+                  disabled={!selectedCanWrite}
+                  title={
+                    selectedCanWrite
+                      ? undefined
+                      : `含只读项 ${selectedReadonlyCount} 项，不能加星标`
+                  }
+                  className="flex h-9 flex-1 items-center justify-center gap-0.5 rounded-full bg-[var(--batch-btn)] px-1 text-[12px] sm:gap-1 sm:px-1.5 sm:text-[13px] font-medium text-[var(--batch-text)] disabled:opacity-45"
+                  onClick={() =>
+                    starMut.mutate({
+                      fileIds: selectedFileIds,
+                      folderIds: selectedFolderIds,
+                      starred: true,
+                    })
+                  }
+                >
+                  <Icon d={PATHS.star} size={16} /> 星标
+                </button>
+                <button
+                  type="button"
+                  aria-label="删除选中项到回收站"
+                  disabled={!selectedCanWrite}
+                  title={
+                    selectedCanWrite
+                      ? undefined
+                      : `含只读项 ${selectedReadonlyCount} 项，不能删除`
+                  }
+                  className="flex h-9 flex-1 items-center justify-center gap-0.5 rounded-full bg-[var(--batch-btn)] px-1 text-[12px] sm:gap-1 sm:px-1.5 sm:text-[13px] font-medium text-[var(--brick)] disabled:opacity-45"
+                  onClick={() =>
+                    confirmTrashItems(
+                      selectedFileIds,
+                      selectedFolderIds,
+                      selection.size,
+                      selectedBytes,
+                    )
+                  }
+                >
+                  <Icon d={PATHS.trash} size={16} /> 删除
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  aria-label="恢复选中项"
+                  disabled={!selectedCanWrite}
+                  title={
+                    selectedCanWrite
+                      ? undefined
+                      : `含只读项 ${selectedReadonlyCount} 项，不能恢复`
+                  }
+                  className="flex h-9 flex-1 items-center justify-center gap-1 rounded-full bg-[var(--accent)] px-1.5 text-[13px] font-semibold text-[var(--on-accent)] disabled:opacity-45"
+                  onClick={() =>
+                    restoreMut.mutate({ fileIds: selectedFileIds, folderIds: selectedFolderIds })
+                  }
+                >
+                  <Icon d={PATHS.restore} size={16} /> 恢复
+                </button>
+                <button
+                  type="button"
+                  aria-label="彻底删除选中项"
+                  disabled={!selectedCanWrite}
+                  title={
+                    selectedCanWrite
+                      ? undefined
+                      : `含只读项 ${selectedReadonlyCount} 项，不能彻底删除`
+                  }
+                  className="flex h-9 flex-1 items-center justify-center gap-0.5 rounded-full bg-[var(--batch-btn)] px-1 text-[12px] sm:gap-1 sm:px-1.5 sm:text-[13px] font-medium text-[var(--brick)] disabled:opacity-45"
+                  onClick={() =>
+                    setModal({
+                      type: "confirm",
+                      title: "彻底删除？",
+                      body: `选中的 ${selection.size} 项将被永久删除，无法恢复。`,
+                      confirmLabel: "彻底删除",
+                      danger: true,
+                      onConfirm: () =>
+                        purgeMut.mutate({
+                          fileIds: selectedFileIds,
+                          folderIds: selectedFolderIds,
+                        }),
+                    })
+                  }
+                >
+                  <Icon d={PATHS.trash} size={16} /> 彻底删除
+                </button>
+              </>
+            )}
+          </div>
+          <div className="mt-1 text-center text-[11px] leading-[14px] text-[var(--batch-text)] opacity-70 font-mono-num">
+            已选 {selection.size} 项 · {formatSize(selectedBytes)}
+            {selectedReadonlyCount > 0
+              ? view === "trash"
+                ? ` · 含只读 ${selectedReadonlyCount} 项，恢复/彻底删除不可用`
+                : ` · 含只读 ${selectedReadonlyCount} 项，复制/移动/重命名/星标/删除不可用`
+              : ""}
+          </div>
+        </div>
+      )}
+
+      {/* 上传队列面板：多选坐在操作栏上方（手机 162/桌面 offset-24），未多选坐在「+」按钮上方（手机 160/桌面 offset-24） */}
+      {queue.length > 0 && (
+        <section
+          aria-label="上传队列"
+          className={`fixed left-3 right-3 sm:left-auto sm:right-4 sm:w-96 z-40 rounded-[var(--radius)] bg-[var(--surface)] border border-[var(--border)] shadow-xl overflow-hidden ${selection.size > 0 ? "bottom-[162px] sm:bottom-safe-offset-24" : "bottom-[160px] sm:bottom-safe-offset-24"}`}
+        >
+          <button
+            type="button"
+            aria-label={queueOpen ? "收起上传队列" : "展开上传队列"}
+            className="w-full flex items-center gap-2 px-4 py-3 text-left"
+            onClick={() => setQueueOpen((v) => !v)}
+          >
+            <span className="font-medium flex-1">
+              上传队列
+              {queueCounts.active > 0 ? ` · 进行中 ${queueCounts.active}` : ""}
+            </span>
+            <span className="text-xs text-[var(--dim)] font-mono-num">
+              完成 {queueCounts.done} · 跳过 {queueCounts.skipped} · 失败 {queueCounts.failed}
+            </span>
+            <span aria-hidden="true">{queueOpen ? "▾" : "▴"}</span>
+          </button>
+          {queueOpen && (
+            <>
+              <ul className="max-h-64 overflow-y-auto border-t border-[var(--border)]">
+                {queue.map((item) => {
+                  const pct = item.file.size === 0 ? 100 : Math.min(100, Math.round((item.uploadedBytes / item.file.size) * 100));
+                  const statusLabel =
+                    item.status === "queued" ? "排队中"
+                    : item.status === "uploading" ? `上传中 ${pct}%`
+                    : item.status === "retry-wait" ? "等待重试"
+                    : item.status === "done" ? "完成"
+                    : item.status === "skipped" ? "已跳过"
+                    : item.status === "failed" ? "失败"
+                    : "已丢弃";
+                  return (
+                    <li key={item.key} className="px-4 py-2.5 border-b border-[var(--border)] last:border-b-0">
+                      <div className="flex items-start gap-2">
+                        <div className="flex-1 min-w-0">
+                          <p className="text-sm break-all">{item.file.name}</p>
+                          <p className="text-xs text-[var(--dim)] font-mono-num">
+                            {formatSize(item.file.size)} · {statusLabel}
+                          </p>
+                          {item.message && item.status !== "done" && (
+                            <p className={`text-xs mt-0.5 ${item.status === "failed" ? "text-[var(--danger)]" : "text-[var(--dim)]"}`}>
+                              {item.message}
+                            </p>
+                          )}
+                          {(item.status === "uploading" || item.status === "queued" || item.status === "retry-wait") && (
+                            <div className="h-1.5 rounded-full bg-[var(--surface-alt)] mt-1.5 overflow-hidden">
+                              <div
+                                className="h-full bg-[var(--amber)] transition-all"
+                                style={{ width: `${item.status === "queued" ? 0 : pct}%` }}
+                              />
+                            </div>
+                          )}
+                        </div>
+                        {(item.status === "queued" || item.status === "uploading" || item.status === "retry-wait") && (
+                          <button
+                            type="button"
+                            aria-label={`丢弃 ${item.file.name}`}
+                            className="shrink-0 text-xs px-2.5 py-1.5 rounded-full bg-[var(--surface-alt)]"
+                            onClick={() => discardItem(item)}
+                          >
+                            丢弃
+                          </button>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+              {queueCounts.active === 0 && (
+                <div className="px-4 py-2.5 border-t border-[var(--border)] flex items-center justify-between">
+                  <span className="text-xs text-[var(--dim)]">
+                    本批汇总：完成 {queueCounts.done}，跳过 {queueCounts.skipped}，失败 {queueCounts.failed}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="清除上传队列记录"
+                    className="text-xs px-2.5 py-1.5 rounded-full bg-[var(--surface-alt)]"
+                    onClick={() => {
+                      queueRef.current = queueRef.current.filter(
+                        (q) => q.status === "queued" || q.status === "uploading" || q.status === "retry-wait",
+                      );
+                      bumpQueue();
+                    }}
+                  >
+                    清除记录
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+        </section>
+      )}
+
+      {/* 下载进度弹窗（居中）：进度条 + 暂停/继续/取消。
+          暂停在分片之间生效；生成 ZIP 阶段不可暂停/取消（同步组装）。 */}
+      {downloadState && (() => {
+        const pct =
+          downloadState.total === 0
+            ? downloadState.phase === "packing"
+              ? 100
+              : 0
+            : Math.min(100, Math.round((downloadState.done / downloadState.total) * 100));
+        const packing = downloadState.phase === "packing";
+        return (
+          <div
+            className="fixed inset-0 z-[60] flex items-center justify-center px-4 py-10 bg-black/50"
+            role="dialog"
+            aria-modal="true"
+            aria-label="下载进度"
+          >
+            <div className="relative w-full max-w-md rounded-2xl bg-[var(--surface)] shadow-2xl p-5">
+              <button
+                type="button"
+                aria-label="关闭并取消下载"
+                title="关闭并取消下载"
+                disabled={packing}
+                className="absolute right-2 top-2 z-10 flex h-9 w-9 items-center justify-center rounded-full text-[var(--dim)] hover:bg-[var(--surface-alt)] disabled:opacity-50"
+                onClick={cancelDownload}
+              >
+                <Icon d={PATHS.close} size={20} />
+              </button>
+              <h2 className="flex items-center gap-2 pr-10 text-base font-medium">
+                <span className="text-[var(--accent)]">
+                  <Icon d={PATHS.download} size={20} />
+                </span>
+                <span className="flex-1 min-w-0 break-all">{downloadState.title}</span>
+                {downloadState.paused && (
+                  <span className="shrink-0 rounded-full bg-[var(--surface-alt)] px-2 py-0.5 text-xs text-[var(--dim)]">
+                    已暂停
+                  </span>
+                )}
+              </h2>
+              <p className="mt-2 min-h-10 text-sm text-[var(--dim)] break-all line-clamp-2">
+                {downloadState.current}
+              </p>
+              <div
+                role="progressbar"
+                aria-label="下载进度"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={pct}
+                className="h-2.5 rounded-full bg-[var(--surface-alt)] mt-2 overflow-hidden"
+              >
+                <div
+                  className={`h-full transition-all ${downloadState.paused ? "bg-[var(--dim)]" : "bg-[var(--accent)]"}`}
+                  style={{ width: `${pct}%` }}
+                />
+              </div>
+              <p className="flex flex-wrap gap-x-2 text-xs text-[var(--dim)] mt-1.5 font-mono-num">
+                <span className="font-medium text-[var(--text)]">{pct}%</span>
+                <span>
+                  {formatSize(downloadState.done)} / {formatSize(downloadState.total)}
+                </span>
+                {downloadState.fileCount > 1 && (
+                  <span>
+                    第 {downloadState.fileIndex} / {downloadState.fileCount} 个文件
+                  </span>
+                )}
+              </p>
+              <p className="text-xs text-[var(--dim)] mt-1">
+                {packing
+                  ? "正在生成 ZIP，马上就好…"
+                  : downloadState.paused
+                    ? "已暂停，点「继续」接着下，不用重来。"
+                    : "逐片下载并校验 SHA-256，校验通过才保存。"}
+              </p>
+              <div className="flex gap-2 mt-5">
+                {downloadState.paused ? (
+                  <button
+                    type="button"
+                    aria-label="继续下载"
+                    className={`${primaryBtnClass} flex flex-1 items-center justify-center gap-1.5`}
+                    onClick={resumeDownload}
+                  >
+                    <Icon d={PATHS.play} size={18} /> 继续
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    aria-label="暂停下载"
+                    disabled={packing}
+                    className="flex flex-1 items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-[var(--surface-alt)] font-medium disabled:opacity-50"
+                    onClick={pauseDownload}
+                  >
+                    <Icon d={PATHS.pause} size={18} /> 暂停
+                  </button>
+                )}
+                <button
+                  type="button"
+                  aria-label="取消下载"
+                  disabled={packing}
+                  className="flex-1 px-4 py-2 rounded-full border border-[var(--danger)] text-[var(--danger)] font-medium disabled:opacity-50"
+                  onClick={cancelDownload}
+                >
+                  取消下载
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {toast && (
+        <div role="status" className={`fixed left-1/2 -translate-x-1/2 z-[90] ${selection.size > 0 ? "bottom-[162px] sm:bottom-safe-offset-24" : "bottom-[160px] sm:bottom-safe-offset-24"} max-w-[92vw] rounded-full bg-[var(--accent)] text-[var(--on-accent)] px-4 py-2.5 text-sm shadow-lg text-center`}>
+          {toast}
+        </div>
+      )}
+
+      {/* 弹窗：三点菜单桌面锚定下拉/移动底部抽屉；其余菜单类（新建/协作者
+          权限/移动/复制选择）居中。菜单类点外任意区域或 Esc 关闭（整屏遮罩按钮，
+          面板盖在遮罩上，点面板内不关）；表单与删除确认不外点关闭。 */}
+      {modal && (
+        <div
+          className={
+            isItemMenu
+              ? "fixed inset-0 z-50"
+              : `fixed inset-0 ${modal.type === "confirm" ? "z-[80]" : "z-50"} flex items-center justify-center px-4 py-10 bg-black/50`
+          }
+          role="dialog"
+          aria-modal="true"
+        >
+          {(modal.type === "new" ||
+            modal.type === "item" ||
+            modal.type === "itemAccess" ||
+            modal.type === "folderAccess" ||
+            modal.type === "move" ||
+            modal.type === "copy") && (
+            <button
+              type="button"
+              aria-label="点击空白处关闭菜单"
+              className={`absolute inset-0 cursor-default ${
+                isItemMenu ? "bg-black/40 sm:bg-black/20" : ""
+              }`}
+              onClick={() => setModal(null)}
+            />
+          )}
+          <div
+            style={menuPanelStyle}
+            className={
+              isItemMenu
+                ? isDesktop
+                  ? "absolute overflow-y-auto rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl"
+                  : "absolute inset-x-0 bottom-0 max-h-[85dvh] overflow-y-auto rounded-t-3xl bg-[var(--surface)] shadow-2xl pb-[88px]"
+                : "relative w-full max-w-md max-h-full overflow-y-auto rounded-2xl bg-[var(--surface)] shadow-2xl"
+            }
+          >
+            {isItemMenu && !isDesktop && (
+              <div aria-hidden="true" className="mx-auto mt-2 h-1 w-10 rounded-full bg-[var(--border)]" />
+            )}
+            {/* 右上角 ❌ 关闭（底部取消/完成保留）：点按即关弹窗，不执行任何操作 */}
+            <button
+              type="button"
+              aria-label="关闭"
+              title="关闭"
+              className="absolute right-2 top-2 z-10 flex h-9 w-9 items-center justify-center rounded-full text-[var(--dim)] hover:bg-[var(--surface-alt)]"
+              onClick={() => setModal(null)}
+            >
+              <Icon d={PATHS.close} size={20} />
+            </button>
+            {modal.type === "new" && (
+              <div className="p-5">
+                <h2 className="pr-10 font-display text-xl font-bold">新建</h2>
+                {/* input 透明铺满整个按钮、点按直达 input 本身调起选择器，
+                    不靠 label 转发、不用 display:none；文件夹统一走
+                    webkitdirectory input（桌面/手机同路），只有 input
+                    不支持选文件夹时才用 showDirectoryPicker 兜底。
+                    只读时点按给简短 toast，不用 disabled 静默吞掉点按 */}
+                <label
+                  className={`relative mt-3 flex items-center gap-3 w-full px-4 py-3.5 rounded-[var(--radius)] bg-[var(--amber)] text-[var(--on-amber)] font-medium min-h-11 transition focus-within:ring-2 focus-within:ring-[var(--accent)] active:ring-2 active:ring-[var(--accent)] active:opacity-80 ${
+                    canWriteHere ? "cursor-pointer" : "opacity-45 cursor-not-allowed"
+                  }`}
+                >
+                  <Icon d={PATHS.upload} /> 上传文件（可多选）
+                  {!canWriteHere && <span className="ml-auto shrink-0 whitespace-nowrap text-xs">只读</span>}
+                  <input
+                    type="file"
+                    multiple
+                    aria-label="选择要上传的文件"
+                    aria-disabled={!canWriteHere}
+                    className={`absolute inset-0 h-full w-full opacity-0 ${
+                      canWriteHere ? "cursor-pointer" : "cursor-not-allowed"
+                    }`}
+                    onClick={(e) => {
+                      if (!canWriteHere) {
+                        e.preventDefault();
+                        showToast("当前文件夹只读，不能上传");
+                        return;
+                      }
+                      onPickerLabelClick("file");
+                    }}
+                    onChange={onPickerChange}
+                    ref={attachCancel}
+                  />
+                </label>
+                {!SUPPORTS_DIRECTORY_PICKER && HAS_SHOW_DIRECTORY_PICKER ? (
+                  <button
+                    type="button"
+                    aria-label="选择要上传的文件夹"
+                    aria-disabled={!canWriteHere}
+                    title={canWriteHere ? undefined : "当前文件夹只读，不能上传"}
+                    className={`mt-3 flex items-center gap-3 w-full px-4 py-3.5 rounded-[var(--radius)] bg-[var(--surface-alt)] font-medium text-left transition active:ring-2 active:ring-[var(--accent)] active:opacity-80 ${
+                      canWriteHere ? "" : "opacity-45 cursor-not-allowed"
+                    }`}
+                    onClick={() => void onPickDirectory()}
+                  >
+                    <span className="text-[var(--dim)]"><Icon d={PATHS.folder} /></span>
+                    上传整个文件夹（保留目录结构）
+                    {!canWriteHere && <span className="ml-auto text-xs text-[var(--dim)]">只读</span>}
+                  </button>
+                ) : (
+                  <label
+                    className={`relative mt-3 flex items-center gap-3 w-full px-4 py-3.5 rounded-[var(--radius)] bg-[var(--surface-alt)] font-medium min-h-11 transition focus-within:ring-2 focus-within:ring-[var(--accent)] active:ring-2 active:ring-[var(--accent)] active:opacity-80 ${
+                      canWriteHere ? "cursor-pointer" : "opacity-45 cursor-not-allowed"
+                    }`}
+                  >
+                    <span className="text-[var(--dim)]"><Icon d={PATHS.folder} /></span>
+                    上传整个文件夹（保留目录结构）
+                    {!canWriteHere && <span className="ml-auto shrink-0 whitespace-nowrap text-xs">只读</span>}
+                    <input
+                      type="file"
+                      multiple
+                      aria-label="选择要上传的文件夹"
+                      aria-disabled={!canWriteHere}
+                      className={`absolute inset-0 h-full w-full opacity-0 ${
+                        canWriteHere ? "cursor-pointer" : "cursor-not-allowed"
+                      }`}
+                      onClick={(e) => {
+                        if (!canWriteHere) {
+                          e.preventDefault();
+                          showToast("当前文件夹只读，不能上传");
+                          return;
+                        }
+                        onPickerLabelClick("folder");
+                      }}
+                      onChange={onFolderPickerChange}
+                      ref={(el) => {
+                        attachCancel(el);
+                        if (el && SUPPORTS_DIRECTORY_PICKER) {
+                          // webkitdirectory/directory 在挂载时用 ref 双写
+                          // （属性+特性），点按前就位；不靠 React 渲染
+                          // 非标准属性，选择器才认得出选文件夹
+                          el.setAttribute("webkitdirectory", "");
+                          el.setAttribute("directory", "");
+                          (el as HTMLInputElement & { webkitdirectory?: boolean }).webkitdirectory =
+                            true;
+                        }
+                      }}
+                    />
+                  </label>
+                )}
+                <button
+                  type="button"
+                  aria-label="新建文件夹"
+                  disabled={!canWriteHere}
+                  title={canWriteHere ? undefined : "当前文件夹只读，不能新建"}
+                  className="mt-3 flex items-center gap-3 w-full px-4 py-3.5 rounded-[var(--radius)] bg-[var(--surface-alt)] font-medium text-left disabled:opacity-45"
+                  onClick={() => {
+                    setFolderNameError("");
+                    setModal({ type: "folder" });
+                  }}
+                >
+                  <span className="text-[var(--amber)]"><Icon d={PATHS.folder} /></span>
+                  新建文件夹
+                  {!canWriteHere && <span className="ml-auto text-xs text-[var(--dim)]">只读</span>}
+                </button>
+                <button
+                  type="button"
+                  aria-label="新建文本文件"
+                  disabled={!canWriteHere}
+                  title={canWriteHere ? undefined : "当前文件夹只读，不能新建"}
+                  className="mt-3 flex items-center gap-3 w-full px-4 py-3.5 rounded-[var(--radius)] bg-[var(--surface-alt)] font-medium text-left disabled:opacity-45"
+                  onClick={() => {
+                    setTextFileError("");
+                    setModal({ type: "textfile" });
+                  }}
+                >
+                  <span className="text-[var(--dim)]"><Icon d={PATHS.doc} /></span>
+                  新建文本文件
+                  {!canWriteHere && <span className="ml-auto text-xs text-[var(--dim)]">只读</span>}
+                </button>
+                <button
+                  type="button"
+                  aria-label="取消新建"
+                  className="mt-4 w-full px-4 py-2.5 rounded-full text-[var(--dim)]"
+                  onClick={() => setModal(null)}
+                >
+                  取消
+                </button>
+              </div>
+            )}
+
+            {modal.type === "folder" && (
+              <form
+                className="p-5"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const name = folderName.trim();
+                  if (!name) {
+                    setFolderNameError("文件夹名不能为空");
+                    return;
+                  }
+                  if (name.includes("/") || name.includes("\\")) {
+                    setFolderNameError("文件夹名不能包含 / 或 \\");
+                    return;
+                  }
+                  createFolderMut.mutate(name);
+                }}
+              >
+                <h2 className="font-display text-xl font-bold">新建文件夹</h2>
+                <label htmlFor="folder-name" className="block text-sm text-[var(--dim)] mt-3">文件夹名</label>
+                <input
+                  id="folder-name"
+                  {...FIELDS.createFolder.name}
+                  aria-label="文件夹名"
+                  value={folderName}
+                  onChange={(e) => setFolderName(e.target.value)}
+                  className="mt-1 w-full rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 text-base outline-none focus:border-[var(--accent)]"
+                  autoFocus
+                />
+                {folderNameError && <p className="text-sm text-[var(--danger)] mt-1.5">{folderNameError}</p>}
+                <div className="flex gap-2 mt-5 justify-end">
+                  <button type="button" aria-label="取消新建文件夹" className="px-4 py-2 rounded-full text-[var(--dim)]" onClick={() => setModal(null)}>
+                    取消
+                  </button>
+                  <button type="submit" aria-label="确认新建文件夹" className={primaryBtnClass} disabled={createFolderMut.isPending}>
+                    新建
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {(modal.type === "move" || modal.type === "copy") && (() => {
+              const isCopy = modal.type === "copy";
+              const verb = isCopy ? "复制" : "移动";
+              const folders = allFoldersQuery.data?.folders ?? [];
+              const byId = new Map(folders.map((f) => [f.id, f]));
+              // 不能选被操作文件夹自身或其子文件夹（移动/复制都会成环）
+              const excluded = new Set<number>(modal.folderIds);
+              let grew = true;
+              while (grew) {
+                grew = false;
+                for (const f of folders) {
+                  if (f.parentId !== null && excluded.has(f.parentId) && !excluded.has(f.id)) {
+                    excluded.add(f.id);
+                    grew = true;
+                  }
+                }
+              }
+              // 树形展开与上传目标选择器共用；只读/被排除的位置禁用但仍占树位。
+              const rows = folderTreeRows(folders);
+              const rootWritable = globalCanWrite || isOwner;
+              const targetFolder =
+                transferTarget !== null ? byId.get(transferTarget) : undefined;
+              const targetValid =
+                transferTarget === null
+                  ? rootWritable
+                  : targetFolder !== undefined &&
+                    targetFolder.canWrite &&
+                    !excluded.has(targetFolder.id);
+              const hasWritableTarget =
+                rootWritable ||
+                folders.some((f) => f.canWrite && !excluded.has(f.id));
+              const pending = isCopy ? copyMut.isPending : moveMut.isPending;
+              const itemCount = modal.fileIds.length + modal.folderIds.length;
+              return (
+                <div className="p-5">
+                  <h2 className="font-display text-xl font-bold">{verb}到</h2>
+                  <p className="text-sm text-[var(--dim)] mt-1">
+                    已选 {itemCount} 项，先选目标文件夹，确认后才{verb}；取消不{verb}。
+                    {isCopy &&
+                      "目标已有同名项会跳过不覆盖；复制回原位置自动加「副本」后缀。"}
+                  </p>
+                  <div
+                    role="radiogroup"
+                    aria-label={`${verb}目标文件夹`}
+                    className="mt-3 max-h-72 overflow-y-auto rounded-[var(--radius)] border border-[var(--border)]"
+                  >
+                    <label
+                      className={`flex items-center gap-3 px-3 py-2.5 border-b border-[var(--border)] min-h-11 ${
+                        rootWritable ? "cursor-pointer" : "opacity-45"
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="transfer-target"
+                        aria-label={`${verb}到我的文件根目录`}
+                        className="w-5 h-5 shrink-0 accent-[#0b57d0]"
+                        checked={transferTarget === null}
+                        disabled={!rootWritable}
+                        onChange={() => setTransferTarget(null)}
+                      />
+                      <span className="text-[var(--amber)] shrink-0">
+                        <Icon d={PATHS.folder} size={20} />
+                      </span>
+                      <span className="flex-1">我的文件（根目录）</span>
+                      {!rootWritable && (
+                        <span className="text-xs text-[var(--dim)]">只读</span>
+                      )}
+                    </label>
+                    {rows.map(({ folder: f, depth }) => {
+                      const disabled = !f.canWrite || excluded.has(f.id);
+                      return (
+                        <label
+                          key={f.id}
+                          style={{ paddingLeft: `${12 + depth * 20}px` }}
+                          className={`flex items-center gap-3 pr-3 py-2.5 border-b border-[var(--border)] last:border-b-0 min-h-11 ${
+                            disabled ? "opacity-45" : "cursor-pointer"
+                          }`}
+                        >
+                          <input
+                            type="radio"
+                            name="transfer-target"
+                            aria-label={`${verb}到 ${f.path ?? f.name}`}
+                            className="w-5 h-5 shrink-0 accent-[#0b57d0]"
+                            checked={transferTarget === f.id}
+                            disabled={disabled}
+                            onChange={() => setTransferTarget(f.id)}
+                          />
+                          <span className="text-[var(--amber)] shrink-0">
+                            <Icon d={PATHS.folder} size={20} />
+                          </span>
+                          <span className="flex-1 min-w-0 break-all">{f.name}</span>
+                          {excluded.has(f.id) ? (
+                            <span className="shrink-0 text-xs text-[var(--dim)]">
+                              不能选自身或子文件夹
+                            </span>
+                          ) : (
+                            !f.canWrite && (
+                              <span className="shrink-0 text-xs text-[var(--dim)]">只读</span>
+                            )
+                          )}
+                        </label>
+                      );
+                    })}
+                    {allFoldersQuery.isPending && (
+                      <p className="px-3 py-3 text-sm text-[var(--dim)]">正在读取文件夹…</p>
+                    )}
+                    {allFoldersQuery.isError && (
+                      <p className="px-3 py-3 text-sm text-[var(--danger)]">
+                        文件夹读取失败。
+                        <button
+                          type="button"
+                          aria-label="重新读取文件夹"
+                          className="ml-2 underline"
+                          onClick={() => void allFoldersQuery.refetch()}
+                        >
+                          重试
+                        </button>
+                      </p>
+                    )}
+                    {!allFoldersQuery.isPending &&
+                      !allFoldersQuery.isError &&
+                      folders.length === 0 &&
+                      rootWritable && (
+                        <p className="px-3 py-3 text-sm text-[var(--dim)]">
+                          没有文件夹，可{verb}到根目录，确认后{verb}。
+                        </p>
+                      )}
+                    {!allFoldersQuery.isPending &&
+                      !allFoldersQuery.isError &&
+                      !hasWritableTarget && (
+                        <p className="px-3 py-3 text-sm text-[var(--dim)]">
+                          没有你可写的位置可{verb}到（只读/已关闭的位置不能放文件）。
+                        </p>
+                      )}
+                  </div>
+                  <div className="flex gap-2 mt-5 justify-end">
+                    <button
+                      type="button"
+                      aria-label={`取消${verb}`}
+                      className="px-4 py-2 rounded-full text-[var(--dim)]"
+                      onClick={() => setModal(null)}
+                    >
+                      取消
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`确认${verb}`}
+                      className={primaryBtnClass}
+                      disabled={pending || allFoldersQuery.isPending || !targetValid}
+                      onClick={() => {
+                        const args = {
+                          fileIds: modal.fileIds,
+                          folderIds: modal.folderIds,
+                          targetFolderId: transferTarget,
+                        };
+                        if (isCopy) copyMut.mutate(args);
+                        else moveMut.mutate(args);
+                      }}
+                    >
+                      {verb}到这里
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
+
+            {modal.type === "item" && (modal.file || modal.folder) && (() => {
+              const item = (modal.file ?? modal.folder) as FileItem | FolderItem;
+              const kind = modal.file ? ("file" as const) : ("folder" as const);
+              const canWrite = item.canWrite;
+              const menuItemClass =
+                "flex w-full items-center gap-3 px-3 py-3 rounded-[var(--radius)] text-left hover:bg-[var(--surface-alt)] disabled:opacity-45 disabled:hover:bg-transparent";
+              const readonlyTitle = canWrite ? undefined : "只读权限，不能修改";
+              return (
+                <div className="p-4">
+                  <h2 className="px-2 pr-10 text-base font-medium">
+                    <NameText name={item.name} isFolder={kind === "folder"} />
+                  </h2>
+                  <p className="px-2 mt-0.5 text-xs text-[var(--dim)] font-mono-num">
+                    {modal.file
+                      ? `${fileKindLabel(modal.file)}${modal.file.ext ? `（.${modal.file.ext}）` : ""} · ${formatSize(modal.file.size)} · 修改于 ${formatDate(modal.file.updatedAt)}`
+                      : `文件夹 · ${modal.folder?.fileCount} 个文件 · ${formatSize(modal.folder?.totalSize ?? 0)} · 修改于 ${formatDate(item.updatedAt)}`}
+                    {item.path ? ` · 位于 ${item.path}` : ""}
+                  </p>
+                  {modal.file && (
+                    <NoteEditor
+                      key={`note-${modal.file.id}-${modal.file.note}`}
+                      file={modal.file}
+                      pending={setNoteMut.isPending}
+                      onSave={async (note) => {
+                        const f = modal.file as FileItem;
+                        await setNoteMut.mutateAsync({ fileId: f.id, note });
+                        // 同步回弹窗里的文件，保存后不再显示未保存状态
+                        setModal((prev) =>
+                          prev?.type === "item" && prev.file
+                            ? { ...prev, file: { ...prev.file, note } }
+                            : prev,
+                        );
+                      }}
+                    />
+                  )}
+                  <div role="menu" aria-label={`${item.name} 的操作菜单`} className="mt-2">
+                    {modal.folder && (
+                      <button type="button" role="menuitem" aria-label="打开文件夹" className={menuItemClass} onClick={() => { const d = modal.folder as FolderItem; setModal(null); enterFolder(d.id); }}>
+                        <Icon d={PATHS.folder} size={20} /> 打开
+                      </button>
+                    )}
+                    {modal.file && modal.file.status === "ready" && (
+                      <button type="button" role="menuitem" aria-label="预览" className={menuItemClass} onClick={() => { const f = modal.file as FileItem; setModal(null); void openPreview(f); }}>
+                        <Icon d={PATHS.doc} size={20} /> 预览
+                      </button>
+                    )}
+                    {/* 协作者权限二级菜单入口：显示当前生效值，点进去选跟随上级/全读写/只读/关闭 */}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      aria-haspopup="menu"
+                      aria-label={`协作者权限：${ACCESS_SHORT[item.effectiveAccess]}`}
+                      className={menuItemClass}
+                      onClick={() => setModal({ type: "itemAccess", file: modal.file, folder: modal.folder, anchor: modal.anchor })}
+                    >
+                      <Icon d={PATHS.shield} size={20} />
+                      <span className="flex-1">
+                        协作者权限：{ACCESS_SHORT[item.effectiveAccess]}
+                      </span>
+                      <span className="text-xs text-[var(--dim)]">
+                        {accessSourceLabel(kind, item.effectiveSource)}
+                      </span>
+                      <span className="text-[var(--dim)]">
+                        <Icon d={PATHS.chevronRight} size={18} />
+                      </span>
+                    </button>
+                    <>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          aria-label={item.starred ? "取消星标" : "加星标"}
+                          disabled={!canWrite}
+                          title={readonlyTitle}
+                          className={menuItemClass}
+                          onClick={() => {
+                            const starred = !item.starred;
+                            setModal(null);
+                            starMut.mutate({
+                              fileIds: modal.file ? [modal.file.id] : [],
+                              folderIds: modal.folder ? [modal.folder.id] : [],
+                              starred,
+                            });
+                          }}
+                        >
+                          <Icon d={item.starred ? PATHS.star : PATHS.starOutline} size={20} />
+                          {item.starred ? "取消星标" : "加星标"}
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          aria-label="重命名"
+                          disabled={!canWrite}
+                          title={readonlyTitle}
+                          className={menuItemClass}
+                          onClick={() => {
+                            setRenameName(item.name);
+                            setRenameError("");
+                            setModal({ type: "rename", file: modal.file, folder: modal.folder });
+                          }}
+                        >
+                          <Icon d={PATHS.rename} size={20} /> 重命名
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          aria-label="移动"
+                          disabled={!canWrite}
+                          title={readonlyTitle}
+                          className={menuItemClass}
+                          onClick={() =>
+                            openTransfer(
+                              "move",
+                              modal.file ? [modal.file.id] : [],
+                              modal.folder ? [modal.folder.id] : [],
+                              null,
+                            )
+                          }
+                        >
+                          <Icon d={PATHS.move} size={20} /> 移动到…
+                          {!canWrite && (
+                            <span className="ml-auto text-xs text-[var(--dim)]">只读</span>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          aria-label="复制"
+                          disabled={!canWrite || modal.file?.status === "uploading"}
+                          title={
+                            modal.file?.status === "uploading"
+                              ? "文件还没传完，不能复制"
+                              : readonlyTitle
+                          }
+                          className={menuItemClass}
+                          onClick={() =>
+                            openTransfer(
+                              "copy",
+                              modal.file ? [modal.file.id] : [],
+                              modal.folder ? [modal.folder.id] : [],
+                              modal.file ? modal.file.folderId : (modal.folder?.parentId ?? null),
+                            )
+                          }
+                        >
+                          <Icon d={PATHS.copy} size={20} /> 复制到…
+                          {!canWrite && (
+                            <span className="ml-auto text-xs text-[var(--dim)]">只读</span>
+                          )}
+                        </button>
+                    </>
+                    {modal.file && modal.file.status === "ready" && (
+                      <>
+                        <button type="button" role="menuitem" aria-label="下载" className={menuItemClass} onClick={() => { const f = modal.file as FileItem; confirmDownloadSingle(f); }}>
+                          <Icon d={PATHS.download} size={20} /> 下载（逐片校验）
+                        </button>
+                        <button type="button" role="menuitem" aria-label="完整性检查" className={menuItemClass} onClick={() => { const f = modal.file as FileItem; void runIntegrity([f.id], []); }}>
+                          <Icon d={PATHS.check} size={20} /> 完整性检查
+                        </button>
+                      </>
+                    )}
+                    {modal.folder && (
+                      <>
+                        <button type="button" role="menuitem" aria-label="打包下载文件夹 ZIP" className={menuItemClass} onClick={() => { const d = modal.folder as FolderItem; confirmDownloadZip([], [d.id], { count: 1, totalBytes: d.totalSize, subject: d.name, zipName: `${d.name}.zip`, title: `打包下载「${d.name}」` }); }}>
+                          <Icon d={PATHS.download} size={20} />
+                          <span className="flex-1">打包下载 ZIP</span>
+                          <span className="text-xs text-[var(--dim)] font-mono-num">
+                            {formatSize(modal.folder.totalSize)}
+                            {modal.folder.totalSize > ZIP_MAX_BYTES ? " · 超 512 MB" : ""}
+                          </span>
+                        </button>
+                        <button type="button" role="menuitem" aria-label="完整性检查文件夹" className={menuItemClass} onClick={() => { const d = modal.folder as FolderItem; void runIntegrity([], [d.id]); }}>
+                          <Icon d={PATHS.check} size={20} /> 完整性检查
+                        </button>
+                      </>
+                    )}
+                    <button
+                        type="button"
+                        role="menuitem"
+                        aria-label="删除到回收站"
+                        disabled={!canWrite}
+                        title={readonlyTitle}
+                        className={`${menuItemClass} text-[var(--danger)]`}
+                        onClick={() => {
+                          const fileIds = modal.file ? [modal.file.id] : [];
+                          const folderIds = modal.folder ? [modal.folder.id] : [];
+                          confirmTrashItems(
+                            fileIds,
+                            folderIds,
+                            1,
+                            modal.file ? modal.file.size : (modal.folder?.totalSize ?? 0),
+                            item.name,
+                            modal.file?.status === "uploading",
+                          );
+                        }}
+                      >
+                        <Icon d={PATHS.trash} size={20} />
+                        {modal.file?.status === "uploading" ? "删除并清理未完成分片" : "删除（进回收站）"}
+                        {!canWrite && <span className="ml-auto text-xs text-[var(--dim)]">只读</span>}
+                    </button>
+                  </div>
+                  <button type="button" aria-label="关闭操作菜单" className="mt-2 w-full px-4 py-2.5 rounded-full text-[var(--dim)]" onClick={() => setModal(null)}>
+                    取消
+                  </button>
+                </div>
+              );
+            })()}
+
+            {modal.type === "itemAccess" && (modal.file || modal.folder) && (() => {
+              const item = (modal.file ?? modal.folder) as FileItem | FolderItem;
+              const kind = modal.file ? ("file" as const) : ("folder" as const);
+              return (
+                <div className="p-4">
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      aria-label="返回操作菜单"
+                      className="flex items-center justify-center w-9 h-9 rounded-full text-[var(--dim)] hover:bg-[var(--surface-alt)]"
+                      onClick={() => setModal({ type: "item", file: modal.file, folder: modal.folder, anchor: modal.anchor })}
+                    >
+                      <Icon d={PATHS.back} size={20} />
+                    </button>
+                    <h2 className="flex-1 min-w-0 pr-10 text-base font-medium">
+                      <NameText name={item.name} isFolder={kind === "folder"} />
+                    </h2>
+                  </div>
+                  {isOwner ? (
+                    <AccessControl
+                      key={`${modal.file ? `f${modal.file.id}` : `d${modal.folder?.id}`}-${access?.collaboratorAccess ?? ""}`}
+                      kind={kind}
+                      itemName={item.name}
+                      initialSetting={item.collaboratorAccess}
+                      initialEffective={item.effectiveAccess}
+                      initialSource={item.effectiveSource}
+                      pending={setItemAccessMut.isPending}
+                      onSet={async (setting) => {
+                        const res = await setItemAccessMut.mutateAsync({
+                          fileId: modal.file ? modal.file.id : null,
+                          folderId: modal.folder ? modal.folder.id : null,
+                          collaboratorAccess: setting,
+                          itemName: item.name,
+                        });
+                        // 同步回弹窗里的项，返回一级菜单时显示新生效值
+                        setModal((prev) =>
+                          prev?.type === "itemAccess"
+                            ? {
+                                ...prev,
+                                file: prev.file
+                                  ? { ...prev.file, collaboratorAccess: setting, effectiveAccess: res.effectiveAccess, effectiveSource: res.effectiveSource }
+                                  : undefined,
+                                folder: prev.folder
+                                  ? { ...prev.folder, collaboratorAccess: setting, effectiveAccess: res.effectiveAccess, effectiveSource: res.effectiveSource }
+                                  : undefined,
+                              }
+                            : prev,
+                        );
+                        return res;
+                      }}
+                    />
+                  ) : (
+                    <div className="mt-3 rounded-[var(--radius)] border border-[var(--border)] px-3 py-3">
+                      <p className="flex items-center gap-1.5 text-sm font-medium">
+                        <Icon d={PATHS.shield} size={16} />
+                        协作者权限：{ACCESS_SHORT[item.effectiveAccess]}
+                      </p>
+                      <p className="text-xs text-[var(--dim)] mt-1">
+                        当前生效{ACCESS_LABEL[item.effectiveAccess]}（{accessSourceLabel(kind, item.effectiveSource)}）。
+                        {item.effectiveAccess === "off"
+                          ? "协作者看不到也打不开这一项。"
+                          : item.effectiveAccess === "readonly"
+                            ? "协作者只能查看和下载，不能修改。"
+                            : "协作者可以查看、下载和修改（只读角色只能看和下载）。"}
+                        只有主人能改权限。
+                      </p>
+                    </div>
+                  )}
+                  <button type="button" aria-label="关闭协作者权限设置" className="mt-3 w-full px-4 py-2.5 rounded-full text-[var(--dim)]" onClick={() => setModal(null)}>
+                    完成
+                  </button>
+                </div>
+              );
+            })()}
+
+            {modal.type === "folderAccess" && currentFolder && (
+              <div className="p-5">
+                <h2 className="pr-10 text-lg font-medium break-all">{currentFolder.name}</h2>
+                <AccessControl
+                  key={`cur-${currentFolder.id}-${access?.collaboratorAccess ?? ""}`}
+                  kind="folder"
+                  itemName={currentFolder.name}
+                  initialSetting={currentFolder.collaboratorAccess}
+                  initialEffective={currentFolder.effectiveAccess}
+                  initialSource={currentFolder.effectiveSource}
+                  pending={setItemAccessMut.isPending}
+                  onSet={(setting) =>
+                    setItemAccessMut.mutateAsync({
+                      fileId: null,
+                      folderId: currentFolder.id,
+                      collaboratorAccess: setting,
+                      itemName: currentFolder.name,
+                    })
+                  }
+                />
+                <button
+                  type="button"
+                  aria-label="关闭文件夹权限设置"
+                  className="mt-3 w-full px-4 py-2.5 rounded-full text-[var(--dim)]"
+                  onClick={() => setModal(null)}
+                >
+                  完成
+                </button>
+              </div>
+            )}
+
+            {modal.type === "rename" && (
+              <form
+                className="p-5"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const name = renameName.trim();
+                  if (!name) {
+                    setRenameError("名称不能为空");
+                    return;
+                  }
+                  if (name.includes("/") || name.includes("\\")) {
+                    setRenameError("名称不能包含 / 或 \\");
+                    return;
+                  }
+                  renameMut.mutate({
+                    fileId: modal.file ? modal.file.id : null,
+                    folderId: modal.folder ? modal.folder.id : null,
+                    name,
+                  });
+                }}
+              >
+                <h2 className="text-xl font-medium">重命名</h2>
+                <label htmlFor="rename-input" className="block text-sm text-[var(--dim)] mt-3">
+                  新名称
+                </label>
+                <input
+                  id="rename-input"
+                  aria-label="新名称"
+                  {...FIELDS.renameItem.name}
+                  value={renameName}
+                  onChange={(e) => {
+                    setRenameName(e.target.value);
+                    setRenameError("");
+                  }}
+                  ref={(el) => {
+                    // 默认只选中主文件名，扩展名不选，防误改
+                    if (el && document.activeElement !== el) {
+                      el.focus();
+                      const dot = el.value.lastIndexOf(".");
+                      el.setSelectionRange(0, dot > 0 ? dot : el.value.length);
+                    }
+                  }}
+                  className="mt-1 w-full rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 text-base outline-none focus:border-[var(--accent)]"
+                />
+                {modal.file &&
+                  (() => {
+                    const oldExt = modal.file.ext;
+                    const dot = renameName.trim().lastIndexOf(".");
+                    const newExt = dot > 0 ? renameName.trim().slice(dot + 1).toLowerCase() : "";
+                    return newExt !== oldExt ? (
+                      <p className="text-sm text-[var(--amber)] mt-2 leading-relaxed">
+                        注意：扩展名将从「{oldExt ? `.${oldExt}` : "无"}」改成「
+                        {newExt ? `.${newExt}` : "无"}」，改错可能导致文件打不开。确认无误再保存。
+                      </p>
+                    ) : null;
+                  })()}
+                {renameError && (
+                  <p role="alert" className="text-sm text-[var(--danger)] mt-2 leading-relaxed">
+                    {renameError}
+                  </p>
+                )}
+                <div className="flex gap-2 mt-5 justify-end">
+                  <button
+                    type="button"
+                    aria-label="取消重命名"
+                    className="px-4 py-2 rounded-full text-[var(--dim)]"
+                    onClick={() => setModal(null)}
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="submit"
+                    aria-label="确认重命名"
+                    className={primaryBtnClass}
+                    disabled={renameMut.isPending}
+                  >
+                    保存
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {modal.type === "batchRename" && (
+              <form
+                className="p-5"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (batchHasProblem || batchPreview.length === 0) return;
+                  setBatchRenameNote("");
+                  batchRenameMut.mutate({
+                    snapshot: batchRenameItems,
+                    items: batchPreview.map((row) => ({
+                      fileId: row.item.kind === "file" ? row.item.id : null,
+                      folderId: row.item.kind === "folder" ? row.item.id : null,
+                      name: row.newName,
+                    })),
+                  });
+                }}
+              >
+                <h2 className="pr-10 text-xl font-medium">
+                  批量重命名（{batchRenameItems.length} 项）
+                </h2>
+                <div className="mt-3 flex items-end gap-2">
+                  <div className="min-w-0 flex-1">
+                    <label htmlFor="batch-prefix" className="block text-sm text-[var(--dim)]">
+                      前缀
+                    </label>
+                    <input
+                      id="batch-prefix"
+                      aria-label="批量重命名前缀"
+                      placeholder="如 照片-"
+                      maxLength={200}
+                      value={batchPrefix}
+                      onChange={(e) => setBatchPrefix(e.target.value)}
+                      className="mt-1 w-full rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 text-base outline-none focus:border-[var(--accent)]"
+                    />
+                  </div>
+                  <div className="w-[76px] shrink-0">
+                    <label htmlFor="batch-start" className="block text-sm text-[var(--dim)]">
+                      起始序号
+                    </label>
+                    <input
+                      id="batch-start"
+                      aria-label="起始序号"
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      maxLength={6}
+                      value={batchStart}
+                      onChange={(e) => setBatchStart(e.target.value)}
+                      className="mt-1 w-full rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 text-base outline-none focus:border-[var(--accent)]"
+                    />
+                  </div>
+                  <div className="w-[76px] shrink-0">
+                    <label htmlFor="batch-digits" className="block text-sm text-[var(--dim)]">
+                      序号位数
+                    </label>
+                    <select
+                      id="batch-digits"
+                      aria-label="序号位数"
+                      value={batchDigits}
+                      onChange={(e) => setBatchDigits(Number(e.target.value))}
+                      className="mt-1 h-[46px] w-full rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg)] px-2 text-base outline-none focus:border-[var(--accent)]"
+                    >
+                      {[1, 2, 3, 4, 5, 6].map((d) => (
+                        <option key={d} value={d}>
+                          {d} 位
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <p className="mt-2 text-sm leading-relaxed text-[var(--dim)]">
+                  文件保留扩展名，文件夹整名替换。用上移/下移（桌面也可拖拽）调整顺序，序号按顺序重排；重名或不合法的新名标红，改好才能确认。
+                </p>
+                <ul
+                  aria-label="批量重命名预览"
+                  className="mt-3 max-h-[42dvh] divide-y divide-[var(--border)] overflow-y-auto rounded-[var(--radius)] border border-[var(--border)]"
+                >
+                  {batchPreview.map((row, i) => (
+                    <li
+                      key={row.item.key}
+                      draggable={!batchRenameMut.isPending}
+                      onDragStart={() => setBatchDragKey(row.item.key)}
+                      onDragEnd={() => setBatchDragKey(null)}
+                      onDragOver={(e) => e.preventDefault()}
+                      onDragEnter={() => {
+                        if (!batchDragKey || batchDragKey === row.item.key) return;
+                        setBatchRenameItems((prev) => {
+                          const from = prev.findIndex((x) => x.key === batchDragKey);
+                          const to = prev.findIndex((x) => x.key === row.item.key);
+                          if (from < 0 || to < 0 || from === to) return prev;
+                          const next = [...prev];
+                          const [moved] = next.splice(from, 1);
+                          if (!moved) return prev;
+                          next.splice(to, 0, moved);
+                          return next;
+                        });
+                      }}
+                      className={`flex items-center gap-1 px-2 py-1.5 ${
+                        batchDragKey === row.item.key ? "opacity-50" : ""
+                      } ${row.problem ? "bg-[var(--danger)]/10" : ""}`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        title="拖拽排序"
+                        className="hidden shrink-0 cursor-grab text-[var(--dim)] sm:block"
+                      >
+                        <Icon d={PATHS.grip} size={18} />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm text-[var(--dim)]" title={row.item.name}>
+                          {row.item.kind === "folder" ? "文件夹 · " : ""}
+                          {row.item.name}
+                        </span>
+                        <span
+                          className={`block truncate text-sm font-medium ${
+                            row.problem ? "text-[var(--danger)]" : "text-[var(--text)]"
+                          }`}
+                          title={row.newName}
+                        >
+                          → {row.newName || "（空）"}
+                          {row.problem ? `（${row.problem}）` : ""}
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        aria-label={`上移 ${row.item.name}`}
+                        title="上移"
+                        disabled={i === 0 || batchRenameMut.isPending}
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--dim)] hover:bg-[var(--surface-alt)] disabled:opacity-30"
+                        onClick={() => moveBatchItem(i, -1)}
+                      >
+                        <Icon d={PATHS.chevronUp} size={20} />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`下移 ${row.item.name}`}
+                        title="下移"
+                        disabled={i === batchPreview.length - 1 || batchRenameMut.isPending}
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--dim)] hover:bg-[var(--surface-alt)] disabled:opacity-30"
+                        onClick={() => moveBatchItem(i, 1)}
+                      >
+                        <Icon d={PATHS.chevronDown} size={20} />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                {batchRenameNote && (
+                  <p role="alert" className="mt-2 text-sm leading-relaxed text-[var(--danger)]">
+                    {batchRenameNote}
+                  </p>
+                )}
+                <div className="mt-5 flex justify-end gap-2">
+                  <button
+                    type="button"
+                    aria-label="取消批量重命名"
+                    className="rounded-full px-4 py-2 text-[var(--dim)]"
+                    onClick={() => setModal(null)}
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="submit"
+                    aria-label="确认批量重命名"
+                    className={primaryBtnClass}
+                    disabled={
+                      batchHasProblem || batchPreview.length === 0 || batchRenameMut.isPending
+                    }
+                  >
+                    {batchRenameMut.isPending ? "重命名中…" : "确认重命名"}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {modal.type === "textfile" && (
+              <form
+                className="p-5"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const name = textFileName.trim();
+                  if (!name) {
+                    setTextFileError("文件名不能为空");
+                    return;
+                  }
+                  if (name.includes("/") || name.includes("\\")) {
+                    setTextFileError("文件名不能包含 / 或 \\");
+                    return;
+                  }
+                  const finalName = name.includes(".") ? name : `${name}.txt`;
+                  const file = new File([textFileContent], finalName, {
+                    type: "text/plain;charset=utf-8",
+                  });
+                  setModal(null);
+                  setTextFileName("");
+                  setTextFileContent("");
+                  enqueueFiles([file], folderId);
+                }}
+              >
+                <h2 className="text-xl font-medium">新建文本文件</h2>
+                <label htmlFor="textfile-name" className="block text-sm text-[var(--dim)] mt-3">
+                  文件名（不写扩展名自动加 .txt）
+                </label>
+                <input
+                  id="textfile-name"
+                  aria-label="文本文件名"
+                  value={textFileName}
+                  onChange={(e) => setTextFileName(e.target.value)}
+                  className="mt-1 w-full rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 text-base outline-none focus:border-[var(--accent)]"
+                  autoFocus
+                />
+                <label htmlFor="textfile-content" className="block text-sm text-[var(--dim)] mt-3">
+                  内容
+                </label>
+                <textarea
+                  id="textfile-content"
+                  aria-label="文本文件内容"
+                  value={textFileContent}
+                  onChange={(e) => setTextFileContent(e.target.value)}
+                  rows={6}
+                  className="mt-1 w-full rounded-[var(--radius)] border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 text-base outline-none focus:border-[var(--accent)]"
+                />
+                {textFileError && (
+                  <p role="alert" className="text-sm text-[var(--danger)] mt-2">
+                    {textFileError}
+                  </p>
+                )}
+                <div className="flex gap-2 mt-5 justify-end">
+                  <button
+                    type="button"
+                    aria-label="取消新建文本文件"
+                    className="px-4 py-2 rounded-full text-[var(--dim)]"
+                    onClick={() => setModal(null)}
+                  >
+                    取消
+                  </button>
+                  <button type="submit" aria-label="确认新建文本文件" className={primaryBtnClass}>
+                    创建
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {modal.type === "confirm" && (
+              <div className="p-5">
+                <h2 className="pr-10 font-display text-xl font-bold">{modal.title}</h2>
+                <p className="text-[13px] text-[var(--dim)] mt-2 leading-relaxed">{modal.body}</p>
+                <div className="flex gap-2 mt-5 justify-end">
+                  {!modal.hideCancel && (
+                    <button type="button" aria-label="取消确认" className="px-4 py-2 rounded-full text-[var(--dim)]" onClick={() => setModal(null)}>
+                      取消
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    aria-label={modal.confirmLabel}
+                    className={modal.danger ? dangerBtnClass : primaryBtnClass}
+                    onClick={() => {
+                      const fn = modal.onConfirm;
+                      setModal(null);
+                      fn();
+                    }}
+                  >
+                    {modal.confirmLabel}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {modal.type === "integrity" && (
+              <div className="p-5">
+                <h2 className="font-display text-xl font-bold">完整性检查</h2>
+                <p className="text-sm text-[var(--dim)] mt-1">
+                  {modal.running
+                    ? `逐个校验中…已查 ${modal.results.length} 个`
+                    : `完好 ${modal.results.filter((r) => r.ok).length} / ${modal.results.length} 个`}
+                </p>
+                <ul className="mt-3 max-h-80 overflow-y-auto space-y-1.5">
+                  {modal.results.map((r, i) => (
+                    <li key={i} className="flex items-start gap-2 text-sm">
+                      <span className={r.ok ? "text-[var(--ok)]" : "text-[var(--danger)]"}>
+                        <Icon d={r.ok ? PATHS.check : PATHS.close} size={18} />
+                      </span>
+                      <span className="flex-1 min-w-0">
+                        <span className="break-all">{r.name}</span>
+                        <span className="block text-xs text-[var(--dim)]">{r.detail}</span>
+                      </span>
+                    </li>
+                  ))}
+                  {modal.results.length === 0 && !modal.running && (
+                    <li className="text-sm text-[var(--dim)]">没有可检查的已传完文件。</li>
+                  )}
+                </ul>
+                <button
+                  type="button"
+                  aria-label="关闭完整性检查"
+                  className={`${primaryBtnClass} mt-5 w-full`}
+                  onClick={() => setModal(null)}
+                >
+                  {modal.running ? "后台继续，关闭" : "完成"}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 预览弹窗（居中）：加载进度/取消/重试 + 文本在线编辑 */}
+      {preview && (() => {
+        const pct =
+          preview.progressTotal > 0
+            ? Math.min(100, Math.round((preview.progressDone / preview.progressTotal) * 100))
+            : null;
+        const progressText =
+          preview.kind === "text"
+            ? `${preview.progressDone} / ${preview.progressTotal} 字符`
+            : `${formatSize(preview.progressDone)} / ${formatSize(preview.progressTotal)}`;
+        // 在线编辑禁用原因（只读/回收站/过大），禁用时明示，不让用户猜
+        const editDisabledReason =
+          preview.kind !== "text"
+            ? ""
+            : !preview.file.canWrite
+              ? "只读权限，不能在线编辑，只能查看和下载。"
+              : preview.file.trashedAt
+                ? "文件在回收站里，恢复后才能在线编辑。"
+                : preview.file.size > EDIT_MAX_BYTES
+                  ? `文件 ${formatSize(preview.file.size)} 超过在线编辑上限 2 MiB，请下载修改后再上传。`
+                  : preview.totalChars > EDIT_MAX_CHARS
+                    ? `共 ${preview.totalChars} 字符，超过在线编辑上限 ${EDIT_MAX_CHARS} 字符，请下载修改后再上传。`
+                    : "";
+        const progressBar = (label: string) => (
+          <div className="py-8">
+            <p className="text-center text-[var(--dim)]">
+              {label}
+              {pct !== null ? ` ${pct}%（${progressText}）` : ""}
+            </p>
+            <div
+              className="mx-auto mt-3 h-2 w-full max-w-sm overflow-hidden rounded-full bg-[var(--surface-alt)]"
+              role="progressbar"
+              aria-label={label}
+              aria-valuenow={pct ?? undefined}
+              aria-valuemin={0}
+              aria-valuemax={100}
+            >
+              <div
+                className={`h-full rounded-full bg-[var(--accent)] transition-[width] ${pct === null ? "w-1/3 animate-pulse" : ""}`}
+                style={pct === null ? undefined : { width: `${pct}%` }}
+              />
+            </div>
+            <div className="mt-4 text-center">
+              <button
+                type="button"
+                aria-label="取消预览加载"
+                className="px-4 py-2 rounded-full border border-[var(--border)] text-[var(--dim)]"
+                onClick={cancelPreviewLoad}
+              >
+                取消加载
+              </button>
+            </div>
+          </div>
+        );
+        return (
+        <div className="fixed inset-0 z-50 flex items-center justify-center px-3 py-8 bg-black/60" role="dialog" aria-modal="true" aria-label={`预览 ${preview.file.name}`}>
+          <div className="w-full max-w-3xl max-h-full flex flex-col rounded-2xl bg-[var(--surface)] shadow-2xl overflow-hidden">
+            <div className="flex items-start gap-2 px-4 py-3 border-b border-[var(--border)]">
+              <div className="flex-1 min-w-0">
+                <h2 className="min-w-0 flex-1 font-medium"><NameText name={preview.file.name} /></h2>
+                <p className="text-xs text-[var(--dim)] font-mono-num">
+                  {formatSize(preview.file.size)}
+                  {preview.kind === "text" && preview.encoding ? ` · 识别编码 ${preview.encoding} · 共 ${preview.totalChars} 字符` : ""}
+                </p>
+                {preview.file.note && (
+                  <p className="mt-0.5 truncate text-xs text-[var(--dim)]" title={preview.file.note}>
+                    备注：{preview.file.note}
+                  </p>
+                )}
+              </div>
+              <button type="button" aria-label="下载预览文件" className={iconBtnClass} onClick={() => confirmDownloadSingle(preview.file)}>
+                <Icon d={PATHS.download} />
+              </button>
+              <button type="button" aria-label="关闭预览" className={iconBtnClass} onClick={closePreview}>
+                <Icon d={PATHS.close} />
+              </button>
+            </div>
+            <div className="overflow-y-auto px-4 py-4">
+              {preview.loading && progressBar(preview.progressLabel)}
+              {!preview.loading && preview.cancelled && (
+                <div className="py-10 text-center">
+                  <p className="text-[var(--dim)]">已取消加载。</p>
+                  <button type="button" aria-label="重试预览加载" className={`${primaryBtnClass} mt-4`} onClick={() => void openPreview(preview.file)}>
+                    重试加载
+                  </button>
+                </div>
+              )}
+              {!preview.loading && !preview.cancelled && preview.error && (
+                <div className="py-10 text-center">
+                  <p className="text-[var(--danger)]">{preview.error}</p>
+                  <button type="button" aria-label="重试预览加载" className={`${primaryBtnClass} mt-4`} onClick={() => void openPreview(preview.file)}>
+                    重试加载
+                  </button>
+                </div>
+              )}
+              {!preview.loading && !preview.cancelled && !preview.error && preview.kind === "text" && !preview.editing && (
+                <>
+                  <div className="mb-3 flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      aria-label="在线编辑文本"
+                      disabled={editDisabledReason !== "" || preview.loadingMore}
+                      title={editDisabledReason || undefined}
+                      className={`${primaryBtnClass} disabled:opacity-45`}
+                      onClick={() => void startEditText()}
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        <Icon d={PATHS.rename} size={16} /> 在线编辑
+                      </span>
+                    </button>
+                    {editDisabledReason && (
+                      <span className="text-xs text-[var(--dim)]">{editDisabledReason}</span>
+                    )}
+                  </div>
+                  <pre className="whitespace-pre-wrap break-words text-[15px] leading-relaxed font-sans">{preview.text}</pre>
+                  {preview.loadingMore
+                    ? progressBar(preview.progressLabel)
+                    : preview.nextOffset !== null && (
+                        <button type="button" aria-label="加载更多文本" className={`${primaryBtnClass} mt-4 w-full`} onClick={() => void loadMoreText()}>
+                          加载更多（已显示 {preview.text.length} / {preview.totalChars} 字符）
+                        </button>
+                      )}
+                </>
+              )}
+              {!preview.loading && !preview.cancelled && !preview.error && preview.kind === "text" && preview.editing && (
+                <div>
+                  <p className="mb-2 text-xs text-[var(--dim)]">
+                    {preview.encoding.includes("BOM")
+                      ? `识别编码 ${preview.encoding}，保存时保留 BOM。`
+                      : preview.encoding && preview.encoding !== "UTF-8"
+                        ? `识别编码 ${preview.encoding}，保存后将转为 UTF-8。`
+                        : `识别编码 ${preview.encoding || "UTF-8"}。`}
+                    {preview.draft !== preview.text ? " 有未保存修改。" : ""}
+                  </p>
+                  <textarea
+                    {...FIELDS.saveTextFile.text}
+                    aria-label={`编辑 ${preview.file.name}`}
+                    value={preview.draft}
+                    rows={18}
+                    disabled={preview.saving}
+                    onChange={(e) =>
+                      setPreview((prev) =>
+                        prev ? { ...prev, draft: e.target.value, confirmDiscard: false } : prev,
+                      )
+                    }
+                    className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-[15px] leading-relaxed outline-none focus:border-[var(--accent)] disabled:opacity-60"
+                  />
+                  <p className="mt-1 text-xs text-[var(--dim)] font-mono-num">
+                    {preview.draft.length} / {EDIT_MAX_CHARS} 字符
+                  </p>
+                  {preview.editError && (
+                    <div className="mt-2 rounded-lg bg-[var(--danger)]/10 px-3 py-2 text-sm text-[var(--danger)]">
+                      {preview.editError}
+                      {preview.editError.includes("保存冲突") && (
+                        <button
+                          type="button"
+                          aria-label="放弃草稿并重新加载最新内容"
+                          className="ml-2 underline font-medium"
+                          onClick={() => void openPreview(preview.file)}
+                        >
+                          放弃草稿，重新加载最新内容
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      aria-label="保存编辑"
+                      disabled={preview.saving || preview.draft === preview.text}
+                      className={`${primaryBtnClass} disabled:opacity-45`}
+                      onClick={() => void saveEditText()}
+                    >
+                      {preview.saving ? "保存中…" : "保存"}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={preview.confirmDiscard ? "确认放弃修改" : "取消编辑"}
+                      disabled={preview.saving}
+                      className="px-4 py-2 rounded-full border border-[var(--border)] text-[var(--dim)] disabled:opacity-45"
+                      onClick={() => {
+                        if (preview.draft !== preview.text && !preview.confirmDiscard) {
+                          setPreview({ ...preview, confirmDiscard: true });
+                          return;
+                        }
+                        setPreview({ ...preview, editing: false, draft: "", editError: "", confirmDiscard: false });
+                      }}
+                    >
+                      {preview.confirmDiscard ? "有未保存修改，确认放弃？" : "取消编辑"}
+                    </button>
+                  </div>
+                </div>
+              )}
+              {!preview.loading && !preview.cancelled && !preview.error && preview.kind === "image" && preview.url && (
+                <img src={preview.url} alt={preview.file.name} className="max-w-full h-auto mx-auto rounded" />
+              )}
+              {!preview.loading && !preview.cancelled && !preview.error && preview.kind === "pdf" && preview.url && (
+                <PdfViewer
+                  src={preview.url}
+                  ariaLabel={preview.file.name}
+                  labels={{
+                    loading: "正在加载 PDF…",
+                    loadError: "PDF 加载失败，请下载后查看。",
+                    pageError: "这一页渲染失败。",
+                    previousPage: "上一页",
+                    nextPage: "下一页",
+                    pageIndicator: (p, total) => `第 ${p} / ${total} 页`,
+                    navigationAriaLabel: "PDF 翻页",
+                    pageAriaLabel: (p, total) => `PDF 第 ${p} 页，共 ${total} 页`,
+                  }}
+                />
+              )}
+              {!preview.loading && !preview.cancelled && !preview.error && preview.kind === "other" && (
+                <div className="text-center py-10">
+                  <p className="text-[var(--dim)]">这个类型不支持内嵌预览（支持文本、图片、PDF）。</p>
+                  <button type="button" aria-label="下载该文件" className={`${primaryBtnClass} mt-4`} onClick={() => confirmDownloadSingle(preview.file)}>
+                    下载文件
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+        );
+      })()}
+    </div>
+  );
+}

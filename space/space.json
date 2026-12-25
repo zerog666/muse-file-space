@@ -1,0 +1,8 @@
+{
+  "description": "私人文件系统空间，主人上传文件，助手能列出、读取、下载。",
+  "entry": "client/dist/index.html",
+  "name": "零文件系统",
+  "platformVersion": 33,
+  "runtime": "typescript",
+  "slug": "wen-jian-xi-tong"
+}
