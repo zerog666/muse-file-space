@@ -2,7 +2,7 @@
 """Muse 文件系统 · 独立参考实现（Python 3 标准库，零依赖）。
 
 一套私人文件系统：搜索、我的文件/最近使用/已加星标/回收站/存储空间、
-排序、列表/网格、文件夹文件数、顶部「+ 新建」下拉（上传文件/上传整个文件夹/
+排序、列表/网格、文件夹文件数、右下角悬浮「+ 新建」按钮（菜单向上展开，上传文件/上传整个文件夹/
 新建文件夹/新建文本文件，谷歌云盘式合并一个按钮）、拖拽/点击/粘贴上传、分片断点续传、去重自动跳过、预览、下载、
 多文件/文件夹 ZIP 打包下载（下载进度弹窗可暂停/继续/取消）、重命名、移动/复制、星标、批量操作、完整性检查、
 外链分享（随机 token 链接，可设有效期、提取密码与下载次数限制，带二维码，可撤销，打开免登录），
@@ -2145,9 +2145,9 @@ UI_HTML = r"""<!DOCTYPE html>
 :root[data-theme="dark"]{--bg:#1c1c1e;--card:#2c2c2e;--ink:#f5f5f7;
 --mut:#98989f;--line:#3a3a3c;--soft:#1c3557;--header:rgba(28,28,30,.82);--markbg:#7a5c00;--markink:#fff3c4;--shadow:0 6px 24px rgba(0,0,0,.45);--menu:#2e3542;--menu-ink:#f2f4f8;--menu-mut:#aeb6c4;--menu-line:#49536a;--menu-hover:#3b4457;--menu-field:#242b37;--menu-shadow:0 20px 52px rgba(0,0,0,.55),0 3px 12px rgba(0,0,0,.40);--danger:#f0988d;--danger-bg:#463036;--danger-solid:#c2504a;}
 /* 顶部整体菜单向中间靠拢：与下方内容区同宽对齐（main 1020-左右内边距=988），
-   标题/账号按钮、筛选+搜索、导航与新建按钮在该窄栏内居中成簇、边缘与下方对齐 */
+   标题/账号按钮、筛选+搜索、导航在该窄栏内居中成簇、边缘与下方对齐 */
 .toprow,nav{max-width:988px;margin-left:auto;margin-right:auto}
-/* 顶部六行合并三行：①标题+大小/时间/搜索(+账号按钮) ②导航+上传/新建按钮 ③根目录/排序+类型筛选 */
+/* 顶部六行合并三行：①标题+大小/时间/搜索(+账号按钮) ②导航 ③根目录/排序+类型筛选；「+ 新建」为右下角悬浮按钮 */
 .toprow{display:flex;align-items:center;justify-content:safe center;gap:8px;margin-bottom:8px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
 .toprow::-webkit-scrollbar{display:none}
 .toprow button{flex:0 0 auto;white-space:nowrap}
@@ -2160,10 +2160,11 @@ border:1px solid var(--menu-line);border-radius:14px;box-shadow:var(--menu-shado
 color:var(--menu-ink);padding:10px 12px;font-size:14px;box-shadow:none}
 #settingsmenu button:hover{background:var(--menu-hover)}
 #settingsmenu #logoutbtn{color:var(--danger)}
-/* 「+ 新建」下拉（谷歌云盘式）：上传文件/上传整个文件夹/新建文件夹/新建文本文件合并一个按钮，
-   菜单 fixed 定位避开导航行横滑裁剪 */
-.newwrap{position:relative;flex:0 0 auto}
-#newbtn{font-size:15px;padding:8px 20px;border-radius:999px}
+/* 「+ 新建」右下角悬浮按钮（谷歌云盘式）：上传文件/上传整个文件夹/新建文件夹/新建文本文件合并一个按钮，
+   距右/下边缘留边距（含安全区），菜单向上展开；z-index 低于登录页，登录前不露出 */
+.newwrap{position:fixed;right:24px;bottom:calc(24px + env(safe-area-inset-bottom));z-index:15}
+#newbtn{font-size:15px;padding:12px 24px;border-radius:999px;border:0;font-weight:600;color:#fff;
+background:linear-gradient(135deg,var(--blue2),var(--blue));box-shadow:0 8px 24px rgba(37,99,235,.40)}
 #newbtn .plus{font-size:19px;line-height:1;font-weight:400;vertical-align:-2px;margin-right:2px}
 #newmenu{position:fixed;z-index:30;min-width:228px;display:none;background:var(--menu);color:var(--menu-ink);
 border:1px solid var(--menu-line);border-radius:16px;box-shadow:var(--menu-shadow);padding:6px}
@@ -2395,6 +2396,8 @@ main>.toolbar select{height:30px;padding:3px 6px}
 .card{padding:12px;overflow-wrap:break-word}
 #batch{max-width:94vw;flex-wrap:wrap;justify-content:center;border-radius:18px;bottom:calc(10px + env(safe-area-inset-bottom));padding:8px 12px}
 #queue{left:10px;bottom:calc(10px + env(safe-area-inset-bottom))}
+.newwrap{right:16px;bottom:calc(16px + env(safe-area-inset-bottom))}
+#newbtn{padding:11px 20px}
 #toast{bottom:calc(76px + env(safe-area-inset-bottom))}
 dialog{max-width:94vw;padding:16px}
 }
@@ -2430,16 +2433,16 @@ dialog{max-width:94vw;padding:16px}
 <button data-view="trash">回收站</button>
 <button data-view="storage">存储空间</button>
 <button data-view="transfers">传输</button>
-<span class="acts"><span class="newwrap"><button id="newbtn" class="act primary" aria-haspopup="menu" aria-expanded="false"><span class="plus">+</span> 新建 ▾</button>
+</nav>
+</header>
+<span class="newwrap"><button id="newbtn" class="act primary" aria-haspopup="menu" aria-expanded="false"><span class="plus">+</span> 新建 ▴</button>
 <span id="newmenu" role="menu">
 <button role="menuitem" onclick="pickFiles()"><span class="nic">⬆</span>上传文件</button>
 <button role="menuitem" onclick="pickFolder()"><span class="nic">📂</span>上传整个文件夹</button>
 <div class="nsep"></div>
 <button role="menuitem" onclick="newFolder()"><span class="nic">📁</span>新建文件夹</button>
 <button role="menuitem" onclick="newText()"><span class="nic">📄</span>新建文本文件</button>
-</span></span></span>
-</nav>
-</header>
+</span></span>
 <main>
 <div class="toolbar">
 <span id="crumbs"></span>
@@ -5277,7 +5280,7 @@ function render(folders, files) {
     ? '<div class="toolbar"><button class="danger" onclick="purgeOld()">清理超过 30 天的</button>'
       + '<button class="danger" onclick="emptyTrash()">清空回收站</button></div>' : '';
   if (!folders.length && !files.length) {
-    el.innerHTML = extra + '<div class="empty"><span class="badge2">☁</span><br>这里是空的<br><span class="mut">点顶部「+ 新建」→「上传文件」，上传在后台进行</span></div>';
+    el.innerHTML = extra + '<div class="empty"><span class="badge2">☁</span><br>这里是空的<br><span class="mut">点右下角「+ 新建」→「上传文件」，上传在后台进行</span></div>';
     return;
   }
   if (grid) {
@@ -6254,7 +6257,7 @@ settingsBtn.onclick = e => {
   settingsMenu.classList.add('open'); settingsBtn.setAttribute('aria-expanded','true');
 };
 settingsMenu.addEventListener('click', closeSettings);
-// 「+ 新建」下拉开关：点按钮展开/收起，点菜单项、点外部或 Esc 收起
+// 「+ 新建」悬浮按钮开关：点按钮向上展开/收起菜单，点菜单项、点外部或 Esc 收起
 const newBtn = document.getElementById('newbtn');
 const newMenu = document.getElementById('newmenu');
 function closeNew(){ newMenu.classList.remove('open'); newBtn.setAttribute('aria-expanded','false'); }
@@ -6263,8 +6266,9 @@ newBtn.onclick = e => {
   if (newMenu.classList.contains('open')) { closeNew(); return; }
   closeSettings();
   const r = newBtn.getBoundingClientRect();
-  newMenu.style.top = (r.bottom + 6) + 'px';
-  newMenu.style.left = Math.max(8, Math.min(r.left, innerWidth - 244)) + 'px';
+  newMenu.style.top = 'auto'; newMenu.style.left = 'auto';
+  newMenu.style.bottom = (innerHeight - r.top + 10) + 'px';  // 菜单向上展开
+  newMenu.style.right = Math.max(12, innerWidth - r.right) + 'px';
   newMenu.classList.add('open'); newBtn.setAttribute('aria-expanded','true');
 };
 newMenu.addEventListener('click', closeNew);
