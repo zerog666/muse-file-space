@@ -2147,8 +2147,8 @@ UI_HTML = r"""<!DOCTYPE html>
 /* 顶部整体菜单向中间靠拢：与下方内容区同宽对齐（main 1020-左右内边距=988），
    标题/账号按钮、筛选+搜索、导航在该窄栏内居中成簇、边缘与下方对齐 */
 .toprow,.navrow{max-width:988px;margin-left:auto;margin-right:auto}
-/* 顶部三行定版：三行与下方内容区同宽（988）两端对齐、左右齐边：
-   ①标题+我的文件下拉（最近/星标/回收站/存储/传输）+类型下拉（全部/文档/图片/视频/音乐/压缩包/其他）靠左、日夜/设置靠右 ②搜索+大小/时间靠右
+/* 顶部三行定版（截图）：三行与下方内容区同宽（988）两端对齐、左右齐边：
+   ①标题靠左、日夜（浅色/深色）+设置靠右 ②我的文件下拉（最近/星标/回收站/存储/传输）+类型下拉（全部/文档/图片/视频/音乐/压缩包/其他）靠左、拉长搜索+大小/时间靠右
    ③根目录/已用靠左、排序下拉+列表/多选靠右（无「排序」文字）；
    纯「+」为右下角悬浮按钮，右边缘与「设置」对齐 */
 .toprow{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
@@ -2164,7 +2164,7 @@ border:1px solid var(--menu-line);border-radius:14px;box-shadow:var(--menu-shado
 color:var(--menu-ink);padding:10px 12px;font-size:14px;box-shadow:none}
 #settingsmenu button:hover{background:var(--menu-hover)}
 #settingsmenu #logoutbtn{color:var(--danger)}
-/* 首行合并下拉：我的文件（含最近/星标/回收站/存储/传输）、类型·全部（含文档/图片/视频/音乐/压缩包/其他） */
+/* 第二行合并下拉：我的文件（含最近/星标/回收站/存储/传输）、类型·全部（含文档/图片/视频/音乐/压缩包/其他） */
 .topdrop{position:relative;flex:0 0 auto}
 .topmenu{position:fixed;z-index:30;min-width:186px;display:none;background:var(--menu);color:var(--menu-ink);
 border:1px solid var(--menu-line);border-radius:14px;box-shadow:var(--menu-shadow);padding:6px}
@@ -2201,15 +2201,18 @@ margin:0;background:var(--bg);color:var(--ink)}
 header{padding:12px 16px 10px;background:var(--header);border-bottom:1px solid var(--line);
 position:sticky;top:0;z-index:4;backdrop-filter:saturate(160%) blur(18px);-webkit-backdrop-filter:saturate(160%) blur(18px)}
 h1{font-size:19px;margin:0 0 12px;letter-spacing:.02em}
-/* 第二行：搜索+大小/时间靠右，两端与内容区齐边，窄屏单行横滑 */
+/* 第二行：我的文件/类型下拉靠左、拉长搜索+大小/时间靠右，两端与内容区齐边，窄屏单行横滑 */
 .navrow{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
 #searchfilters{margin-left:auto}
 .navrow::-webkit-scrollbar{display:none}
 .navrow nav{flex:0 0 auto;margin:0}
+.navleft{display:flex;align-items:center;gap:8px;flex:0 0 auto}
+.navrow .topdrop>button{border-radius:999px;padding:7px 14px;font-size:14px;background:var(--menu);border:1px solid var(--menu-line);color:var(--menu-ink);box-shadow:0 2px 8px rgba(80,70,50,.08);white-space:nowrap}
+.navrow .topdrop>button:hover{background:var(--menu-hover)}
 #searchfilters{display:flex;align-items:center;gap:6px;flex:0 0 auto;flex-wrap:nowrap}
 #searchfilters label{flex:0 0 auto;white-space:nowrap}
 #searchfilters select{border:1px solid var(--menu-line);border-radius:10px;padding:5px 4px;background:var(--menu);color:var(--menu-ink)}
-#search{flex:0 1 180px;width:min(180px,24vw);min-width:118px;padding:7px 12px;border:1px solid var(--line);border-radius:999px;
+#search{flex:0 1 320px;width:min(320px,36vw);min-width:160px;padding:7px 12px;border:1px solid var(--line);border-radius:999px;
 font-size:14px;background:var(--card);color:var(--ink);box-shadow:var(--shadow);outline:none}
 #search:focus{border-color:var(--blue2)}
 nav{display:flex;gap:6px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;align-items:center;justify-content:safe center;margin-top:0;padding-bottom:2px}
@@ -2384,12 +2387,12 @@ header{position:static;padding:8px 10px 6px}
 #settingsbtn::after{content:"设置"}
 #settingsmenu button{font-size:14px;height:auto;padding:10px 12px}
 #settingsmenu button::after{content:none}
-.toprow .topdrop>button{font-size:12px}
-.toprow .topdrop>button::after{content:none}
+.navrow .topdrop>button{font-size:12px;height:28px;padding:0 10px}
+.navleft{gap:5px}
 .topmenu button{font-size:14px;height:auto;padding:10px 12px}
 .topmenu button::after{content:none}
 .topmenu button.on::after{content:" ✓"}
-#search{flex:0 1 150px;width:150px;min-width:110px;height:34px;padding:6px 12px;font-size:13px}
+#search{flex:0 1 170px;width:170px;min-width:110px;height:34px;padding:6px 12px;font-size:13px}
 .navrow{justify-content:space-between;gap:5px}
 #searchfilters{gap:5px}
 #searchfilters::-webkit-scrollbar,nav::-webkit-scrollbar,#filters::-webkit-scrollbar,#ttabs::-webkit-scrollbar{display:none}
@@ -2438,6 +2441,16 @@ dialog{max-width:94vw;padding:16px}
 </style></head><body>
 <header>
 <div class="toprow"><h1>Muse 文件系统</h1>
+<button id="themebtn" title="日夜模式切换">🌙 深色</button>
+<span class="settingswrap"><button id="settingsbtn" aria-haspopup="menu" aria-expanded="false">⚙ 设置 ▾</button>
+<span id="settingsmenu" role="menu">
+<button id="sharesbtn" role="menuitem">分享管理</button>
+<button id="logsbtn" role="menuitem" style="display:none">操作日志</button>
+<button id="accountbtn" role="menuitem">账号设置</button>
+<button id="logoutbtn" role="menuitem">退出登录</button>
+</span></span></div>
+<div class="navrow">
+<div class="navleft">
 <span class="topdrop"><button id="viewbtn" aria-haspopup="menu" aria-expanded="false">我的文件 ▾</button>
 <span id="viewmenu" class="topmenu" role="menu">
 <button data-view="list" role="menuitem" class="on">我的文件</button>
@@ -2457,15 +2470,7 @@ dialog{max-width:94vw;padding:16px}
 <button data-type="zip" role="menuitem">压缩包</button>
 <button data-type="other" role="menuitem">其他</button>
 </span></span>
-<button id="themebtn" title="日夜模式切换">🌙 深色</button>
-<span class="settingswrap"><button id="settingsbtn" aria-haspopup="menu" aria-expanded="false">⚙ 设置 ▾</button>
-<span id="settingsmenu" role="menu">
-<button id="sharesbtn" role="menuitem">分享管理</button>
-<button id="logsbtn" role="menuitem" style="display:none">操作日志</button>
-<button id="accountbtn" role="menuitem">账号设置</button>
-<button id="logoutbtn" role="menuitem">退出登录</button>
-</span></span></div>
-<div class="navrow">
+</div>
 <div id="searchfilters">
 <input id="search" placeholder="搜索文件名/拼音/备注/标签">
 <label class="mut">大小 <select id="fsize"><option value="">不限</option>
@@ -6315,7 +6320,7 @@ settingsBtn.onclick = e => {
   settingsMenu.classList.add('open'); settingsBtn.setAttribute('aria-expanded','true');
 };
 settingsMenu.addEventListener('click', closeSettings);
-// 首行合并下拉开关：我的文件/类型，点按钮展开/收起，点菜单项、外部或 Esc 收起，互斥
+// 第二行合并下拉开关：我的文件/类型，点按钮展开/收起，点菜单项、外部或 Esc 收起，互斥
 const topDrops = [['viewbtn','viewmenu'],['typebtn','typemenu']].map(([b,m]) =>
   [document.getElementById(b), document.getElementById(m)]);
 function closeTopDrops(){ topDrops.forEach(([b,m]) => {
