@@ -309,9 +309,23 @@ def type_of(name):
     if ext in CODE_EXTS:
         return "代码"
     if ext in (".txt", ".md", ".pdf", ".doc", ".docx", ".xls", ".xlsx",
-               ".csv", ".ppt", ".pptx", ".epub", ".rtf", ".odt"):
+               ".csv", ".ppt", ".pptx", ".epub", ".rtf", ".odt",
+               ".ods", ".odp"):
         return "文档"
     return "其他"
+
+
+# 类型筛选键 -> type_of 中文名；代码等未单列的归入「其他」，与前端 typeOf 一致
+FILTER_TYPES = {"doc": "文档", "image": "图片", "video": "视频",
+                "music": "音乐", "zip": "压缩包"}
+
+
+def filter_type(name):
+    t = type_of(name)
+    for k, v in FILTER_TYPES.items():
+        if t == v:
+            return k
+    return "other"
 
 
 def sha256_of(path):
@@ -1258,6 +1272,18 @@ class Handler(BaseHTTPRequestHandler):
             files = [public_rec(r) for r in self.visible_files() if hit(r)]
             sort_files(files, q("sort", "name"))
             return self.send_json({"files": files})
+
+        if path == "/api/by-type" and method == "GET":
+            # 类型筛选：列出当前账号可见范围内（含全部子文件夹、被共享
+            # 文件夹）该类型的全部文件，不只当前目录；回收站不混入，
+            # visible_files 已按子账号/共享权限收口，不越界
+            want = q("type")
+            if want not in ("doc", "image", "video", "music", "zip", "other"):
+                return self.send_json({"error": "类型不对"}, 400)
+            files = [public_rec(r) for r in self.visible_files()
+                     if not r["trashed"] and filter_type(r["name"]) == want]
+            sort_files(files, q("sort", "name"))
+            return self.send_json({"type": want, "files": files})
 
         if path == "/api/recent" and method == "GET":
             files = [public_rec(r) for r in self.visible_files()
@@ -5067,9 +5093,10 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>'
 const when = t => t ? new Date(t * 1000).toLocaleString() : '-';
 
 const VIEW_LABELS = {list:'我的文件',recent:'最近使用',starred:'已加星标',
-  trash:'回收站',storage:'存储空间',transfers:'传输',search:'搜索结果'};
+  trash:'回收站',storage:'存储空间',transfers:'传输',search:'搜索结果',type:'我的文件'};
 document.getElementById('viewmenu').addEventListener('click', e => {
-  if (e.target.dataset.view) { view = e.target.dataset.view; refresh(); }
+  if (e.target.dataset.view) { view = e.target.dataset.view;
+    typeFilter = 'all'; renderFilters(); refresh(); }
 });
 document.getElementById('sortmenu').addEventListener('click', e => {
   if (e.target.dataset.sort) { sort = e.target.dataset.sort;
@@ -5140,6 +5167,9 @@ async function refresh() {
     const d = await (await api('/api/list?folder=' + encodeURIComponent(folder)
       + '&sort=' + sort)).json();
     folders = d.folder_details; files = d.files;
+  } else if (view === 'type') {
+    files = (await (await api('/api/by-type?type=' + typeFilter
+      + '&sort=' + sort)).json()).files;
   } else if (view === 'search') {
     const q = document.getElementById('search').value;
     let url = '/api/search?q=' + encodeURIComponent(q) + '&sort=' + sort;
@@ -5329,7 +5359,10 @@ function renderFilters() {
 document.getElementById('typemenu').addEventListener('click', e => {
   if (!e.target.dataset.type) return;
   typeFilter = e.target.dataset.type; renderFilters();
-  render(lastFolders, lastFiles);
+  // 选具体类型：列出整个云盘（含所有子文件夹）该类型全部文件；
+  // 切回「全部」：恢复当前目录列表
+  view = typeFilter === 'all' ? 'list' : 'type';
+  refresh();
 });
 function hi(name) { return hiText(name); }
 function hiText(text) {
@@ -5356,7 +5389,9 @@ function render(folders, files) {
     ? '<div class="toolbar"><button class="danger" onclick="purgeOld()">清理超过 30 天的</button>'
       + '<button class="danger" onclick="emptyTrash()">清空回收站</button></div>' : '';
   if (!folders.length && !files.length) {
-    el.innerHTML = extra + '<div class="empty"><span class="badge2">☁</span><br>这里是空的<br><span class="mut">点右下角「+」→「上传文件」，上传在后台进行</span></div>';
+    el.innerHTML = extra + (view === 'type'
+      ? '<div class="empty"><span class="badge2">☁</span><br>整个云盘里没有这个类型的文件</div>'
+      : '<div class="empty"><span class="badge2">☁</span><br>这里是空的<br><span class="mut">点右下角「+」→「上传文件」，上传在后台进行</span></div>');
     return;
   }
   if (grid) {
@@ -5365,7 +5400,7 @@ function render(folders, files) {
           <div class="mut">${f.file_count} 个文件 · ${fmt(f.size)}</div></div>`).join('')
       + files.map(f => `<div class="card" data-file="${f.id}"><input type="checkbox" class="sel" value="${f.id}" onchange="updateBatch()">
           <div class="name" title="${esc(f.name)}">${tile(f.name)}${f.starred ? '★ ' : ''}${hi(f.name)}</div>
-          <div class="mut">${fmt(f.size)} · ${when(f.updated_at)}</div>${noteLine(f)}${ops(f, true)}</div>`).join('')
+          <div class="mut">${fmt(f.size)} · ${when(f.updated_at)}</div>${(view === 'type' || view === 'search') ? `<div class="mut" title="${esc(f.folder || '根目录')}">📁 ${esc(f.folder || '根目录')}</div>` : ''}${noteLine(f)}${ops(f, true)}</div>`).join('')
       + '</div>';
     return;
   }
@@ -5412,7 +5447,7 @@ function crumbs() {
     html += ` / <a onclick="go('${esc(acc)}')">${esc(p)}</a>`; }
   document.getElementById('crumbs').innerHTML = view === 'list' ? html : '';
 }
-function go(f) { folder = f; view = 'list'; refresh(); }
+function go(f) { folder = f; view = 'list'; typeFilter = 'all'; renderFilters(); refresh(); }
 function selected() { return [...document.querySelectorAll('.sel:checked')].map(x => x.value); }
 function selectedFolders() { return [...document.querySelectorAll('.selfolder:checked')].map(x => x.value); }
 function allSelBoxes() { return [...document.querySelectorAll('.sel,.selfolder')]; }
