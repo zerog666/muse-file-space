@@ -2148,8 +2148,8 @@ UI_HTML = r"""<!DOCTYPE html>
    标题/账号按钮、筛选+搜索、导航在该窄栏内居中成簇、边缘与下方对齐 */
 .toprow,.navrow{max-width:988px;margin-left:auto;margin-right:auto}
 /* 顶部三行定版（截图）：三行与下方内容区同宽（988）两端对齐、左右齐边：
-   ①标题靠左、日夜（浅色/深色）+设置靠右 ②我的文件下拉（最近/星标/回收站/存储/传输）+类型下拉（全部/文档/图片/视频/音乐/压缩包/其他）靠左、拉长搜索+大小/时间靠右
-   ③根目录/已用靠左、排序下拉+列表/多选靠右（无「排序」文字）；
+   ①标题靠左、日夜（浅色/深色）+设置靠右 ②我的文件下拉（最近/星标/回收站/存储）+类型下拉（全部/文档/图片/视频/音乐/压缩包/其他）靠左、搜索框居中、大小/时间靠右
+   ③根目录/已用靠左、传输+「排序」按钮（点开完整菜单）+列表/多选靠右；
    纯「+」为右下角悬浮按钮，右边缘与「设置」对齐 */
 .toprow{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
 .toprow h1{margin-right:auto}
@@ -2164,7 +2164,7 @@ border:1px solid var(--menu-line);border-radius:14px;box-shadow:var(--menu-shado
 color:var(--menu-ink);padding:10px 12px;font-size:14px;box-shadow:none}
 #settingsmenu button:hover{background:var(--menu-hover)}
 #settingsmenu #logoutbtn{color:var(--danger)}
-/* 第二行合并下拉：我的文件（含最近/星标/回收站/存储/传输）、类型·全部（含文档/图片/视频/音乐/压缩包/其他） */
+/* 第二行合并下拉：我的文件（含最近/星标/回收站/存储）、类型·全部（含文档/图片/视频/音乐/压缩包/其他） */
 .topdrop{position:relative;flex:0 0 auto}
 .topmenu{position:fixed;z-index:18;width:196px;max-width:calc(100vw - 16px);display:none;background:var(--menu);color:var(--menu-ink);
 border:1px solid var(--menu-line);border-radius:14px;box-shadow:var(--menu-shadow);padding:6px}
@@ -2202,14 +2202,16 @@ header{padding:12px 16px 10px;background:var(--header);border-bottom:1px solid v
 position:sticky;top:0;z-index:4;backdrop-filter:saturate(160%) blur(18px);-webkit-backdrop-filter:saturate(160%) blur(18px)}
 h1{font-size:19px;margin:0 0 12px;letter-spacing:.02em}
 /* 第二行：我的文件/类型下拉靠左、拉长搜索+大小/时间靠右，两端与内容区齐边，窄屏单行横滑 */
-.navrow{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
-#searchfilters{margin-left:auto}
+.navrow{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:8px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
+.navleft{justify-self:start}
+#search{justify-self:center}
+#searchfilters{justify-self:end}
 .navrow::-webkit-scrollbar{display:none}
 .navrow nav{flex:0 0 auto;margin:0}
 .navleft{display:flex;align-items:center;gap:8px;flex:0 0 auto}
 .navrow .topdrop>button{border-radius:999px;padding:7px 14px;font-size:14px;background:var(--menu);border:1px solid var(--menu-line);color:var(--menu-ink);box-shadow:0 2px 8px rgba(80,70,50,.08);white-space:nowrap}
 .navrow .topdrop>button:hover{background:var(--menu-hover)}
-#searchfilters{display:flex;align-items:center;gap:6px;flex:0 0 auto;flex-wrap:nowrap}
+#searchfilters{display:flex;align-items:center;gap:6px;flex:0 0 auto;flex-wrap:nowrap;justify-self:end}
 #searchfilters label{flex:0 0 auto;white-space:nowrap}
 #searchfilters select{width:84px;border:1px solid var(--menu-line);border-radius:10px;padding:5px 4px;background:var(--menu);color:var(--menu-ink)}
 #search{flex:0 1 320px;width:min(320px,36vw);min-width:160px;padding:7px 12px;border:1px solid var(--line);border-radius:999px;
@@ -2232,7 +2234,9 @@ color:var(--ink);padding:6px 12px;cursor:pointer}
 button:hover{border-color:var(--blue2)}
 main{max-width:1020px;margin:0 auto;padding:16px 16px 120px}
 .toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0}
-/* 第三行：与下方内容区同宽两端齐边——左根目录/已用、右排序下拉+列表/多选（类型筛选已并入首行下拉） */
+/* 第三行：与下方内容区同宽两端齐边——左根目录/已用、右传输+「排序」按钮（点开完整菜单）+列表/多选 */
+#transferbtn,#sortbtn{flex:0 0 auto;height:30px;padding:3px 12px;white-space:nowrap;border-radius:999px}
+#transferbtn.on{background:var(--soft);color:var(--blue);font-weight:600;border-color:var(--blue2)}
 main>.toolbar{display:grid;grid-template-columns:1fr auto;align-items:center;gap:6px;margin:8px 0 10px;padding-bottom:2px}
 .toolleft{display:flex;align-items:center;gap:8px;min-width:0;justify-self:start}
 .toolright{display:flex;align-items:center;gap:6px;justify-self:end}
@@ -2392,8 +2396,8 @@ header{position:static;padding:8px 10px 6px}
 .topmenu button{font-size:14px;height:auto;padding:10px 12px}
 .topmenu button::after{content:none}
 .topmenu button.on::after{content:" ✓"}
-#search{flex:0 1 150px;width:150px;min-width:96px;height:34px;padding:6px 12px;font-size:13px}
-.navrow{justify-content:space-between;gap:5px}
+#search{width:min(150px,100%);min-width:96px;height:34px;padding:6px 12px;font-size:13px;justify-self:center}
+.navrow{grid-template-columns:auto minmax(96px,1fr) auto;gap:5px}
 #searchfilters{gap:5px}
 #searchfilters::-webkit-scrollbar,nav::-webkit-scrollbar,#filters::-webkit-scrollbar,#ttabs::-webkit-scrollbar{display:none}
 #searchfilters label{flex:0 0 auto;font-size:12px;white-space:nowrap}
@@ -2458,7 +2462,6 @@ dialog{max-width:94vw;padding:16px}
 <button data-view="starred" role="menuitem">已加星标</button>
 <button data-view="trash" role="menuitem">回收站</button>
 <button data-view="storage" role="menuitem">存储空间</button>
-<button data-view="transfers" role="menuitem">传输</button>
 </span></span>
 <span class="topdrop"><button id="typebtn" aria-haspopup="menu" aria-expanded="false">类型：全部 ▾</button>
 <span id="typemenu" class="topmenu" role="menu">
@@ -2471,8 +2474,8 @@ dialog{max-width:94vw;padding:16px}
 <button data-type="other" role="menuitem">其他</button>
 </span></span>
 </div>
-<div id="searchfilters">
 <input id="search" placeholder="搜索文件名/拼音/备注/标签">
+<div id="searchfilters">
 <label class="mut">大小 <select id="fsize"><option value="">不限</option>
 <option value="0-1048576">1 MB 以内</option><option value="1048576-104857600">1-100 MB</option>
 <option value="104857600-">100 MB 以上</option></select></label>
@@ -2492,12 +2495,18 @@ dialog{max-width:94vw;padding:16px}
 <main>
 <div class="toolbar">
 <div class="toolleft"><span id="crumbs"></span><span class="mut" id="cap"></span></div>
-<div class="toolright"><label class="mut"><select id="sort" aria-label="排序" title="排序">
-<option value="name">名称（升序）</option><option value="name_desc">名称（降序）</option>
-<option value="size_asc">大小（升序）</option><option value="size_desc">大小（降序）</option>
-<option value="date_asc">日期（升序）</option><option value="date_desc">日期（降序）</option>
-<option value="type_asc">类型（升序）</option><option value="type_desc">类型（降序）</option>
-</select></label>
+<div class="toolright"><button id="transferbtn">传输</button>
+<span class="topdrop"><button id="sortbtn" aria-haspopup="menu" aria-expanded="false">排序 ▾</button>
+<span id="sortmenu" class="topmenu" role="menu">
+<button data-sort="name" role="menuitem" class="on">名称（升序）</button>
+<button data-sort="name_desc" role="menuitem">名称（降序）</button>
+<button data-sort="size_asc" role="menuitem">大小（升序）</button>
+<button data-sort="size_desc" role="menuitem">大小（降序）</button>
+<button data-sort="date_asc" role="menuitem">日期（升序）</button>
+<button data-sort="date_desc" role="menuitem">日期（降序）</button>
+<button data-sort="type_asc" role="menuitem">类型（升序）</button>
+<button data-sort="type_desc" role="menuitem">类型（降序）</button>
+</span></span>
 <button id="viewtoggle">网格</button>
 <button id="selecttoggle" aria-pressed="false">多选</button></div>
 </div>
@@ -5036,7 +5045,9 @@ let sort = localStorage.getItem('fs_sort') || 'name';
 sort = {time:'date_desc',time_asc:'date_asc',size:'size_desc',type:'type_asc'}[sort] || sort;
 let grid = localStorage.getItem('fs_grid') === '1';
 let selectMode = false;  // 默认关：点击打开、不显示复选框；点「多选」开：显示复选框、点击选择
-document.getElementById('sort').value = sort;
+function markSort(){ document.querySelectorAll('#sortmenu button').forEach(b =>
+  b.classList.toggle('on', b.dataset.sort === sort)); }
+markSort();
 const H = () => ({'Authorization': 'Bearer ' + token});
 async function api(path, opts = {}) {
   opts.headers = Object.assign({}, H(), opts.headers || {});
@@ -5060,8 +5071,12 @@ const VIEW_LABELS = {list:'我的文件',recent:'最近使用',starred:'已加�
 document.getElementById('viewmenu').addEventListener('click', e => {
   if (e.target.dataset.view) { view = e.target.dataset.view; refresh(); }
 });
-document.getElementById('sort').addEventListener('change', e => {
-  sort = e.target.value; localStorage.setItem('fs_sort', sort); refresh();
+document.getElementById('sortmenu').addEventListener('click', e => {
+  if (e.target.dataset.sort) { sort = e.target.dataset.sort;
+    localStorage.setItem('fs_sort', sort); markSort(); refresh(); }
+});
+document.getElementById('transferbtn').addEventListener('click', () => {
+  view = 'transfers'; refresh();
 });
 document.getElementById('viewtoggle').addEventListener('click', () => {
   grid = !grid; localStorage.setItem('fs_grid', grid ? '1' : '0'); refresh();
@@ -5116,6 +5131,7 @@ async function refresh() {
   document.getElementById('viewbtn').textContent =
     (VIEW_LABELS[view] || '我的文件') + ' ▾';
   document.getElementById('viewtoggle').textContent = grid ? '列表' : '网格';
+  document.getElementById('transferbtn').classList.toggle('on', view === 'transfers');
   crumbs();
   if (view === 'transfers') return showTransfers();
   if (view === 'storage') return showStorage();
@@ -6323,7 +6339,7 @@ settingsBtn.onclick = e => {
 };
 settingsMenu.addEventListener('click', closeSettings);
 // 第二行合并下拉开关：我的文件/类型，点按钮展开/收起，点菜单项、外部或 Esc 收起，互斥
-const topDrops = [['viewbtn','viewmenu'],['typebtn','typemenu']].map(([b,m]) =>
+const topDrops = [['viewbtn','viewmenu'],['typebtn','typemenu'],['sortbtn','sortmenu']].map(([b,m]) =>
   [document.getElementById(b), document.getElementById(m)]);
 topDrops.forEach(([,m]) => document.body.append(m));  // 同上，脱离顶栏层级/横滑裁剪，完整显示在卡片上层
 function closeTopDrops(){ topDrops.forEach(([b,m]) => {
