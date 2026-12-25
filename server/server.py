@@ -2151,7 +2151,7 @@ UI_HTML = r"""<!DOCTYPE html>
    ①标题靠左、日夜/设置靠右 ②导航靠左、搜索+大小/时间靠右
    ③根目录/已用靠左、类型筛选居中、排序下拉+列表/多选靠右（无「排序」文字）；
    「+ 新建」为右下角悬浮按钮 */
-.toprow{display:flex;align-items:center;justify-content:flex-start;gap:8px;margin-bottom:8px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
+.toprow{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
 .toprow h1{margin-right:auto}
 .toprow::-webkit-scrollbar{display:none}
 .toprow button{flex:0 0 auto;white-space:nowrap}
@@ -2178,7 +2178,7 @@ background:transparent;color:var(--menu-ink);padding:11px 12px;font-size:14.5px;
 #newmenu button:hover{background:var(--menu-hover)}
 #newmenu .nic{flex:none;width:22px;text-align:center;font-size:16px}
 #newmenu .nsep{height:1px;background:var(--menu-line);opacity:.55;margin:5px 10px}
-.toprow h1{margin:0;flex:none}
+.toprow h1{margin:0 auto 0 0;flex:none}
 .toprow button{border-radius:999px;padding:7px 14px;font-size:14px;background:var(--menu);border:1px solid var(--menu-line);color:var(--menu-ink);box-shadow:0 2px 8px rgba(80,70,50,.08)}
 .toprow button:hover{background:var(--menu-hover)}
 dialog label{display:block;margin:10px 0;font-size:14px}
@@ -2366,7 +2366,7 @@ box-shadow:0 6px 18px rgba(37,99,235,.35)}
 /* 移动端布局：顶部紧凑、导航与操作行单行横滑、首屏至少露出 5 行完整文件 */
 @media (max-width:640px){
 header{position:static;padding:8px 10px 6px}
-.toprow{flex-wrap:nowrap;overflow-x:auto;justify-content:flex-start;gap:5px;margin-bottom:5px}
+.toprow{flex-wrap:nowrap;overflow-x:auto;justify-content:space-between;gap:5px;margin-bottom:5px}
 .toprow h1{font-size:15px;white-space:nowrap;flex:none;letter-spacing:0}
 .toprow button{flex:0 0 auto;min-width:0;height:28px;padding:0 10px;font-size:0;white-space:nowrap}
 .toprow button::after{font-size:12px}
