@@ -1806,6 +1806,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/zip" and method == "POST":
             body = self.read_json()
             ids = body.get("ids", [])
+            folders = [norm_folder(x) for x in (body.get("folders") or [])]
             folder = norm_folder(body.get("folder", ""))
             recs = []
             if folder:
@@ -1817,9 +1818,19 @@ class Handler(BaseHTTPRequestHandler):
                              or r["folder"].startswith(folder + "/"))]
                 zip_name = folder.split("/")[-1] + ".zip"
             else:
-                recs = [META["files"][i] for i in ids
-                        if i in META["files"]
-                        and self.rec_ok(META["files"][i])]
+                for fp in folders:
+                    if not self.folder_ok(fp):
+                        return self.send_json({"error": "超出可访问范围"}, 403)
+                picked = {}
+                for i in ids:
+                    if i in META["files"] and self.rec_ok(META["files"][i]):
+                        picked[i] = META["files"][i]
+                for r in self.visible_files():
+                    if not r["trashed"] and any(
+                            r["folder"] == fp or r["folder"].startswith(fp + "/")
+                            for fp in folders):
+                        picked[r["id"]] = r
+                recs = list(picked.values())
                 zip_name = "files.zip"
             self.log("打包下载", zip_name)
             save_meta()
@@ -2199,7 +2210,14 @@ border-radius:50%;font-size:18px;line-height:1;display:flex;align-items:center;j
 .brrow.dup .new{color:var(--danger)}
 .brrow button{flex:none;padding:3px 9px;border-radius:8px}
 .brrow[draggable="true"]{cursor:grab}
+.brrow .drag{flex:none;cursor:grab;font-size:17px;color:var(--menu-mut);padding:2px 4px;touch-action:none}
+.brrow button{white-space:nowrap}
+.brmodes{display:flex;gap:6px;background:var(--menu-field);border:1px solid var(--menu-line);border-radius:999px;padding:4px;margin-bottom:12px}
+.brmodes button{flex:1;border:0;border-radius:999px;padding:8px 4px;background:transparent}
+.brmodes button.on{background:var(--menu);font-weight:700;box-shadow:var(--shadow)}
 #brconfirm:disabled{opacity:.45;cursor:not-allowed}
+[data-file],[data-folder]{cursor:pointer}
+.sel,.selfolder{width:18px;height:18px;accent-color:var(--blue);cursor:pointer}
 .card:hover{transform:translateY(-3px);box-shadow:0 12px 28px rgba(31,58,104,.16)}
 #batch{position:fixed;left:50%;transform:translateX(-50%);bottom:20px;background:var(--menu);
 color:var(--menu-ink);border:1px solid var(--menu-line);border-radius:999px;padding:9px 18px;
@@ -2398,6 +2416,7 @@ dialog{max-width:94vw;padding:16px}
 <input id="picker" type="file" multiple hidden>
 <input id="dirpicker" type="file" webkitdirectory hidden>
 <div id="batch"><span id="batchn"></span>
+<button id="batchall" onclick="toggleSelectAll()">全选</button>
 <button onclick="zipSelected()">打包下载</button>
 <button onclick="batchMove()">移动</button>
 <button onclick="batchCopy()">复制</button>
@@ -2422,13 +2441,28 @@ dialog{max-width:94vw;padding:16px}
 </div></dialog>
 
 <dialog id="brdlg" style="position:fixed;inset:0;margin:auto;height:fit-content;width:min(560px,94vw);max-height:88vh">
-<h3>批量重命名</h3>
-<p class="mut">新名 = 前缀 + 序号（按位数补零）+ 原扩展名。预览里用 ↑↓ 或拖动手动移动排序，序号随顺序重排；重名标红时不能确认。</p>
+<h3>批量重命名（<span id="brcount"></span> 项）</h3>
+<div class="brmodes">
+<button data-brmode="uniform" class="on" onclick="brSetMode('uniform')">统一命名</button>
+<button data-brmode="replace" onclick="brSetMode('replace')">查找替换</button>
+<button data-brmode="affix" onclick="brSetMode('affix')">加前缀/后缀</button>
+</div>
+<div id="br-uniform">
+<p class="mut">新名 = 前缀 + 序号（按位数补零）+ 原扩展名。预览里用 ↑上移/↓下移或拖动手柄手动调整位置，序号随顺序重排；重名标红时不能确认。</p>
 <div style="display:flex;gap:10px;flex-wrap:wrap">
 <label style="flex:2;min-width:140px">前缀<input id="brprefix" placeholder="如 照片-"></label>
 <label style="flex:1;min-width:90px">起始序号<input id="brstart" type="number" min="0" step="1" value="1"></label>
 <label style="flex:1;min-width:90px">位数<input id="brdigits" type="number" min="1" max="10" step="1" value="3"></label>
-</div>
+</div></div>
+<div id="br-replace" style="display:none">
+<label>查找<input id="brfind" placeholder="要替换掉的文字"></label>
+<label>替换为<input id="brrepl" placeholder="留空表示删除"></label>
+<p class="mut">只替换文件名部分，扩展名保持不变。</p></div>
+<div id="br-affix" style="display:none">
+<div style="display:flex;gap:10px;flex-wrap:wrap">
+<label style="flex:1;min-width:140px">加前缀<input id="brpre" placeholder="加在文件名最前面"></label>
+<label style="flex:1;min-width:140px">加后缀<input id="brsuf" placeholder="加在扩展名前面"></label>
+</div><p class="mut">前缀/后缀只加在文件名部分，扩展名保持不变。</p></div>
 <div id="brlist" style="overflow:auto;max-height:44vh;border:1px solid var(--menu-line);border-radius:12px;margin-top:12px;background:var(--menu-field)"></div>
 <p class="mut" id="brnote"></p>
 <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:10px">
@@ -5185,7 +5219,7 @@ function render(folders, files) {
   }
   if (grid) {
     el.innerHTML = extra + '<div class="grid">'
-      + folders.map(f => `<div class="card" data-folder="${esc(f.path)}" data-fname="${esc(f.name)}" data-fcount="${f.file_count}"><button class="cardmenu" aria-label="文件夹菜单" onclick="folderMenu('${esc(f.path)}','${esc(f.name)}',${f.file_count})">⋮</button><span class="tile folder">📁</span><a onclick="go('${esc(f.path)}')">${esc(f.name)}</a>
+      + folders.map(f => `<div class="card" data-folder="${esc(f.path)}" data-fname="${esc(f.name)}" data-fcount="${f.file_count}"><button class="cardmenu" aria-label="文件夹菜单" onclick="folderMenu('${esc(f.path)}','${esc(f.name)}',${f.file_count})">⋮</button><input type="checkbox" class="selfolder" value="${esc(f.path)}" onchange="updateBatch()"><span class="tile folder">📁</span><span class="name">${esc(f.name)}</span>
           <div class="mut">${f.file_count} 个文件 · ${fmt(f.size)}</div></div>`).join('')
       + files.map(f => `<div class="card" data-file="${f.id}"><input type="checkbox" class="sel" value="${f.id}" onchange="updateBatch()">
           <div class="name">${tile(f.name)}${f.starred ? '★ ' : ''}${hi(f.name)}</div>
@@ -5196,7 +5230,7 @@ function render(folders, files) {
   el.innerHTML = extra + `<table class="filetable"><thead><tr>
     <th><input type="checkbox" onchange="toggleAll(this)"></th>
     <th>名称</th><th>大小</th><th>修改时间</th><th>操作</th></tr></thead><tbody>`
-    + folders.map(f => `<tr data-folder="${esc(f.path)}" data-fname="${esc(f.name)}" data-fcount="${f.file_count}"><td></td><td class="name"><span class="tile folder">📁</span><a onclick="go('${esc(f.path)}')">${esc(f.name)}</a>
+    + folders.map(f => `<tr data-folder="${esc(f.path)}" data-fname="${esc(f.name)}" data-fcount="${f.file_count}"><td><input type="checkbox" class="selfolder" value="${esc(f.path)}" onchange="updateBatch()"></td><td class="name"><span class="tile folder">📁</span>${esc(f.name)}
         <div class="mut">${f.file_count} 个文件</div><div class="mut meta-mobile">${fmt(f.size)}</div></td><td>${fmt(f.size)}</td><td></td>
         <td><button onclick="folderMenu('${esc(f.path)}','${esc(f.name)}',${f.file_count})">⋮</button></td></tr>`).join('')
     + files.map(f => `<tr data-file="${f.id}"><td><input type="checkbox" class="sel" value="${f.id}" onchange="updateBatch()"></td>
@@ -5238,15 +5272,31 @@ function crumbs() {
 }
 function go(f) { folder = f; view = 'list'; refresh(); }
 function selected() { return [...document.querySelectorAll('.sel:checked')].map(x => x.value); }
-function toggleAll(box) { document.querySelectorAll('.sel').forEach(x => x.checked = box.checked); updateBatch(); }
+function selectedFolders() { return [...document.querySelectorAll('.selfolder:checked')].map(x => x.value); }
+function allSelBoxes() { return [...document.querySelectorAll('.sel,.selfolder')]; }
+function toggleAll(box) { allSelBoxes().forEach(x => x.checked = box.checked); updateBatch(); }
+function toggleSelectAll() {
+  const boxes = allSelBoxes();
+  const target = !boxes.length || boxes.some(x => !x.checked);
+  boxes.forEach(x => x.checked = target); updateBatch();
+}
 function updateBatch() {
-  const n = selected().length, bar = document.getElementById('batch');
+  const n = selected().length + selectedFolders().length;
+  const bar = document.getElementById('batch');
   bar.style.display = n ? 'flex' : 'none';
   document.getElementById('batchn').textContent = '已选 ' + n + ' 个';
+  const boxes = allSelBoxes();
+  document.getElementById('batchall').textContent =
+    boxes.length && boxes.every(x => x.checked) ? '取消全选' : '全选';
+  document.querySelectorAll('[data-file],[data-folder]').forEach(row => {
+    const box = row.querySelector('.sel,.selfolder');
+    row.classList.toggle('selrow', !!(box && box.checked));
+  });
 }
-function clearSel() { document.querySelectorAll('.sel').forEach(x => x.checked = false); updateBatch(); }
+function clearSel() { allSelBoxes().forEach(x => x.checked = false); updateBatch(); }
 async function batchTrash() {
-  const ids = selected(); if (!ids.length) return;
+  const ids = selected(), fpaths = selectedFolders();
+  if (!ids.length && !fpaths.length) return;
   const picked = lastFiles.filter(f => ids.includes(f.id));
   const bytes = picked.reduce((a, f) => a + f.size, 0);
   if (view === 'trash') {
@@ -5260,17 +5310,21 @@ async function batchTrash() {
     return;
   }
   if (!await confirmBox('批量删除',
-      `确定删除选中的 ${ids.length} 个文件（共 ${fmt(bytes)}）？文件将移入回收站，可恢复。`,
+      `确定删除选中的 ${ids.length} 个文件${fpaths.length ? '和 ' + fpaths.length + ' 个文件夹' : ''}（文件共 ${fmt(bytes)}）？将移入回收站，可恢复。`,
       '移入回收站')) return;
   let ok = 0, fail = [];
+  for (const p of fpaths) { try { await api('/api/folders/delete', {method: 'POST',
+      headers: {'Content-Type': 'application/json'}, body: JSON.stringify({path: p})}); ok++; }
+    catch (e) { fail.push(p); } }
   for (const id of ids) { try { await api(`/api/files/${id}/trash`, {method: 'POST'}); ok++; }
     catch (e) { fail.push(id); } }
   refresh();
-  toast(`已删除 ${ok} 个文件` + (fail.length ? `，失败 ${fail.length}` : ''),
+  toast(`已删除 ${ok} 项` + (fail.length ? `，失败 ${fail.length}` : ''),
     async () => { for (const id of ids)
       await api(`/api/files/${id}/restore`, {method: 'POST'}); });
 }
 async function batchStar() {
+  if (!selected().length) { toast('加星标只对文件，文件夹不能加星标'); return; }
   for (const id of selected())
     await api(`/api/files/${id}/star`, {method: 'POST',
       headers: {'Content-Type': 'application/json'}, body: JSON.stringify({starred: true})});
@@ -5337,18 +5391,38 @@ async function renameF(id, old) {
 }
 
 
-// 批量重命名基础版：前缀+起始序号+位数，保留扩展名；
-// 预览旧名→新名，↑↓/拖动手动移动排序后序号重排；
+// 批量重命名三模式：统一命名/查找替换/加前缀后缀，均保留扩展名；
+// 预览旧名→新名，明显上移/下移按钮+拖动手柄手动调整位置，移动后序号重排；
 // 重名（预览内或与已有文件）标红并禁止确认；执行逐个报告失败。
-let brItems = [], brTimer = null, brDrag = -1;
+let brItems = [], brTimer = null, brDrag = -1, brMode = 'uniform';
+function brSplit(name) {
+  const dot = name.lastIndexOf('.');
+  return dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
+}
 function brNewName(f, i) {
+  const [stem, ext] = brSplit(f.name);
+  if (brMode === 'replace') {
+    const find = document.getElementById('brfind').value;
+    const repl = document.getElementById('brrepl').value;
+    return (find ? stem.split(find).join(repl) : stem) + ext;
+  }
+  if (brMode === 'affix') {
+    return document.getElementById('brpre').value + stem
+      + document.getElementById('brsuf').value + ext;
+  }
   const prefix = document.getElementById('brprefix').value;
   const start = Math.max(0, parseInt(document.getElementById('brstart').value, 10) || 0);
   const digits = Math.min(10, Math.max(1,
     parseInt(document.getElementById('brdigits').value, 10) || 1));
-  const dot = f.name.lastIndexOf('.');
-  const ext = dot > 0 ? f.name.slice(dot) : '';
   return prefix + String(start + i).padStart(digits, '0') + ext;
+}
+function brSetMode(mode) {
+  brMode = mode;
+  document.querySelectorAll('[data-brmode]').forEach(b =>
+    b.classList.toggle('on', b.dataset.brmode === mode));
+  ['uniform', 'replace', 'affix'].forEach(m =>
+    document.getElementById('br-' + m).style.display = m === mode ? '' : 'none');
+  brCheck();
 }
 function brPlan() {
   return brItems.map((f, i) => ({id: f.id, name: brNewName(f, i)}));
@@ -5358,16 +5432,19 @@ function brRender(dupIds) {
   const seen = {}, localDup = new Set();
   brItems.forEach((f, i) => {
     const k = (f.folder || '') + '\n' + plan[i].name;
-    if (seen[k]) { localDup.add(f.id); localDup.add(seen[k]); }
+    if (!plan[i].name || plan[i].name.startsWith('.')) localDup.add(f.id);
+    else if (seen[k]) { localDup.add(f.id); localDup.add(seen[k]); }
     else seen[k] = f.id;
   });
   const dup = new Set([...(dupIds || []), ...localDup]);
+  document.getElementById('brcount').textContent = brItems.length;
   document.getElementById('brlist').innerHTML = brItems.map((f, i) =>
     `<div class="brrow${dup.has(f.id) ? ' dup' : ''}" draggable="true" data-i="${i}">
+      <span class="drag" title="拖动调整位置">⠿</span>
       <span class="old">${esc(f.name)}</span><span>→</span>
-      <span class="new">${esc(plan[i].name)}${dup.has(f.id) ? '（重名）' : ''}</span>
-      <button onclick="brMove(${i},-1)" ${i === 0 ? 'disabled' : ''} title="上移">↑</button>
-      <button onclick="brMove(${i},1)" ${i === brItems.length - 1 ? 'disabled' : ''} title="下移">↓</button>
+      <span class="new">${esc(plan[i].name)}${dup.has(f.id) ? '（重名/无效）' : ''}</span>
+      <button onclick="brMove(${i},-1)" ${i === 0 ? 'disabled' : ''}>↑ 上移</button>
+      <button onclick="brMove(${i},1)" ${i === brItems.length - 1 ? 'disabled' : ''}>↓ 下移</button>
     </div>`).join('');
   document.querySelectorAll('#brlist .brrow').forEach(row => {
     row.addEventListener('dragstart', () => { brDrag = +row.dataset.i; });
@@ -5383,12 +5460,12 @@ function brRender(dupIds) {
   const bad = dup.size > 0;
   document.getElementById('brconfirm').disabled = bad || !brItems.length;
   document.getElementById('brnote').textContent = bad
-    ? '有重名（标红），改前缀/起始序号/位数或调整排序后再确认。'
-    : `共 ${brItems.length} 个，确认后逐个改名，失败会逐个报告。`;
+    ? '有重名或无效新名（标红），调整参数或排序后再确认。'
+    : `预览 ${brItems.length} 项，确认后逐个改名，失败会逐个报告。`;
   return bad;
 }
 async function brCheck() {
-  if (brRender()) return;  // 预览内重名先标红，不必问服务端
+  if (brRender()) return;
   clearTimeout(brTimer);
   brTimer = setTimeout(async () => {
     try {
@@ -5415,14 +5492,14 @@ function brMove(i, dir) {
 }
 function batchRenameDialog() {
   const ids = selected();
-  if (!ids.length) return;
+  if (!ids.length) { toast('批量重命名只对文件，先选中文件'); return; }
   if (view === 'trash') { alert('回收站里的文件不能批量重命名'); return; }
   brItems = ids.map(id => lastFiles.find(f => f.id === id)).filter(Boolean);
   if (!brItems.length) return;
   document.getElementById('brdlg').showModal();
   brCheck();
 }
-['brprefix', 'brstart', 'brdigits'].forEach(id =>
+['brprefix', 'brstart', 'brdigits', 'brfind', 'brrepl', 'brpre', 'brsuf'].forEach(id =>
   document.getElementById(id).addEventListener('input', brCheck));
 document.getElementById('brcancel').onclick = () =>
   document.getElementById('brdlg').close();
@@ -5528,14 +5605,21 @@ async function confirmDest(kind, dest, count) {
     `确定把 ${count} 个文件${kind}到${destLabel(dest)}？`, '确定' + kind);
 }
 async function batchCopy() {
-  const ids = selected(); if (!ids.length) return;
-  const dest = await pickFolderTree(`把选中的 ${ids.length} 个文件复制到`);
+  const ids = selected(), fpaths = selectedFolders();
+  if (!ids.length && !fpaths.length) return;
+  const dest = await pickFolderTree(`把选中的 ${ids.length + fpaths.length} 项复制到`);
   if (dest === null) return;
   if (dest === folder && !await confirmBox('复制确认',
       `目标就是当前文件夹${destLabel(dest)}，同名同大小文件会被当作重复跳过，可能一个也复制不了。仍要复制吗？`,
       '仍要复制')) return;
-  if (dest !== folder && !await confirmDest('复制', dest, ids.length)) return;
+  if (dest !== folder && !await confirmDest('复制', dest, ids.length + fpaths.length)) return;
   let ok = 0, skip = 0, fail = 0;
+  for (const p of fpaths) {
+    try { await api('/api/folders/copy', {method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({from: p, to: dest})}); ok++; }
+    catch (e) { fail++; }
+  }
   for (const id of ids) {
     try {
       const d = await (await api(`/api/files/${id}/copy`, {method: 'POST',
@@ -5549,12 +5633,19 @@ async function batchCopy() {
   refresh();
 }
 async function batchMove() {
-  const ids = selected(); if (!ids.length) return;
-  const dest = await pickFolderTree(`把选中的 ${ids.length} 个文件移动到`);
+  const ids = selected(), fpaths = selectedFolders();
+  if (!ids.length && !fpaths.length) return;
+  const dest = await pickFolderTree(`把选中的 ${ids.length + fpaths.length} 项移动到`);
   if (dest === null) return;
-  if (dest === folder) { toast('目标就是当前文件夹，文件已在这里，未移动'); return; }
-  if (!await confirmDest('移动', dest, ids.length)) return;
+  if (dest === folder && !fpaths.length) { toast('目标就是当前文件夹，文件已在这里，未移动'); return; }
+  if (!await confirmDest('移动', dest, ids.length + fpaths.length)) return;
   let ok = 0, fail = 0;
+  for (const p of fpaths) {
+    try { await api('/api/folders/move', {method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({from: p, to: dest})}); ok++; }
+    catch (e) { fail++; }
+  }
   for (const id of ids) {
     try { await api(`/api/files/${id}/move`, {method: 'POST',
       headers: {'Content-Type': 'application/json'},
@@ -5931,10 +6022,11 @@ function closePlayer() {
   document.getElementById('playerdlg').close();
 }
 async function zipSelected() {
-  const ids = selected(); if (!ids.length) return alert('先勾选文件');
+  const ids = selected(), folders = selectedFolders();
+  if (!ids.length && !folders.length) return alert('先选中文件或文件夹');
   await downloadBlob('/api/zip', {method: 'POST',
     headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ids})}, 'files.zip');
+    body: JSON.stringify({ids, folders})}, 'files.zip');
 }
 
 // 上传队列：2 路并发，8 MiB 分片，失败退避重试（2/5/10 秒，最多 3 次），
@@ -6329,6 +6421,24 @@ async function showLogs() {
 document.getElementById('logsbtn').onclick = () => {
   showLogs(); document.getElementById('logsdlg').showModal(); };
 document.getElementById('logtype').addEventListener('change', showLogs);
+// 点击直接多选：点文件/文件夹即选中、再点取消；双击或三点菜单打开
+document.getElementById('content').addEventListener('click', e => {
+  if (e.target.closest('button,input,a')) return;
+  const row = e.target.closest('[data-file],[data-folder]');
+  if (!row) return;
+  const box = row.querySelector('.sel,.selfolder');
+  if (!box) return;
+  box.checked = !box.checked;
+  updateBatch();
+});
+document.getElementById('content').addEventListener('dblclick', e => {
+  if (e.target.closest('button,input')) return;
+  const row = e.target.closest('[data-file],[data-folder]');
+  if (!row) return;
+  e.preventDefault();
+  if (row.dataset.file) preview(row.dataset.file);
+  else go(row.dataset.folder);
+});
 // 右键菜单 + 快捷键
 document.getElementById('content').addEventListener('contextmenu', e => {
   const row = e.target.closest('[data-file],[data-folder]');
@@ -6352,7 +6462,7 @@ document.addEventListener('keydown', e => {
   }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
     e.preventDefault();
-    document.querySelectorAll('.sel').forEach(x => x.checked = true);
+    allSelBoxes().forEach(x => x.checked = true);
     updateBatch();
   } else if (e.key === 'F2') {
     const id = selected()[0]; if (!id) return;
