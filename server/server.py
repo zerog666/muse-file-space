@@ -5335,13 +5335,13 @@ function folderMenu(path, name, count) {
     ['共享给子账号', () => folderShareDialog(path, name)],
     ['重命名', () => renameFolder(path, name)],
     ['移动', () => moveFolder(path)], ['复制', () => copyFolder(path, name)],
-    ['删除文件夹', () => deleteFolder(path, name, count)]]);
+    ['删除', () => deleteFolder(path, name, count)]]);
 }
 async function deleteFolder(path, name, count) {
   const n = count == null ? '' : `，其中 ${count} 个文件`;
   if (!await confirmBox('删除文件夹',
       `确定删除文件夹「${name}」${n}？文件将移入回收站，可恢复。`,
-      '移入回收站')) return;
+      '删除')) return;
   const d = await (await api('/api/folders/delete', {method: 'POST',
     headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({path})})).json();
