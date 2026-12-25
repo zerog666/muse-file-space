@@ -2411,9 +2411,14 @@ body:not(.selectmode) .sel,body:not(.selectmode) .selfolder,body:not(.selectmode
 #batch{position:fixed;left:50%;transform:translateX(-50%);bottom:20px;background:var(--menu);
 color:var(--menu-ink);border:1px solid var(--menu-line);border-radius:999px;padding:9px 18px;
 display:none;gap:10px;align-items:center;z-index:6;box-shadow:var(--menu-shadow)}
-#drop{border:2px dashed #b9c8dd;border-radius:16px;padding:18px;text-align:center;
-background:var(--card);color:var(--mut);margin-bottom:12px}
-#drop.over{border-color:var(--blue);background:var(--soft)}
+/* 拖拽上传：平时隐藏不占位，拖文件进窗口才全屏浮层提示松手上传 */
+#drop{position:fixed;inset:0;z-index:19;display:none;align-items:center;justify-content:center;
+padding:24px;background:rgba(18,28,45,.45);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);
+pointer-events:none}
+#drop.over{display:flex}
+#drop .dropbox{border:3px dashed var(--blue);border-radius:24px;padding:48px 36px;text-align:center;
+background:var(--menu);color:var(--menu-ink);font-size:22px;font-weight:700;box-shadow:var(--menu-shadow);max-width:min(560px,90vw)}
+#drop .dropbox small{display:block;margin-top:10px;font-size:14px;font-weight:400;color:var(--menu-mut)}
 dialog{border:1px solid var(--menu-line);border-radius:20px;padding:22px;max-width:90vw;background:var(--menu);
 color:var(--menu-ink);box-shadow:var(--menu-shadow);animation:pop .18s ease}
 dialog::backdrop{background:rgba(18,28,45,.38);backdrop-filter:blur(6px)}
@@ -2535,7 +2540,6 @@ main>.toolbar select{height:30px;padding:3px 6px}
 #filters{flex-wrap:nowrap;overflow:visible;gap:5px;margin:0}
 #ttabs{flex-wrap:nowrap;overflow-x:auto;gap:5px;margin:0 0 6px;padding-bottom:2px;scrollbar-width:none}
 #filters button,#ttabs button{flex:0 0 auto;height:28px;padding:4px 11px}
-#drop{display:none}
 .filetable thead{display:none}
 .filetable td{padding:7px 8px}
 .filetable td:nth-child(3),.filetable td:nth-child(4){display:none}
@@ -2627,7 +2631,7 @@ dialog{max-width:94vw;padding:16px}
 <button id="viewtoggle">网格</button>
 <button id="selecttoggle" aria-pressed="false">多选</button></div>
 </div>
-<div id="drop">把文件拖到这里，或直接粘贴；上传在后台进行，不影响浏览；同名+同扩展名+同大小的重复文件会自动跳过</div>
+<div id="drop" aria-hidden="true"><div class="dropbox">松手上传<small>文件将上传到当前文件夹，后台进行不影响浏览；重复文件（同名+同扩展名+同大小）自动跳过</small></div></div>
 <div id="content"></div>
 </main>
 <div id="queue">
@@ -6482,11 +6486,20 @@ async function uploadOne({file, folder: dest, task, line}) {
     rb.onclick = () => { rb.remove(); enqueue([{file, folder: dest}]); };
     line.appendChild(rb); }
 }
+// 拖拽上传全屏浮层：平时隐藏不占位，拖文件进窗口显示、离开/松手隐藏；粘贴与「+」上传不受影响
 const drop = document.getElementById('drop');
-drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
-drop.addEventListener('dragleave', () => drop.classList.remove('over'));
-drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over');
-  enqueue([...e.dataTransfer.files].map(file => ({file, folder}))); });
+let dragDepth = 0;
+const dragHasFiles = e => e.dataTransfer && [...(e.dataTransfer.types || [])].includes('Files');
+const dragActive = () => token && !document.getElementById('loginpage').classList.contains('show');
+window.addEventListener('dragenter', e => { if (!dragHasFiles(e) || !dragActive()) return;
+  e.preventDefault(); dragDepth++; drop.classList.add('over'); });
+window.addEventListener('dragover', e => { if (!dragHasFiles(e) || !dragActive()) return;
+  e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; drop.classList.add('over'); });
+window.addEventListener('dragleave', e => { if (!dragHasFiles(e)) return;
+  dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) drop.classList.remove('over'); });
+window.addEventListener('drop', e => { if (!dragHasFiles(e)) return;
+  e.preventDefault(); dragDepth = 0; drop.classList.remove('over');
+  if (dragActive()) enqueue([...e.dataTransfer.files].map(file => ({file, folder}))); });
 document.getElementById('picker').addEventListener('change', e =>
   enqueue([...e.target.files].map(file => ({file, folder}))));
 document.getElementById('dirpicker').addEventListener('change', e =>
