@@ -2371,7 +2371,8 @@ margin-right:10px;flex:none}
 .tile.folder{background:linear-gradient(135deg,#fbbf24,#f59e0b);font-size:17px}
 progress{width:160px;vertical-align:middle;accent-color:var(--blue)}
 a{color:var(--blue);text-decoration:none;cursor:pointer}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:14px}
+/* 网格：电脑版一行 5 个，手机版（≤640px）自适应列数 */
+.grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:14px}
 .card{position:relative;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;
 font-size:14px;box-shadow:var(--shadow);overflow-wrap:break-word;
 transition:transform .15s ease,box-shadow .15s ease}
