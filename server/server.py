@@ -2421,6 +2421,9 @@ dialog::backdrop{background:rgba(18,28,45,.38);backdrop-filter:blur(6px)}
 #menu button{display:block;width:100%;border:0;text-align:left;padding:12px 10px;
 background:transparent;color:var(--menu-ink);font-size:15px;border-radius:10px}
 #menu button:hover{background:var(--menu-hover)}
+#menu h3{padding-right:36px;word-break:break-all}
+#menu button.menuclose{position:absolute;top:10px;right:10px;width:32px;height:32px;padding:0;
+text-align:center;font-size:20px;line-height:32px;border-radius:999px;color:var(--menu-mut)}
 /* 二级菜单统一柔和配色：弹窗内按钮/下拉/次要文字、批量栏、上传浮动面板同色板，删除项克制红 */
 dialog .mut{color:var(--menu-mut)}
 dialog button{background:var(--menu-field);border:1px solid var(--menu-line);color:var(--menu-ink)}
@@ -5288,7 +5291,7 @@ function ops(f, card) { menuFiles[f.id] = f;
   return `<button${card ? ' class="cardmenu"' : ''} aria-label="文件菜单" onclick="fileMenu('${f.id}')">⋮</button>`; }
 function showMenu(title, items) {
   const dlg = document.getElementById('menu');
-  dlg.innerHTML = `<h3>${esc(title)}</h3>` + items.map((it, i) =>
+  dlg.innerHTML = `<button class="menuclose" data-i="-1" aria-label="关闭" title="关闭">×</button><h3>${esc(title)}</h3>` + items.map((it, i) =>
     `<button data-i="${i}"${it[0].includes('删除') ? ' class="danger"' : ''}>${esc(it[0])}</button>`).join('')
     + '<button data-i="-1">取消</button>';
   dlg.querySelectorAll('button').forEach(b => b.onclick = () => {
@@ -5299,18 +5302,30 @@ function fileMenu(id) {
   const f = menuFiles[id];
   if (view === 'trash') return showMenu(f.name,
     [['恢复', () => restoreF(id)], ['彻底删除', () => purge(id)]]);
+  // 单文件菜单定版顺序：打开类、备注、外链、编辑（仅文本）、星标、详情、
+  // 下载、重命名、复制、移动、删除，取消由 showMenu 末尾统一加。
+  const e = extOf(f.name);
+  const isMedia = VIDEO_EXTS.includes(e) || AUDIO_EXTS.includes(e)
+    || IMAGE_EXTS.includes(e);
+  const isText = ['txt','md','markdown','log','csv','tsv','json','xml','html',
+    'htm','css','js','ts','py','sh','bash','zsh','java','c','h','cpp','hpp',
+    'go','rs','rb','php','yaml','yml','toml','ini','conf','cfg','sql','text']
+    .includes(e);
   const items = [
-    ['预览/播放', () => preview(id)], ['下载', () => download(id, f.name)],
-    ['外链分享', () => shareDialog('file', id, f.name)],
+    [isMedia ? '预览/播放' : '打开', () => preview(id)],
     ['备注/标签', () => noteDialog(id, f)],
-    ['详情', () => detail(id)],
-    ['编辑文本', () => editText(id, f.name)],
-    ['重命名', () => renameF(id, f.name)], ['移动', () => moveF(id)],
-    ['复制', () => copyF(id)],
+    ['外链分享', () => shareDialog('file', id, f.name)]];
+  if (isText) items.push(['编辑文本', () => editText(id, f.name)]);
+  items.push(
     [f.starred ? '取消星标' : '加星标', () => starF(id, f.starred ? 0 : 1)],
-    ['删除', () => trashFile(id, f.name)]];
-  if (extOf(f.name) === 'zip')
-    items.splice(2, 0, ['查看压缩包/解压', () => zipDialog(id, f.name)]);
+    ['详情', () => detail(id)],
+    ['下载', () => download(id, f.name)],
+    ['重命名', () => renameF(id, f.name)],
+    ['复制', () => copyF(id)],
+    ['移动', () => moveF(id)],
+    ['删除', () => trashFile(id, f.name)]);
+  if (e === 'zip')
+    items.splice(1, 0, ['查看压缩包/解压', () => zipDialog(id, f.name)]);
   showMenu(f.name, items);
 }
 function folderMenu(path, name, count) {
