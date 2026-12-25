@@ -2146,8 +2146,11 @@ UI_HTML = r"""<!DOCTYPE html>
 --mut:#98989f;--line:#3a3a3c;--soft:#1c3557;--header:rgba(28,28,30,.82);--markbg:#7a5c00;--markink:#fff3c4;--shadow:0 6px 24px rgba(0,0,0,.45);--menu:#2e3542;--menu-ink:#f2f4f8;--menu-mut:#aeb6c4;--menu-line:#49536a;--menu-hover:#3b4457;--menu-field:#242b37;--menu-shadow:0 20px 52px rgba(0,0,0,.55),0 3px 12px rgba(0,0,0,.40);--danger:#f0988d;--danger-bg:#463036;--danger-solid:#c2504a;}
 /* 顶部整体菜单向中间靠拢：与下方内容区同宽对齐（main 1020-左右内边距=988），
    标题/账号按钮、筛选+搜索、导航与新建按钮在该窄栏内居中成簇、边缘与下方对齐 */
-.toprow,#searchfilters,nav{max-width:988px;margin-left:auto;margin-right:auto}
-.toprow{display:flex;align-items:center;justify-content:center;gap:10px;margin-bottom:12px;flex-wrap:wrap}
+.toprow,nav{max-width:988px;margin-left:auto;margin-right:auto}
+/* 顶部六行合并三行：①标题+大小/时间/搜索(+账号按钮) ②导航+上传/新建按钮 ③根目录/排序+类型筛选 */
+.toprow{display:flex;align-items:center;justify-content:safe center;gap:8px;margin-bottom:8px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
+.toprow::-webkit-scrollbar{display:none}
+.toprow button{flex:0 0 auto;white-space:nowrap}
 .toprow h1{margin:0;flex:none}
 .toprow button{border-radius:999px;padding:7px 14px;font-size:14px;background:var(--menu);border:1px solid var(--menu-line);color:var(--menu-ink);box-shadow:0 2px 8px rgba(80,70,50,.08)}
 .toprow button:hover{background:var(--menu-hover)}
@@ -2157,20 +2160,22 @@ border-radius:10px;background:var(--menu-field);color:var(--menu-ink)}
 *{box-sizing:border-box}
 body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
 margin:0;background:var(--bg);color:var(--ink)}
-header{padding:16px 16px 12px;background:var(--header);border-bottom:1px solid var(--line);
+header{padding:12px 16px 10px;background:var(--header);border-bottom:1px solid var(--line);
 position:sticky;top:0;z-index:4;backdrop-filter:saturate(160%) blur(18px);-webkit-backdrop-filter:saturate(160%) blur(18px)}
 h1{font-size:19px;margin:0 0 12px;letter-spacing:.02em}
 /* 搜索框缩小，放在大小/时间筛选之后，整行居中 */
-#searchfilters{justify-content:center;margin-top:8px;margin-left:auto;margin-right:auto;width:fit-content;max-width:100%}
-#search{flex:0 1 300px;width:min(300px,72vw);padding:8px 14px;border:1px solid var(--line);border-radius:999px;
+#searchfilters{display:flex;align-items:center;gap:8px;justify-content:center;margin:0;width:auto;max-width:none;flex:0 1 auto;flex-wrap:nowrap}
+#searchfilters label{flex:0 0 auto;white-space:nowrap}
+#search{flex:0 1 220px;width:min(220px,28vw);min-width:130px;padding:7px 12px;border:1px solid var(--line);border-radius:999px;
 font-size:14px;background:var(--card);color:var(--ink);box-shadow:var(--shadow);outline:none}
 #search:focus{border-color:var(--blue2)}
-nav{display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:center;margin-top:12px}
-nav button{border:1px solid transparent;border-radius:999px;background:transparent;
-color:var(--ink);padding:7px 16px;cursor:pointer;font-size:14px;white-space:nowrap}
+nav{display:flex;gap:6px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;align-items:center;justify-content:safe center;margin-top:0;padding-bottom:2px}
+nav::-webkit-scrollbar{display:none}
+nav button{flex:0 0 auto;border:1px solid transparent;border-radius:999px;background:transparent;
+color:var(--ink);padding:6px 12px;cursor:pointer;font-size:14px;white-space:nowrap}
 nav button.on{background:var(--soft);color:var(--blue);font-weight:600}
-nav .acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:center;margin-left:0}
-nav button.act{border:1px solid var(--menu-line);background:var(--menu);color:var(--menu-ink);padding:7px 14px;box-shadow:0 2px 8px rgba(80,70,50,.08)}
+nav .acts{display:flex;gap:6px;flex-wrap:nowrap;align-items:center;justify-content:center;margin-left:4px}
+nav button.act{border:1px solid var(--menu-line);background:var(--menu);color:var(--menu-ink);padding:6px 12px;box-shadow:0 2px 8px rgba(80,70,50,.08)}
 nav button.act:hover{background:var(--menu-hover);border-color:var(--menu-line);color:var(--menu-ink)}
 nav button.act.primary{background:linear-gradient(135deg,var(--blue2),var(--blue));
 color:#fff;border:0;font-weight:600;box-shadow:0 4px 14px rgba(37,99,235,.35)}
@@ -2182,14 +2187,17 @@ button:hover{border-color:var(--blue2)}
 main{max-width:1020px;margin:0 auto;padding:16px 16px 120px}
 .toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0}
 /* 根目录/排序行与下方内容区同宽并居中成簇，不贴边 */
-main>.toolbar{justify-content:center}
-main>.toolbar>span:nth-child(2){display:none}
+main>.toolbar{justify-content:safe center;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin:8px 0 10px;padding-bottom:2px}
+main>.toolbar::-webkit-scrollbar{display:none}
+main>.toolbar>*{flex:0 0 auto}
+#cap{white-space:nowrap}
 #crumbs{white-space:nowrap}
 .toolbar select{border:1px solid var(--menu-line);border-radius:10px;padding:6px 8px;
 background:var(--menu);color:var(--menu-ink);box-shadow:0 2px 8px rgba(80,70,50,.08)}
 select option{background:var(--menu);color:var(--menu-ink)}
-#filters,#ttabs{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin:4px 0 12px}
-#filters button,#ttabs button{border-radius:999px;padding:5px 14px;font-size:13px}
+#filters{display:flex;gap:6px;flex-wrap:nowrap;justify-content:center;margin:0}
+#ttabs{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin:4px 0 12px}
+#filters button,#ttabs button{border-radius:999px;padding:5px 11px;font-size:13px;white-space:nowrap}
 #filters button.on,#ttabs button.on{background:var(--blue);color:#fff;border-color:var(--blue);font-weight:600}
 #ttabs .cnt{display:inline-block;min-width:18px;padding:0 5px;margin-left:6px;border-radius:999px;background:var(--soft);color:var(--mut);font-size:11px;line-height:18px;text-align:center}
 #ttabs button.on .cnt{background:rgba(255,255,255,.25);color:#fff}
@@ -2324,7 +2332,7 @@ box-shadow:0 6px 18px rgba(37,99,235,.35)}
 /* 移动端布局：顶部紧凑、导航与操作行单行横滑、首屏至少露出 5 行完整文件 */
 @media (max-width:640px){
 header{position:static;padding:8px 10px 6px}
-.toprow{flex-wrap:wrap;justify-content:center;gap:5px;margin-bottom:6px}
+.toprow{flex-wrap:nowrap;overflow-x:auto;justify-content:flex-start;gap:5px;margin-bottom:5px}
 .toprow h1{font-size:15px;white-space:nowrap;flex:none;letter-spacing:0}
 .toprow button{flex:0 0 auto;min-width:0;height:28px;padding:0 10px;font-size:0;white-space:nowrap}
 .toprow button::after{font-size:12px}
@@ -2334,7 +2342,7 @@ header{position:static;padding:8px 10px 6px}
 #accountbtn::after{content:"账号"}
 #logoutbtn::after{content:"退出"}
 #search{flex:1 1 150px;width:auto;max-width:300px;height:34px;padding:6px 12px;font-size:13px}
-#searchfilters{flex-wrap:wrap;justify-content:center;overflow:visible;margin-top:5px!important;gap:6px;scrollbar-width:none}
+#searchfilters{flex-wrap:nowrap;justify-content:center;overflow:visible;margin:0!important;gap:5px;scrollbar-width:none}
 #searchfilters::-webkit-scrollbar,nav::-webkit-scrollbar,#filters::-webkit-scrollbar,#ttabs::-webkit-scrollbar{display:none}
 #searchfilters label{flex:0 0 auto;font-size:12px;white-space:nowrap}
 #searchfilters select{height:26px;padding:2px 4px;font-size:12px}
@@ -2343,14 +2351,14 @@ nav button{flex:0 0 auto;padding:5px 10px;font-size:13px}
 nav .acts{display:contents}
 nav button.act{flex:0 0 auto;padding:5px 10px;text-align:center}
 main{padding:8px 10px calc(104px + env(safe-area-inset-bottom))}
-main>.toolbar{gap:4px 6px;margin:2px 0 6px}
-main>.toolbar>span:nth-child(2){display:none}
-#crumbs{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:16px;font-weight:600}
+main>.toolbar{gap:4px 6px;margin:2px 0 6px;flex-wrap:nowrap;overflow-x:auto;justify-content:flex-start}
+#crumbs{flex:0 0 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:16px;font-weight:600}
 main>.toolbar label.mut{flex:0 0 auto;white-space:nowrap}
 main>.toolbar select{height:30px;padding:3px 6px}
 #viewtoggle{flex:0 0 auto;height:30px;padding:3px 10px}
-#cap{flex:1 1 100%;order:4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;line-height:1.3}
-#filters,#ttabs{flex-wrap:nowrap;overflow-x:auto;gap:5px;margin:0 0 6px;padding-bottom:2px;scrollbar-width:none}
+#cap{flex:0 0 auto;white-space:nowrap;font-size:11px;line-height:1.3}
+#filters{flex-wrap:nowrap;overflow:visible;gap:5px;margin:0}
+#ttabs{flex-wrap:nowrap;overflow-x:auto;gap:5px;margin:0 0 6px;padding-bottom:2px;scrollbar-width:none}
 #filters button,#ttabs button{flex:0 0 auto;height:28px;padding:4px 11px}
 #drop{display:none}
 .filetable thead{display:none}
@@ -2377,12 +2385,7 @@ dialog{max-width:94vw;padding:16px}
 </style></head><body>
 <header>
 <div class="toprow"><h1>Muse 文件系统</h1>
-<button id="themebtn" title="日夜模式切换">🌙 深色</button>
-<button id="sharesbtn">分享管理</button>
-<button id="logsbtn" style="display:none">操作日志</button>
-<button id="accountbtn">账号设置</button>
-<button id="logoutbtn">退出登录</button></div>
-<div class="toolbar" id="searchfilters">
+<div id="searchfilters">
 <label class="mut">大小 <select id="fsize"><option value="">不限</option>
 <option value="0-1048576">1 MB 以内</option><option value="1048576-104857600">1-100 MB</option>
 <option value="104857600-">100 MB 以上</option></select></label>
@@ -2391,6 +2394,11 @@ dialog{max-width:94vw;padding:16px}
 <option value="30">最近 30 天</option><option value="365">最近 1 年</option></select></label>
 <input id="search" placeholder="搜索文件名/拼音/备注/标签">
 </div>
+<button id="themebtn" title="日夜模式切换">🌙 深色</button>
+<button id="sharesbtn">分享管理</button>
+<button id="logsbtn" style="display:none">操作日志</button>
+<button id="accountbtn">账号设置</button>
+<button id="logoutbtn">退出登录</button></div>
 <nav id="nav">
 <button data-view="list" class="on">我的文件</button>
 <button data-view="recent">最近使用</button>
@@ -2408,7 +2416,7 @@ dialog{max-width:94vw;padding:16px}
 </header>
 <main>
 <div class="toolbar">
-<span id="crumbs"></span><span style="flex:1"></span>
+<span id="crumbs"></span>
 <label class="mut">排序 <select id="sort">
 <option value="name">名称（升序）</option><option value="name_desc">名称（降序）</option>
 <option value="size_asc">大小（升序）</option><option value="size_desc">大小（降序）</option>
@@ -2417,9 +2425,9 @@ dialog{max-width:94vw;padding:16px}
 </select></label>
 <button id="viewtoggle">网格</button>
 <button id="selecttoggle" aria-pressed="false">多选</button>
+<div id="filters"></div>
 <span class="mut" id="cap"></span>
 </div>
-<div id="filters"></div>
 <div id="drop">把文件拖到这里，或直接粘贴；上传在后台进行，不影响浏览；同名+同扩展名+同大小的重复文件会自动跳过</div>
 <div id="content"></div>
 </main>
