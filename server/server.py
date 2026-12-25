@@ -2157,7 +2157,7 @@ UI_HTML = r"""<!DOCTYPE html>
 .toprow button{flex:0 0 auto;white-space:nowrap}
 /* 设置下拉：分享管理/操作日志/账号设置/退出登录合并一个按钮（fixed 定位避开顶行横滑裁剪） */
 .settingswrap{position:relative;flex:0 0 auto}
-#settingsmenu{position:fixed;z-index:30;min-width:186px;display:none;background:var(--menu);color:var(--menu-ink);
+#settingsmenu{position:fixed;z-index:18;width:196px;max-width:calc(100vw - 16px);display:none;background:var(--menu);color:var(--menu-ink);
 border:1px solid var(--menu-line);border-radius:14px;box-shadow:var(--menu-shadow);padding:6px}
 #settingsmenu.open{display:block}
 #settingsmenu button{display:block;width:100%;text-align:left;border:0;border-radius:9px;background:transparent;
@@ -2166,7 +2166,7 @@ color:var(--menu-ink);padding:10px 12px;font-size:14px;box-shadow:none}
 #settingsmenu #logoutbtn{color:var(--danger)}
 /* 第二行合并下拉：我的文件（含最近/星标/回收站/存储/传输）、类型·全部（含文档/图片/视频/音乐/压缩包/其他） */
 .topdrop{position:relative;flex:0 0 auto}
-.topmenu{position:fixed;z-index:30;min-width:186px;display:none;background:var(--menu);color:var(--menu-ink);
+.topmenu{position:fixed;z-index:18;width:196px;max-width:calc(100vw - 16px);display:none;background:var(--menu);color:var(--menu-ink);
 border:1px solid var(--menu-line);border-radius:14px;box-shadow:var(--menu-shadow);padding:6px}
 .topmenu.open{display:block}
 .topmenu button{display:block;width:100%;text-align:left;border:0;border-radius:9px;background:transparent;
@@ -2181,7 +2181,7 @@ color:var(--menu-ink);padding:10px 12px;font-size:14px;box-shadow:none}
 #newbtn{display:flex;align-items:center;justify-content:center;width:56px;height:56px;padding:0;border-radius:50%;border:0;color:#fff;
 background:linear-gradient(135deg,var(--blue2),var(--blue));box-shadow:0 8px 24px rgba(37,99,235,.40)}
 #newbtn .plus{font-size:32px;line-height:1;font-weight:300}
-#newmenu{position:fixed;z-index:30;min-width:228px;display:none;background:var(--menu);color:var(--menu-ink);
+#newmenu{position:fixed;z-index:18;width:238px;max-width:calc(100vw - 16px);display:none;background:var(--menu);color:var(--menu-ink);
 border:1px solid var(--menu-line);border-radius:16px;box-shadow:var(--menu-shadow);padding:6px}
 #newmenu.open{display:block}
 #newmenu button{display:flex;align-items:center;gap:11px;width:100%;text-align:left;border:0;border-radius:10px;
@@ -2211,7 +2211,7 @@ h1{font-size:19px;margin:0 0 12px;letter-spacing:.02em}
 .navrow .topdrop>button:hover{background:var(--menu-hover)}
 #searchfilters{display:flex;align-items:center;gap:6px;flex:0 0 auto;flex-wrap:nowrap}
 #searchfilters label{flex:0 0 auto;white-space:nowrap}
-#searchfilters select{border:1px solid var(--menu-line);border-radius:10px;padding:5px 4px;background:var(--menu);color:var(--menu-ink)}
+#searchfilters select{width:84px;border:1px solid var(--menu-line);border-radius:10px;padding:5px 4px;background:var(--menu);color:var(--menu-ink)}
 #search{flex:0 1 320px;width:min(320px,36vw);min-width:160px;padding:7px 12px;border:1px solid var(--line);border-radius:999px;
 font-size:14px;background:var(--card);color:var(--ink);box-shadow:var(--shadow);outline:none}
 #search:focus{border-color:var(--blue2)}
@@ -2392,12 +2392,12 @@ header{position:static;padding:8px 10px 6px}
 .topmenu button{font-size:14px;height:auto;padding:10px 12px}
 .topmenu button::after{content:none}
 .topmenu button.on::after{content:" ✓"}
-#search{flex:0 1 170px;width:170px;min-width:110px;height:34px;padding:6px 12px;font-size:13px}
+#search{flex:0 1 150px;width:150px;min-width:96px;height:34px;padding:6px 12px;font-size:13px}
 .navrow{justify-content:space-between;gap:5px}
 #searchfilters{gap:5px}
 #searchfilters::-webkit-scrollbar,nav::-webkit-scrollbar,#filters::-webkit-scrollbar,#ttabs::-webkit-scrollbar{display:none}
 #searchfilters label{flex:0 0 auto;font-size:12px;white-space:nowrap}
-#searchfilters select{height:26px;padding:2px 4px;font-size:12px}
+#searchfilters select{width:56px;height:26px;padding:2px 1px;font-size:12px}
 nav{flex-wrap:nowrap;overflow-x:visible;justify-content:center;margin-top:0;gap:5px;padding-bottom:2px;scrollbar-width:none}
 nav button{flex:0 0 auto;padding:5px 10px;font-size:13px}
 nav .acts{display:contents}
@@ -6309,6 +6309,8 @@ async function logout() {
 // 设置下拉开关：点按钮展开/收起，点菜单项、点外部或 Esc 收起
 const settingsBtn = document.getElementById('settingsbtn');
 const settingsMenu = document.getElementById('settingsmenu');
+// 菜单移到 body 层：顶栏毛玻璃+粘性层级与横滑行 overflow 会困住 fixed 菜单、被文件卡片遮挡
+document.body.append(settingsMenu);
 function closeSettings(){ settingsMenu.classList.remove('open'); settingsBtn.setAttribute('aria-expanded','false'); }
 settingsBtn.onclick = e => {
   e.stopPropagation();
@@ -6323,6 +6325,7 @@ settingsMenu.addEventListener('click', closeSettings);
 // 第二行合并下拉开关：我的文件/类型，点按钮展开/收起，点菜单项、外部或 Esc 收起，互斥
 const topDrops = [['viewbtn','viewmenu'],['typebtn','typemenu']].map(([b,m]) =>
   [document.getElementById(b), document.getElementById(m)]);
+topDrops.forEach(([,m]) => document.body.append(m));  // 同上，脱离顶栏层级/横滑裁剪，完整显示在卡片上层
 function closeTopDrops(){ topDrops.forEach(([b,m]) => {
   m.classList.remove('open'); b.setAttribute('aria-expanded','false'); }); }
 topDrops.forEach(([btn, menu]) => {
@@ -6341,6 +6344,7 @@ topDrops.forEach(([btn, menu]) => {
 // 纯「+」悬浮按钮开关：点按钮向上展开/收起菜单，点菜单项、点外部或 Esc 收起
 const newBtn = document.getElementById('newbtn');
 const newMenu = document.getElementById('newmenu');
+document.body.append(newMenu);
 function closeNew(){ newMenu.classList.remove('open'); newBtn.setAttribute('aria-expanded','false'); }
 newBtn.onclick = e => {
   e.stopPropagation();
