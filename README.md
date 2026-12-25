@@ -50,6 +50,7 @@
   展开看队列，可丢弃/重新上传单个），上传期间可浏览/预览/下载/搜索/切换/继续添加，
   完成汇总轻提示；失败退避重试（2/5/10 秒、最多 3 次）；
   同名+同扩展名+同大小重复自动跳过不弹窗，队列注明、批量汇总
+- **图片缩略图**（自托管版）：网格卡片显示大缩略图、列表显示小缩略图（jpg/png/gif/webp/bmp/tif/avif/ico），服务端用 Pillow（可选依赖，`pip install pillow`）生成最长边 320px 的 JPEG 并缓存到数据目录 `thumbs/`，大图不整张下发；前端懒加载（滚到附近才取、带登录头、令牌不进 URL），加载/生成失败回退原图标。没装 Pillow 时 ≤512 KiB 的小图原样下发由前端缩放，大图回退图标。SVG 不做缩略图（防 XSS），HEIC 等解不了的格式回退图标；缩略图权限与预览一致（未登录 401、子账号/共享边界不越界）。
 - **文件操作**：预览带加载进度条、可取消加载、失败可重试（文本自动识别 UTF-8/GB18030、图片、PDF，分享页预览同样；音视频看缓冲进度）；文本在线编辑弹窗分页读全文（超 100 万字拒绝编辑防截断，保存失败保留内容可重试，取消有改动先确认）；
   视频/音频在线播放（Range 拖进度，分享页同样可播）、
   压缩包在线看清单并一键解压（zip，防路径穿越）、下载、
@@ -116,7 +117,7 @@ Space 源码无法从平台导出，所以这个仓库提供两条等价的部�
 
 ## 路线二：独立自托管（任何机器）
 
-仓库带一份零依赖参考实现，Python 3 标准库单文件，任何机器都能跑：
+仓库带一份零依赖参考实现，Python 3 标准库单文件，任何机器都能跑（图片缩略图可选装 Pillow：`pip install pillow`，不装也能跑、大图回退图标）：
 
 ```bash
 cd server
@@ -172,6 +173,7 @@ FILE_SPACE_TOKEN=部署者口令 FILE_SPACE_COLLAB_TOKEN=协作者口令 \
 | `POST /api/upload/init` → `PUT /api/upload/<id>?offset=` → `POST /api/upload/<id>/complete` | 分片断点续传；重复文件 init 直接返回 `skipped` |
 | `POST /api/files?name=&folder=` | 小文件直传（raw body） |
 | `GET /api/files/<id>/download` / `preview` | 下载 / 内嵌预览 |
+| `GET /api/files/<id>/thumb` | 图片缩略图（320px JPEG 缓存；无 Pillow 时小图原样、大图 415；SVG/非图片 415） |
 | `GET /api/files/<id>/text?offset=&limit=` | 分页读文本，单次 ≤20000 字符，UTF-8/GB18030 自动识别 |
 | `POST /api/files/<id>/trash` `restore` `copy` `move` `rename` `star` `touch`，`GET /api/files/<id>/detail`，`DELETE /api/files/<id>` | 回收站（恢复同名自动改名）、复制、移动、重命名（冲突 409）、星标、详情、彻底删除 |
 | `POST /api/files/batch-rename` `{items:[{id,name}],dry_run?}` | 批量重命名（dry_run 只校验预览重名；正式执行逐个报告，序号平移不互挡） |

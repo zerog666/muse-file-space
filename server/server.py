@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Muse 文件系统 · 独立参考实现（Python 3 标准库，零依赖）。
+"""Muse 文件系统 · 独立参考实现（Python 3 标准库，零依赖；图片缩略图可选 Pillow）。
 
 一套私人文件系统：搜索、我的文件/最近使用/已加星标/回收站/存储空间、
 排序、列表/网格、文件夹文件数、右下角纯「+」悬浮按钮（右边缘与顶部「设置」对齐、向中心收，菜单向上展开，上传文件/上传整个文件夹/
 新建文件夹/新建文本文件，谷歌云盘式合并一个按钮）、拖拽/点击/粘贴上传、分片断点续传、去重自动跳过、预览、下载、
 多文件/文件夹 ZIP 打包下载（下载进度弹窗可暂停/继续/取消）、重命名、移动/复制、星标、批量操作、完整性检查、
 外链分享（随机 token 链接，可设有效期、提取密码与下载次数限制，带二维码，可撤销，打开免登录），
+图片缩略图（网格大图/列表小图，服务端生成缓存小图、前端懒加载，失败回退图标）、
 视频/音频在线播放（Range 拖进度）、预览加载进度/取消/重试、压缩包在线预览与解压、右键菜单与快捷键、
 文本在线编辑（分页读全文、超限拒绝防截断）、
 拼音首字母搜索与大小/时间筛选、文件备注/标签、删除/移动撤销、PWA，
@@ -153,6 +154,61 @@ def meta_path():
 
 def blob_path(file_id):
     return os.path.join(DATA_DIR, "blobs", file_id)
+
+
+# 图片缩略图：服务端用 Pillow（可选依赖）生成并缓存小图，大图不整张下发；
+# 没装 Pillow 时小图（<=512 KiB）原样下发由前端 CSS 缩放，大图返回 415 前端回退图标。
+# SVG 永不做缩略图（防存储型 XSS）；HEIC 等 Pillow 解不了的格式同样回退图标。
+THUMB_EXTS = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp",
+              ".tif", ".tiff", ".avif", ".ico", ".heic")
+THUMB_MAX = 320          # 缩略图最长边像素
+THUMB_ORIGINAL_MAX = 512 * 1024  # 无 Pillow 时可原样下发的上限
+
+
+def thumb_cache_path(rec):
+    key = (rec.get("sha256") or "")[:16] or "%s-%s" % (
+        rec.get("size", 0), rec.get("updated_at") or rec.get("created_at", 0))
+    return os.path.join(DATA_DIR, "thumbs", "%s-%s.jpg" % (rec["id"], key))
+
+
+def make_thumbnail(rec):
+    """生成/取缓存缩略图，返回 (jpeg_bytes, None) 或 (None, 错误信息)。
+    调用方已做权限校验（与预览一致）；本函数只管解码缩放。"""
+    cache = thumb_cache_path(rec)
+    if os.path.exists(cache):
+        with open(cache, "rb") as f:
+            return f.read(), None
+    try:
+        from PIL import Image, ImageOps
+    except ImportError:
+        return None, "no-pillow"
+    try:
+        Image.MAX_IMAGE_PIXELS = 60_000_000  # 防解压炸弹图打爆内存
+        with Image.open(blob_path(rec["id"])) as im:
+            im.seek(0)  # 动图取第一帧
+            im = ImageOps.exif_transpose(im)
+            if im.mode in ("RGBA", "LA", "P"):
+                im = im.convert("RGBA")
+                bg = Image.new("RGB", im.size, (255, 255, 255))
+                bg.paste(im, mask=im.split()[-1])
+                im = bg
+            else:
+                im = im.convert("RGB")
+            im.thumbnail((THUMB_MAX, THUMB_MAX))
+            buf = io.BytesIO()
+            im.save(buf, "JPEG", quality=80)
+            data = buf.getvalue()
+    except Exception:
+        return None, "decode-failed"
+    try:
+        os.makedirs(os.path.dirname(cache), exist_ok=True)
+        tmp = cache + ".tmp"
+        with open(tmp, "wb") as f:
+            f.write(data)
+        os.replace(tmp, cache)
+    except OSError:
+        pass  # 缓存写失败不影响本次返回
+    return data, None
 
 
 def upload_path(upload_id):
@@ -1888,6 +1944,31 @@ class Handler(BaseHTTPRequestHandler):
                 self.log("下载", rec["name"])
                 save_meta()
                 return self.send_file(rec, inline=False)
+            if action == "thumb" and method == "GET":
+                # 图片缩略图：权限与预览一致（上方 rec_ok 已校验可见范围，
+                # 未登录在路由层 401）；SVG 不做缩略图防 XSS
+                if ext_of(rec["name"]) not in THUMB_EXTS:
+                    return self.send_json(
+                        {"error": "该类型没有缩略图"}, 415)
+                data, err = make_thumbnail(rec)
+                if data is None and err == "no-pillow" \
+                        and rec["size"] <= THUMB_ORIGINAL_MAX:
+                    return self.send_file(rec, inline=True)
+                if data is None:
+                    return self.send_json(
+                        {"error": "缩略图生成失败"}, 415)
+                self.send_response(200)
+                self.security_headers(inline_file=True)
+                self.send_header("Cache-Control",
+                                 "private, max-age=86400")
+                self.send_header("Content-Type", "image/jpeg")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header(
+                    "Content-Disposition",
+                    "inline; filename*=UTF-8''%s" % quote("thumb.jpg"))
+                self.end_headers()
+                self.wfile.write(data)
+                return
             if action == "preview" and method == "GET":
                 return self.send_file(rec, inline=True)
             if action == "preview_ticket" and method == "POST":
@@ -2295,6 +2376,13 @@ a{color:var(--blue);text-decoration:none;cursor:pointer}
 font-size:14px;box-shadow:var(--shadow);overflow-wrap:break-word;
 transition:transform .15s ease,box-shadow .15s ease}
 .card .tile{display:flex;margin:0 0 8px}
+/* 图片缩略图：列表小图、网格大图，加载前/失败时显示原图标瓷砖 */
+.tile.thumb{overflow:hidden;background:var(--soft);padding:0;width:44px;height:44px}
+.tile.thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.thumbbig{width:100%;height:130px;border-radius:12px;overflow:hidden;
+background:var(--soft);display:flex;align-items:center;justify-content:center;
+margin:0 0 8px;color:#fff;font-size:13px;font-weight:700}
+.thumbbig img{width:100%;height:100%;object-fit:cover;display:block}
 .card .name{display:block;padding-right:36px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .card .mut{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;word-break:normal;line-height:1.5}
 .cardmenu{position:absolute;top:8px;right:8px;width:36px;height:36px;padding:0;
@@ -5350,6 +5438,50 @@ const TILE = {video:['#dc2626','视频'],audio:['#8b5cf6','音乐'],
 function tile(name) { const t = TILE[classify(name)] || TILE.other;
   const e = extOf(name).slice(0, 4).toUpperCase();
   return `<span class="tile" style="background:${t[0]}">${esc(e || t[1])}</span>`; }
+// 图片缩略图：jpg/png/gif/webp/bmp 等显示小图（SVG 不做，防 XSS），
+// 带登录头 fetch 后转 blob 显示（令牌不进 URL），懒加载、失败回退原图标
+const THUMB_EXTS = ['jpg','jpeg','png','gif','webp','bmp','tif','tiff','avif','ico'];
+const thumbCache = new Map();
+function isThumb(f) { return f && THUMB_EXTS.includes(extOf(f.name)); }
+function thumbTile(f) {
+  const t = TILE[classify(f.name)] || TILE.other;
+  const e = extOf(f.name).slice(0, 4).toUpperCase();
+  return `<span class="tile thumb" data-thumb="${f.id}" data-v="${f.updated_at || 0}-${f.size || 0}" style="background:${t[0]}">${esc(e || t[1])}</span>`;
+}
+function thumbBig(f) {
+  const t = TILE[classify(f.name)] || TILE.other;
+  const e = extOf(f.name).slice(0, 4).toUpperCase();
+  return `<div class="thumbbig" data-thumb="${f.id}" data-v="${f.updated_at || 0}-${f.size || 0}" style="background:${t[0]}">${esc(e || t[1])}</div>`;
+}
+async function loadThumb(el) {
+  const key = el.dataset.thumb + '?' + el.dataset.v;
+  try {
+    let url = thumbCache.get(key);
+    if (!url) {
+      const r = await fetch('/api/files/' + el.dataset.thumb + '/thumb?v=' + el.dataset.v,
+        {headers: H()});
+      if (!r.ok) return;  // 生成失败/无 Pillow 大图：保留原图标
+      url = URL.createObjectURL(await r.blob());
+      if (thumbCache.size > 300) thumbCache.clear();
+      thumbCache.set(key, url);
+    }
+    el.innerHTML = '';
+    const img = document.createElement('img');
+    img.alt = ''; img.loading = 'lazy'; img.src = url;
+    img.onerror = () => { el.innerHTML = ''; };
+    el.appendChild(img);
+  } catch (e) { /* 网络失败保留原图标 */ }
+}
+const thumbObserver = ('IntersectionObserver' in window)
+  ? new IntersectionObserver(es => es.forEach(en => {
+      if (en.isIntersecting) { thumbObserver.unobserve(en.target); loadThumb(en.target); }
+    }), {rootMargin: '200px'})
+  : null;
+function observeThumbs() {
+  document.querySelectorAll('[data-thumb]').forEach(el => {
+    if (thumbObserver) thumbObserver.observe(el); else loadThumb(el);
+  });
+}
 function renderFilters() {
   const cur = TYPE_DEFS.find(([k]) => k === typeFilter);
   document.getElementById('typebtn').textContent = '类型 ▾';
@@ -5399,9 +5531,10 @@ function render(folders, files) {
       + folders.map(f => `<div class="card" data-folder="${esc(f.path)}" data-fname="${esc(f.name)}" data-fcount="${f.file_count}"><button class="cardmenu" aria-label="文件夹菜单" onclick="folderMenu('${esc(f.path)}','${esc(f.name)}',${f.file_count})">⋮</button><input type="checkbox" class="selfolder" value="${esc(f.path)}" onchange="updateBatch()"><span class="tile folder">📁</span><span class="name" title="${esc(f.name)}">${esc(f.name)}</span>
           <div class="mut">${f.file_count} 个文件 · ${fmt(f.size)}</div></div>`).join('')
       + files.map(f => `<div class="card" data-file="${f.id}"><input type="checkbox" class="sel" value="${f.id}" onchange="updateBatch()">
-          <div class="name" title="${esc(f.name)}">${tile(f.name)}${f.starred ? '★ ' : ''}${hi(f.name)}</div>
+          ${isThumb(f) ? thumbBig(f) : ''}<div class="name" title="${esc(f.name)}">${isThumb(f) ? '' : tile(f.name)}${f.starred ? '★ ' : ''}${hi(f.name)}</div>
           <div class="mut">${fmt(f.size)} · ${when(f.updated_at)}</div>${(view === 'type' || view === 'search') ? `<div class="mut" title="${esc(f.folder || '根目录')}">📁 ${esc(f.folder || '根目录')}</div>` : ''}${noteLine(f)}${ops(f, true)}</div>`).join('')
       + '</div>';
+    observeThumbs();
     return;
   }
   el.innerHTML = extra + `<table class="filetable"><thead><tr>
@@ -5411,9 +5544,10 @@ function render(folders, files) {
         <div class="mut">${f.file_count} 个文件</div><div class="mut meta-mobile">${fmt(f.size)}</div></td><td>${fmt(f.size)}</td><td></td>
         <td><button onclick="folderMenu('${esc(f.path)}','${esc(f.name)}',${f.file_count})">⋮</button></td></tr>`).join('')
     + files.map(f => `<tr data-file="${f.id}"><td class="checkcol"><input type="checkbox" class="sel" value="${f.id}" onchange="updateBatch()"></td>
-        <td class="name">${tile(f.name)}${f.starred ? '★ ' : ''}${hi(f.name)}<div class="mut meta-mobile">${fmt(f.size)} · ${when(f.updated_at)}</div><div class="mut">${esc(f.folder || '/')}</div>${noteLine(f)}</td>
+        <td class="name">${isThumb(f) ? thumbTile(f) : tile(f.name)}${f.starred ? '★ ' : ''}${hi(f.name)}<div class="mut meta-mobile">${fmt(f.size)} · ${when(f.updated_at)}</div><div class="mut">${esc(f.folder || '/')}</div>${noteLine(f)}</td>
         <td>${fmt(f.size)}</td><td class="mut">${when(f.updated_at)}</td><td>${ops(f)}</td></tr>`).join('')
     + '</tbody></table>';
+  observeThumbs();
 }
 async function showStorage() {
   const c = await (await api('/api/capacity')).json();
