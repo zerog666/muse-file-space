@@ -2144,8 +2144,11 @@ UI_HTML = r"""<!DOCTYPE html>
 --mut:#98989f;--line:#3a3a3c;--soft:#1c3557;--header:rgba(28,28,30,.82);--markbg:#7a5c00;--markink:#fff3c4;--shadow:0 6px 24px rgba(0,0,0,.45);--menu:#2e3542;--menu-ink:#f2f4f8;--menu-mut:#aeb6c4;--menu-line:#49536a;--menu-hover:#3b4457;--menu-field:#242b37;--menu-shadow:0 20px 52px rgba(0,0,0,.55),0 3px 12px rgba(0,0,0,.40);--danger:#f0988d;--danger-bg:#463036;--danger-solid:#c2504a;}}
 :root[data-theme="dark"]{--bg:#1c1c1e;--card:#2c2c2e;--ink:#f5f5f7;
 --mut:#98989f;--line:#3a3a3c;--soft:#1c3557;--header:rgba(28,28,30,.82);--markbg:#7a5c00;--markink:#fff3c4;--shadow:0 6px 24px rgba(0,0,0,.45);--menu:#2e3542;--menu-ink:#f2f4f8;--menu-mut:#aeb6c4;--menu-line:#49536a;--menu-hover:#3b4457;--menu-field:#242b37;--menu-shadow:0 20px 52px rgba(0,0,0,.55),0 3px 12px rgba(0,0,0,.40);--danger:#f0988d;--danger-bg:#463036;--danger-solid:#c2504a;}
-.toprow{display:flex;align-items:center;gap:10px;margin-bottom:12px}
-.toprow h1{margin:0;flex:1}
+/* 顶部整体菜单向中间靠拢：与下方内容区同宽对齐（main 1020-左右内边距=988），
+   标题/账号按钮、筛选+搜索、导航与新建按钮在该窄栏内居中成簇、边缘与下方对齐 */
+.toprow,#searchfilters,nav{max-width:988px;margin-left:auto;margin-right:auto}
+.toprow{display:flex;align-items:center;justify-content:center;gap:10px;margin-bottom:12px;flex-wrap:wrap}
+.toprow h1{margin:0;flex:none}
 .toprow button{border-radius:999px;padding:7px 14px;font-size:14px;background:var(--menu);border:1px solid var(--menu-line);color:var(--menu-ink);box-shadow:0 2px 8px rgba(80,70,50,.08)}
 .toprow button:hover{background:var(--menu-hover)}
 dialog label{display:block;margin:10px 0;font-size:14px}
@@ -2154,17 +2157,19 @@ border-radius:10px;background:var(--menu-field);color:var(--menu-ink)}
 *{box-sizing:border-box}
 body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
 margin:0;background:var(--bg);color:var(--ink)}
-header{padding:16px 20px 12px;background:var(--header);border-bottom:1px solid var(--line);
+header{padding:16px 16px 12px;background:var(--header);border-bottom:1px solid var(--line);
 position:sticky;top:0;z-index:4;backdrop-filter:saturate(160%) blur(18px);-webkit-backdrop-filter:saturate(160%) blur(18px)}
 h1{font-size:19px;margin:0 0 12px;letter-spacing:.02em}
-#search{width:100%;padding:12px 18px;border:1px solid var(--line);border-radius:999px;
-font-size:15px;background:var(--card);color:var(--ink);box-shadow:var(--shadow);outline:none}
+/* 搜索框缩小，放在大小/时间筛选之后，整行居中 */
+#searchfilters{justify-content:center}
+#search{flex:0 1 300px;width:min(300px,72vw);padding:8px 14px;border:1px solid var(--line);border-radius:999px;
+font-size:14px;background:var(--card);color:var(--ink);box-shadow:var(--shadow);outline:none}
 #search:focus{border-color:var(--blue2)}
-nav{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px}
+nav{display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:center;margin-top:12px}
 nav button{border:1px solid transparent;border-radius:999px;background:transparent;
 color:var(--ink);padding:7px 16px;cursor:pointer;font-size:14px;white-space:nowrap}
 nav button.on{background:var(--soft);color:var(--blue);font-weight:600}
-nav .acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-left:auto}
+nav .acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:center;margin-left:0}
 nav button.act{border:1px solid var(--menu-line);background:var(--menu);color:var(--menu-ink);padding:7px 14px;box-shadow:0 2px 8px rgba(80,70,50,.08)}
 nav button.act:hover{background:var(--menu-hover);border-color:var(--menu-line);color:var(--menu-ink)}
 nav button.act.primary{background:linear-gradient(135deg,var(--blue2),var(--blue));
@@ -2179,7 +2184,7 @@ main{max-width:1020px;margin:0 auto;padding:16px 16px 120px}
 .toolbar select{border:1px solid var(--menu-line);border-radius:10px;padding:6px 8px;
 background:var(--menu);color:var(--menu-ink);box-shadow:0 2px 8px rgba(80,70,50,.08)}
 select option{background:var(--menu);color:var(--menu-ink)}
-#filters,#ttabs{display:flex;gap:8px;flex-wrap:wrap;margin:4px 0 12px}
+#filters,#ttabs{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin:4px 0 12px}
 #filters button,#ttabs button{border-radius:999px;padding:5px 14px;font-size:13px}
 #filters button.on,#ttabs button.on{background:var(--blue);color:#fff;border-color:var(--blue);font-weight:600}
 #ttabs .cnt{display:inline-block;min-width:18px;padding:0 5px;margin-left:6px;border-radius:999px;background:var(--soft);color:var(--mut);font-size:11px;line-height:18px;text-align:center}
@@ -2312,21 +2317,21 @@ box-shadow:0 6px 18px rgba(37,99,235,.35)}
 /* 移动端布局：顶部紧凑、导航与操作行单行横滑、首屏至少露出 5 行完整文件 */
 @media (max-width:640px){
 header{position:static;padding:8px 10px 6px}
-.toprow{flex-wrap:nowrap;gap:5px;margin-bottom:6px}
+.toprow{flex-wrap:wrap;justify-content:center;gap:5px;margin-bottom:6px}
 .toprow h1{font-size:15px;white-space:nowrap;flex:none;letter-spacing:0}
-.toprow button{flex:1 1 0;min-width:0;height:28px;padding:0 2px;font-size:0;white-space:nowrap}
+.toprow button{flex:0 0 auto;min-width:0;height:28px;padding:0 10px;font-size:0;white-space:nowrap}
 .toprow button::after{font-size:12px}
 #themebtn::after{content:"日夜"}
 #sharesbtn::after{content:"分享"}
 #logsbtn::after{content:"日志"}
 #accountbtn::after{content:"账号"}
 #logoutbtn::after{content:"退出"}
-#search{height:34px;padding:6px 12px;font-size:13px}
-#searchfilters{flex-wrap:nowrap;overflow-x:auto;margin-top:5px!important;gap:6px;scrollbar-width:none}
+#search{flex:1 1 150px;width:auto;max-width:300px;height:34px;padding:6px 12px;font-size:13px}
+#searchfilters{flex-wrap:wrap;justify-content:center;overflow:visible;margin-top:5px!important;gap:6px;scrollbar-width:none}
 #searchfilters::-webkit-scrollbar,nav::-webkit-scrollbar,#filters::-webkit-scrollbar,#ttabs::-webkit-scrollbar{display:none}
 #searchfilters label{flex:0 0 auto;font-size:12px;white-space:nowrap}
 #searchfilters select{height:26px;padding:2px 4px;font-size:12px}
-nav{flex-wrap:nowrap;overflow-x:auto;margin-top:6px;gap:5px;padding-bottom:2px;scrollbar-width:none}
+nav{flex-wrap:nowrap;overflow-x:auto;justify-content:safe center;margin-top:6px;gap:5px;padding-bottom:2px;scrollbar-width:none}
 nav button{flex:0 0 auto;padding:5px 10px;font-size:13px}
 nav .acts{display:contents}
 nav button.act{flex:0 0 auto;padding:5px 10px;text-align:center}
@@ -2370,7 +2375,6 @@ dialog{max-width:94vw;padding:16px}
 <button id="logsbtn" style="display:none">操作日志</button>
 <button id="accountbtn">账号设置</button>
 <button id="logoutbtn">退出登录</button></div>
-<input id="search" placeholder="在云盘中搜索（文件名/拼音首字母/备注/标签，回车搜索）">
 <div class="toolbar" id="searchfilters" style="margin:8px 0 0">
 <label class="mut">大小 <select id="fsize"><option value="">不限</option>
 <option value="0-1048576">1 MB 以内</option><option value="1048576-104857600">1-100 MB</option>
@@ -2378,6 +2382,7 @@ dialog{max-width:94vw;padding:16px}
 <label class="mut">时间 <select id="ftime"><option value="">不限</option>
 <option value="1">最近 1 天</option><option value="7">最近 7 天</option>
 <option value="30">最近 30 天</option><option value="365">最近 1 年</option></select></label>
+<input id="search" placeholder="搜索文件名/拼音/备注/标签">
 </div>
 <nav id="nav">
 <button data-view="list" class="on">我的文件</button>
