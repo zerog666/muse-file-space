@@ -109,6 +109,8 @@
 // 全部传完后面板停留几秒显示汇总再自动消失并清掉完成/跳过记录，
 // 失败记录保留在传输图标红徽标里点开看原因。上传中申请屏幕常亮防
 // 息屏中断，切回前台自动续跑队列。
+// 第二十批：主人给列表/网格切换胶囊截图，传输按钮从列表左侧悬浮
+// 移到排序行右侧、紧贴切换胶囊前面（徽标/开关队列面板不变）。
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -297,7 +299,7 @@ const PATHS = {
   arrowUp: "M4 12l1.41 1.41L11 7.83V20h2V7.83l5.58 5.59L20 12l-8-8-8 8z",
   arrowDown: "M20 12l-1.41-1.41L13 16.17V4h-2v12.17l-5.58-5.59L4 12l8 8 8-8z",
   info: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z",
-  // 传输（上下双箭头，与 box 版左侧传输图标一致）
+  // 传输（上下双箭头，与 box 版传输图标一致）
   transfer: "M16 17.01V10h-2v7.01h-3L15 21l4-3.99h-3zM9 3L5 6.99h3V14h2V6.99h3L9 3z",
 };
 
@@ -1001,7 +1003,7 @@ export function App() {
   // 取消/失败只给简短 toast。
   const openNewModal = () => setModal({ type: "new" });
   const [dragging, setDragging] = useState(false);
-  // 队列面板开关：默认收起，入队时打开；「后台传输」/左侧传输图标收起，
+  // 队列面板开关：默认收起，入队时打开；「后台传输」/传输按钮收起，
   // 全部传完自动消失。收起只是藏面板，上传引擎照常跑。
   const [queuePanelOpen, setQueuePanelOpen] = useState(false);
   const [downloadState, setDownloadState] = useState<DownloadState | null>(null);
@@ -1315,7 +1317,7 @@ export function App() {
   );
 
   // 全部传完：面板停留几秒看汇总（有失败停久一点），然后自动消失，
-  // 完成/跳过/丢弃记录一并清掉；失败记录保留，左侧传输图标红徽标
+  // 完成/跳过/丢弃记录一并清掉；失败记录保留，传输按钮红徽标
   // 提示，点开能看原因、手动清除。后台状态下传完同样自动清并 toast。
   useEffect(() => {
     const q = queueRef.current;
@@ -1338,7 +1340,7 @@ export function App() {
         if (done + skipped + failed > 0) {
           showToast(
             failed > 0
-              ? `传输结束：完成 ${done}，跳过 ${skipped}，失败 ${failed}（点左侧传输图标看原因）`
+              ? `传输结束：完成 ${done}，跳过 ${skipped}，失败 ${failed}（点传输按钮看原因）`
               : `上传完成：完成 ${done}${skipped > 0 ? `，跳过 ${skipped}` : ""}`,
           );
         }
@@ -4127,7 +4129,8 @@ export function App() {
           </div>
 
           {/* 排序行（参考云端硬盘）：左「名称 ↑」开两段式排序下拉，
-              右连体胶囊分段切换列表/网格（选中浅底深图标、未选深底浅图标） */}
+              右传输按钮紧贴连体胶囊分段切换列表/网格前面
+              （选中浅底深图标、未选深底浅图标） */}
           {view !== "storage" && (
             <div className="relative z-50 flex items-center justify-between gap-2 pb-1 pt-0.5">
               <div className="relative">
@@ -4206,37 +4209,74 @@ export function App() {
                   </div>
                 )}
               </div>
-              <div
-                role="group"
-                aria-label="视图切换"
-                className="flex shrink-0 rounded-full bg-[var(--seg-bg)] p-0"
-              >
+              <div className="flex shrink-0 items-center gap-2">
+                {/* 传输按钮：放在列表/网格切换胶囊前面，点它开关队列面板；
+                    进行中显示数量徽标，失败保留红徽标。收起面板即后台
+                    传输，上传继续、列表照常浏览。 */}
                 <button
                   type="button"
-                  aria-label="列表视图"
-                  aria-pressed={layout === "list"}
-                  className={`flex h-10 w-14 items-center justify-center rounded-full transition-colors ${
-                    layout === "list"
-                      ? "bg-[var(--seg-on)] text-[var(--seg-on-text)]"
-                      : "text-[var(--seg-text)]"
+                  aria-label={
+                    queueCounts.active > 0
+                      ? `传输队列，进行中 ${queueCounts.active} 个，点按${queuePanelOpen ? "收起" : "查看"}`
+                      : queueCounts.failed > 0
+                        ? `传输队列，失败 ${queueCounts.failed} 个，点按查看原因`
+                        : "打开传输队列"
+                  }
+                  aria-expanded={queuePanelOpen}
+                  title="传输队列"
+                  className={`relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full border transition-colors ${
+                    queueCounts.active > 0
+                      ? "border-transparent bg-[var(--accent)] text-[var(--on-accent)]"
+                      : "border-[var(--border)] bg-[var(--surface)] text-[var(--accent)]"
                   }`}
-                  onClick={() => setLayout("list")}
+                  onClick={() => setQueuePanelOpen((v) => !v)}
                 >
-                  <Icon d={PATHS.list} size={20} />
+                  <Icon d={PATHS.transfer} size={22} />
+                  {(queueCounts.active > 0 || queueCounts.failed > 0) && (
+                    <span
+                      aria-hidden="true"
+                      className={`absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[11px] font-semibold text-white ${
+                        queueCounts.active > 0
+                          ? "bg-[var(--amber)] motion-safe:animate-pulse"
+                          : "bg-[var(--danger)]"
+                      }`}
+                    >
+                      {queueCounts.active > 0 ? queueCounts.active : queueCounts.failed}
+                    </span>
+                  )}
                 </button>
-                <button
-                  type="button"
-                  aria-label="网格视图"
-                  aria-pressed={layout === "grid"}
-                  className={`flex h-10 w-14 items-center justify-center rounded-full transition-colors ${
-                    layout === "grid"
-                      ? "bg-[var(--seg-on)] text-[var(--seg-on-text)]"
-                      : "text-[var(--seg-text)]"
-                  }`}
-                  onClick={() => setLayout("grid")}
+                <div
+                  role="group"
+                  aria-label="视图切换"
+                  className="flex shrink-0 rounded-full bg-[var(--seg-bg)] p-0"
                 >
-                  <Icon d={PATHS.grid} size={20} />
-                </button>
+                  <button
+                    type="button"
+                    aria-label="列表视图"
+                    aria-pressed={layout === "list"}
+                    className={`flex h-10 w-14 items-center justify-center rounded-full transition-colors ${
+                      layout === "list"
+                        ? "bg-[var(--seg-on)] text-[var(--seg-on-text)]"
+                        : "text-[var(--seg-text)]"
+                    }`}
+                    onClick={() => setLayout("list")}
+                  >
+                    <Icon d={PATHS.list} size={20} />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="网格视图"
+                    aria-pressed={layout === "grid"}
+                    className={`flex h-10 w-14 items-center justify-center rounded-full transition-colors ${
+                      layout === "grid"
+                        ? "bg-[var(--seg-on)] text-[var(--seg-on-text)]"
+                        : "text-[var(--seg-text)]"
+                    }`}
+                    onClick={() => setLayout("grid")}
+                  >
+                    <Icon d={PATHS.grid} size={20} />
+                  </button>
+                </div>
               </div>
             </div>
           )}
@@ -4790,47 +4830,7 @@ export function App() {
         </div>
       )}
 
-      {/* 列表左侧常驻传输图标（与 box 版一致）：点它开关队列面板；
-          进行中显示数量徽标，失败保留红徽标。收起面板即后台传输，
-          上传继续、列表照常浏览。多选时抬到批量栏上方不遮挡。 */}
-      <button
-        type="button"
-        aria-label={
-          queueCounts.active > 0
-            ? `传输队列，进行中 ${queueCounts.active} 个，点按${queuePanelOpen ? "收起" : "查看"}`
-            : queueCounts.failed > 0
-              ? `传输队列，失败 ${queueCounts.failed} 个，点按查看原因`
-              : "打开传输队列"
-        }
-        aria-expanded={queuePanelOpen}
-        title="传输队列"
-        className={`fixed left-4 z-40 flex h-12 w-12 items-center justify-center rounded-full border shadow-lg transition-colors ${
-          selection.size > 0
-            ? "bottom-[160px] sm:bottom-[96px]"
-            : "bottom-[96px] sm:bottom-safe-offset-6"
-        } ${
-          queueCounts.active > 0
-            ? "border-transparent bg-[var(--accent)] text-[var(--on-accent)]"
-            : "border-[var(--border)] bg-[var(--surface)] text-[var(--accent)]"
-        }`}
-        onClick={() => setQueuePanelOpen((v) => !v)}
-      >
-        <Icon d={PATHS.transfer} size={24} />
-        {(queueCounts.active > 0 || queueCounts.failed > 0) && (
-          <span
-            aria-hidden="true"
-            className={`absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[11px] font-semibold text-white ${
-              queueCounts.active > 0
-                ? "bg-[var(--amber)] motion-safe:animate-pulse"
-                : "bg-[var(--danger)]"
-            }`}
-          >
-            {queueCounts.active > 0 ? queueCounts.active : queueCounts.failed}
-          </span>
-        )}
-      </button>
-
-      {/* 上传队列面板：贴左侧传输图标上方打开；头部「后台传输」收起
+      {/* 上传队列面板：底部打开（传输按钮在排序行切换胶囊前面）；头部「后台传输」收起
           面板上传继续，全部传完几秒后自动消失（见自动收起 effect）。 */}
       {queuePanelOpen && (
         <section
@@ -4861,7 +4861,7 @@ export function App() {
                 className="shrink-0 rounded-full bg-[var(--accent-soft)] px-3 py-1.5 text-[13px] font-medium text-[var(--accent)]"
                 onClick={() => {
                   setQueuePanelOpen(false);
-                  showToast("已转到后台传输，点左侧传输图标查看进度");
+                  showToast("已转到后台传输，点传输按钮查看进度");
                 }}
               >
                 后台传输
