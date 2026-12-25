@@ -5093,7 +5093,7 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>'
 const when = t => t ? new Date(t * 1000).toLocaleString() : '-';
 
 const VIEW_LABELS = {list:'我的文件',recent:'最近使用',starred:'已加星标',
-  trash:'回收站',storage:'存储空间',transfers:'传输',search:'搜索结果',type:'我的文件'};
+  trash:'回收站',storage:'存储空间',transfers:'我的文件',search:'搜索结果',type:'我的文件'};  // 传输只在第三行排序前，第二行「我的文件」不含传输、进传输页也不变传输
 document.getElementById('viewmenu').addEventListener('click', e => {
   if (e.target.dataset.view) { view = e.target.dataset.view;
     typeFilter = 'all'; renderFilters(); refresh(); }
