@@ -83,6 +83,26 @@
 // 关弹窗开队列面板；去重键带目标文件夹（不同子目录同名同大小不再误跳），
 // 传完释放去重键可再次上传。新建弹窗去掉全部说明备注，只留四项按钮，
 // 取消/失败只给简短 toast。
+// 第十六批：主人给 Windows 资源管理器详情视图截图，列表版改成同款表格：
+// 表头一行「名称/修改日期/类型/大小/文件数量」（文件数量为新增列，
+// 文件夹显示含子文件夹的文件总数、文件显示 —），文件夹与文件合并一张表
+// （文件夹在前），表头前四列可点按排序（与排序菜单同一状态）；手机窄屏
+// 日期分两行（日期/时间）、类型截断、表格贴边全宽，保证五列不横滑。
+// 图标（网格）版只显示图标/缩略图+名称，去掉大小/日期/备注等副信息
+// （星标、单独设置的协作者徽标、未传完状态保留）；三点弹出菜单增加
+// 「详情」，打开详情面板（类型/大小/文件数量/创建与修改日期/位置/备注/
+// 星标/协作者权限，文件另有 MIME 与分片数），可返回操作菜单。主人又给
+// 第二张参考图（深色表格：橙色圆角图标块、名称下小字文件数量、操作列
+// 三点方钮、选中行深蓝高亮），列表按此风格：表头加「操作」列，选中行
+// 深蓝底白字。第十七批：主人取消文件夹名称下方小字「N 个文件」（文件
+// 数量列保留），名称下只剩位置/删除日期等副信息。
+// 第十八批：图片连续预览——打开图片时按当前列表顺序把同列图片快照成
+// 一串，预览里左右滑动/上一张下一张按钮/键盘方向键切换，带第几张计数，
+// 两端停住不循环；切换走同一套取消令牌，快速滑动不串图。预览提速：
+// 不再先问恒为 null 的 getBlobUrl；单分片图一次取片即原图（与网格缩略
+// 图共用缓存，打开即显）；多分片 4 路并行拼片、预览不验哈希；看过的图
+// 进会话缓存（滑回/重开秒显），相邻 ±1/±2 张后台预加载进缓存，点按前
+// pointerdown 先起跑；原图没到时先显示已有缩略图、到了再换。
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -264,11 +284,13 @@ const PATHS = {
   chevronUp: "M7.41 15.41 12 10.83l4.59 4.58L18 14l-6-6-6 6 1.41 1.41z",
   grip: "M9 5.5A1.5 1.5 0 1 1 9 2.5a1.5 1.5 0 0 1 0 3zm6 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zM9 13.5A1.5 1.5 0 1 1 9 10.5a1.5 1.5 0 0 1 0 3zm6 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zM9 21.5A1.5 1.5 0 1 1 9 18.5a1.5 1.5 0 0 1 0 3zm6 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z",
   chevronRight: "M8.59 16.59 13.17 12 8.59 7.41 10 6l6 6-6 6-1.41-1.41z",
+  chevronLeft: "M15.41 16.59 10.83 12l4.58-4.59L14 6l-6 6 6 6 1.41-1.41z",
   sortLines: "M3 18h6v-2H3v2zM3 6v2h18V6H3zm0 7h12v-2H3v2z",
   pause: "M6 19h4V5H6v14zm8-14v14h4V5h-4z",
   play: "M8 5v14l11-7z",
   arrowUp: "M4 12l1.41 1.41L11 7.83V20h2V7.83l5.58 5.59L20 12l-8-8-8 8z",
   arrowDown: "M20 12l-1.41-1.41L13 16.17V4h-2v12.17l-5.58-5.59L4 12l8 8 8-8z",
+  info: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z",
 };
 
 type SortKey =
@@ -376,6 +398,60 @@ function typeFilterOf(file: FileItem): Exclude<TypeFilter, "all" | "folder"> {
   if (DOC_EXTS.has(file.ext) || file.mime.startsWith("text/") || file.mime === "application/pdf")
     return "doc";
   return "other";
+}
+
+// 列表「类型」列按资源管理器口径显示（如 APK 文件、ZIP 压缩文件、
+// Excel 工作表、应用程序）；没登记的扩展名显示「EXT 文件」，无扩展名显示「文件」。
+const EXPLORER_TYPE_LABELS: Record<string, string> = {
+  exe: "应用程序",
+  msi: "Windows 安装包",
+  apk: "APK 文件",
+  ipa: "IPA 文件",
+  zip: "ZIP 压缩文件",
+  rar: "RAR 压缩文件",
+  "7z": "7Z 压缩文件",
+  tar: "TAR 压缩文件",
+  gz: "GZ 压缩文件",
+  tgz: "TGZ 压缩文件",
+  bz2: "BZ2 压缩文件",
+  xz: "XZ 压缩文件",
+  zst: "ZST 压缩文件",
+  xls: "Excel 工作表",
+  xlsx: "Excel 工作表",
+  csv: "CSV 文件",
+  doc: "Word 文档",
+  docx: "Word 文档",
+  ppt: "PowerPoint 演示文稿",
+  pptx: "PowerPoint 演示文稿",
+  pdf: "PDF 文件",
+  txt: "文本文档",
+  md: "Markdown 文件",
+  db: "数据库文件",
+  sqlite: "数据库文件",
+  iso: "光盘映像文件",
+  dmg: "磁盘映像文件",
+  skill: "技能文件",
+};
+function explorerTypeLabel(file: FileItem): string {
+  if (file.status === "uploading") return "未传完";
+  const special = EXPLORER_TYPE_LABELS[file.ext];
+  if (special) return special;
+  if (!file.ext) return "文件";
+  const upper = file.ext.toUpperCase();
+  if (IMAGE_EXTS.has(file.ext) || file.mime.startsWith("image/")) return `${upper} 图片`;
+  if (AUDIO_EXTS.has(file.ext) || file.mime.startsWith("audio/")) return `${upper} 音频`;
+  if (VIDEO_EXTS.has(file.ext) || file.mime.startsWith("video/")) return `${upper} 视频`;
+  return `${upper} 文件`;
+}
+
+// 修改日期列：宽屏一行「2026-12-25 08:48」，窄屏日期/时间分两行不挤名称列
+function formatDateParts(iso: string): { date: string; time: string } {
+  const d = new Date(iso);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return {
+    date: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`,
+    time: `${pad(d.getHours())}:${pad(d.getMinutes())}`,
+  };
 }
 
 // 搜索命中高亮（文件名与备注都匹配，命中片段标黄；只标第一处）
@@ -779,6 +855,7 @@ type Modal =
   | { type: "folderAccess" }
   | { type: "item"; file?: FileItem; folder?: FolderItem; anchor?: MenuAnchor | null }
   | { type: "itemAccess"; file?: FileItem; folder?: FolderItem; anchor?: MenuAnchor | null }
+  | { type: "itemDetail"; file?: FileItem; folder?: FolderItem; anchor?: MenuAnchor | null }
   | {
       type: "confirm";
       title: string;
@@ -804,6 +881,8 @@ interface BatchRenameItem {
 interface Preview {
   file: FileItem;
   kind: "text" | "image" | "pdf" | "other";
+  // 图片连续预览：打开时同列图片的顺序快照（含当前张），非图片为空。
+  gallery: FileItem[];
   loading: boolean;
   error: string;
   text: string;
@@ -812,6 +891,8 @@ interface Preview {
   totalChars: number;
   url: string;
   objectUrl: boolean;
+  // 原图加载中先顶上的已有缩略图（网格里下载过的），原图到了换 url
+  thumbUrl: string;
   // 加载进度（文本按字符、图片/PDF 按字节）；total=0 表示还没拿到总量
   progressDone: number;
   progressTotal: number;
@@ -829,33 +910,60 @@ interface Preview {
 // 网格缩略图：小图片（≤3 MB、单分片内）取真图，对象 URL 按文件缓存复用；
 // 大图/失败回落图标占位，不为缩略图把大文件整份拉下来。
 const thumbCache = new Map<number, Promise<string | null>>();
+// 取第 0 片拼成对象 URL 并缓存：网格缩略图与单分片图片预览共用
+// （单分片时第 0 片就是整张原图，预览直接拿它秒显，不再重复下载）。
+function loadThumbUrl(file: FileItem): Promise<string | null> {
+  let pending = thumbCache.get(file.id);
+  if (!pending) {
+    pending = (async () => {
+      try {
+        const res = await api.downloadChunk({ fileId: file.id, idx: 0 });
+        const bytes = base64ToBytes(res.dataBase64);
+        return URL.createObjectURL(
+          new Blob([bytes as BlobPart], { type: file.mime || "image/jpeg" }),
+        );
+      } catch {
+        thumbCache.delete(file.id);
+        return null;
+      }
+    })();
+    thumbCache.set(file.id, pending);
+  }
+  return pending;
+}
+// 预览原图会话缓存：看过/预加载过的多分片图片对象 URL 留着，
+// 滑回、重开秒显不再重复下载。按总字节封顶，超了淘汰最旧的。
+interface PreviewImageEntry {
+  updatedAt: string;
+  size: number;
+  url: string | null;
+  promise: Promise<string>;
+}
+const previewImageCache = new Map<number, PreviewImageEntry>();
+const PREVIEW_CACHE_MAX_BYTES = 192 * 1024 * 1024;
+function evictPreviewImageCache(keepId: number) {
+  let total = 0;
+  for (const e of previewImageCache.values()) total += e.size;
+  for (const [id, e] of previewImageCache) {
+    if (total <= PREVIEW_CACHE_MAX_BYTES) break;
+    if (id === keepId || e.url === null) continue;
+    if (e.url) URL.revokeObjectURL(e.url);
+    previewImageCache.delete(id);
+    total -= e.size;
+  }
+}
 function ImageThumb({ file }: { file: FileItem }) {
   const [url, setUrl] = useState<string | null>(null);
   useEffect(() => {
     if (file.size > 3 * 1024 * 1024 || file.status !== "ready") return;
     let alive = true;
-    let pending = thumbCache.get(file.id);
-    if (!pending) {
-      pending = (async () => {
-        try {
-          const res = await api.downloadChunk({ fileId: file.id, idx: 0 });
-          const bytes = base64ToBytes(res.dataBase64);
-          return URL.createObjectURL(
-            new Blob([bytes as BlobPart], { type: file.mime || "image/jpeg" }),
-          );
-        } catch {
-          return null;
-        }
-      })();
-      thumbCache.set(file.id, pending);
-    }
-    void pending.then((u) => {
+    void loadThumbUrl(file).then((u) => {
       if (alive) setUrl(u);
     });
     return () => {
       alive = false;
     };
-  }, [file.id, file.size, file.status, file.mime]);
+  }, [file]);
   if (!url) {
     return (
       <span className="flex h-full w-full animate-pulse items-center justify-center text-[var(--dim)]">
@@ -963,6 +1071,7 @@ export function App() {
         modal &&
         (modal.type === "item" ||
           modal.type === "itemAccess" ||
+          modal.type === "itemDetail" ||
           modal.type === "new" ||
           modal.type === "move" ||
           modal.type === "copy" ||
@@ -1856,7 +1965,7 @@ export function App() {
     },
   });
   // 圆形勾选圈（多选模式下代替三点菜单位置，点按切换勾选）
-  const renderCheckCircle = (key: string, name: string, compact = false) => {
+  const renderCheckCircle = (key: string, name: string, compact = false, row = false) => {
     const checked = selection.has(key);
     return (
       <button
@@ -1866,7 +1975,7 @@ export function App() {
         aria-pressed={checked}
         className={`flex shrink-0 items-center justify-center rounded-full ${
           // 网格卡片（compact）勾选圈与三点同位：钉在卡片右上角
-          compact ? "absolute right-1 top-1 z-10 h-9 w-9" : "h-11 w-11"
+          compact ? "absolute right-1 top-1 z-10 h-9 w-9" : row ? "h-10 w-9" : "h-11 w-11"
         } ${checked ? "check-pop" : ""}`}
         onClick={() => toggleSelect(key)}
       >
@@ -1875,7 +1984,7 @@ export function App() {
             compact ? "h-6 w-6 sm:h-7 sm:w-7" : "h-7 w-7"
           } ${
             checked
-              ? "border-transparent bg-[var(--text)] text-[var(--bg)]"
+              ? "border-transparent bg-white text-[#17456e] shadow"
               : "border-[var(--dim)] text-transparent"
           }`}
         >
@@ -1893,24 +2002,49 @@ export function App() {
       opts?: {
         control?: DownloadControl;
         onProgress?: (doneInFile: number, fileSize: number) => void;
+        // 预览传 false 跳过逐片哈希（省手机 CPU，完整性有单独检查入口）；
+        // 下载保持校验。concurrency 默认 4 路并行取片。
+        verify?: boolean;
+        concurrency?: number;
       },
     ): Promise<{ name: string; mime: string; size: number; parts: Uint8Array[] }> => {
       const meta = await api.getFileMeta({ fileId });
-      const parts: Uint8Array[] = [];
+      const parts: Uint8Array[] = new Array(meta.chunks.length);
       let done = 0;
+      let nextIdx = 0;
+      let failure: unknown = null;
       opts?.onProgress?.(0, meta.file.size);
-      for (const chunk of meta.chunks) {
-        if (opts?.control) await downloadGate(opts.control);
-        const res = await api.downloadChunk({ fileId, idx: chunk.idx });
-        const bytes = base64ToBytes(res.dataBase64);
-        const hash = await sha256Hex(bytes);
-        if (hash !== chunk.sha256 || bytes.length !== chunk.size) {
-          throw new Error(`「${meta.file.name}」分片 ${chunk.idx + 1} 校验失败，下载中止`);
+      const worker = async () => {
+        while (failure === null) {
+          const i = nextIdx;
+          nextIdx += 1;
+          const chunk = meta.chunks[i];
+          if (!chunk) return;
+          try {
+            if (opts?.control) await downloadGate(opts.control);
+            const res = await api.downloadChunk({ fileId, idx: chunk.idx });
+            const bytes = base64ToBytes(res.dataBase64);
+            if (bytes.length !== chunk.size) {
+              throw new Error(`「${meta.file.name}」分片 ${chunk.idx + 1} 大小不符，下载中止`);
+            }
+            if (opts?.verify !== false) {
+              const hash = await sha256Hex(bytes);
+              if (hash !== chunk.sha256) {
+                throw new Error(`「${meta.file.name}」分片 ${chunk.idx + 1} 校验失败，下载中止`);
+              }
+            }
+            parts[i] = bytes;
+            done += bytes.length;
+            opts?.onProgress?.(done, meta.file.size);
+          } catch (err) {
+            if (failure === null) failure = err;
+            return;
+          }
         }
-        parts.push(bytes);
-        done += bytes.length;
-        opts?.onProgress?.(done, meta.file.size);
-      }
+      };
+      const lanes = Math.max(1, Math.min(opts?.concurrency ?? 4, meta.chunks.length || 1));
+      await Promise.all(Array.from({ length: lanes }, () => worker()));
+      if (failure !== null) throw failure;
       if (opts?.control) await downloadGate(opts.control);
       if (done !== meta.file.size) throw new Error(`「${meta.file.name}」拼回大小不符，下载中止`);
       return { name: meta.file.name, mime: meta.file.mime, size: meta.file.size, parts };
@@ -2133,11 +2267,76 @@ export function App() {
     [showToast],
   );
 
+  // 多分片图片原图：走会话缓存，命中直接给 URL；未命中并行拼片后入缓存。
+  // 预加载与正式打开共用同一 promise，不重复下载。
+  const loadPreviewImageUrl = useCallback(
+    (
+      file: FileItem,
+      opts?: {
+        control?: DownloadControl;
+        onProgress?: (done: number, total: number) => void;
+      },
+    ): Promise<string> => {
+      const cached = previewImageCache.get(file.id);
+      if (cached && cached.updatedAt === file.updatedAt) {
+        // 刷新淘汰顺序
+        previewImageCache.delete(file.id);
+        previewImageCache.set(file.id, cached);
+        return cached.promise;
+      }
+      if (cached?.url) URL.revokeObjectURL(cached.url);
+      const entry: PreviewImageEntry = {
+        updatedAt: file.updatedAt,
+        size: file.size,
+        url: null,
+        // 占位，紧接着赋真值（promise 里要回填 entry.url）
+        promise: Promise.resolve(""),
+      };
+      entry.promise = (async () => {
+        const { parts, mime } = await fetchFileBytes(file.id, {
+          control: opts?.control,
+          onProgress: opts?.onProgress,
+          verify: false,
+        });
+        const url = URL.createObjectURL(new Blob(parts as BlobPart[], { type: mime }));
+        entry.url = url;
+        evictPreviewImageCache(file.id);
+        return url;
+      })();
+      previewImageCache.set(file.id, entry);
+      entry.promise.catch(() => {
+        if (previewImageCache.get(file.id) === entry) previewImageCache.delete(file.id);
+      });
+      return entry.promise;
+    },
+    [fetchFileBytes],
+  );
+
+  // 预加载一张图片进缓存（相邻图/点按前起跑）：单分片走缩略图缓存，
+  // 多分片走原图缓存；太大的不预拉，免得白占带宽。
+  const prefetchPreviewImage = useCallback(
+    (file: FileItem): Promise<void> => {
+      if (file.status !== "ready" || previewKind(file) !== "image") return Promise.resolve();
+      if (file.chunkCount <= 1) return loadThumbUrl(file).then(() => undefined);
+      if (file.size > 32 * 1024 * 1024) return Promise.resolve();
+      return loadPreviewImageUrl(file).then(
+        () => undefined,
+        () => undefined,
+      );
+    },
+    [loadPreviewImageUrl],
+  );
+
   // ---------- 预览：进度 / 取消 / 重试，文本逐页、图片/PDF 逐分片 ----------
   // 取消口径：令牌自增使在途请求结果作废（单片/单页请求无法中途撤回），
   // 分片闸门让后续分片不再发出；关预览、取消、重试、换文件都走同一套。
   const previewTokenRef = useRef(0);
   const previewControlRef = useRef<DownloadControl | null>(null);
+  // 当前列表里可预览的图片（按显示顺序），每次渲染后更新；
+  // 打开图片时快照进 preview.gallery，之后列表变化不影响正在看的这一串。
+  const previewGalleryRef = useRef<FileItem[]>([]);
+  // 图片区触摸起点，松手时判左右滑动（横向为主且够长才切，竖滑照常滚页面）
+  const previewTouchRef = useRef<{ x: number; y: number } | null>(null);
 
   const stopPreviewLoad = useCallback(() => {
     previewTokenRef.current += 1;
@@ -2175,7 +2374,7 @@ export function App() {
   }, [showToast, stopPreviewLoad]);
 
   const openPreview = useCallback(
-    async (file: FileItem) => {
+    async (file: FileItem, gallery?: FileItem[]) => {
       stopPreviewLoad();
       const token = previewTokenRef.current;
       const control: DownloadControl = { paused: false, cancelled: false, waiters: [] };
@@ -2183,9 +2382,19 @@ export function App() {
       const alive = () => previewTokenRef.current === token;
       void api.touchFile({ fileId: file.id }).catch(() => undefined);
       const kind = previewKind(file);
+      // 连续预览的一串：优先用调用方给的（如存储页最大文件），否则用当前
+      // 列表的图片顺序；当前文件不在串里（如从详情打开）就只看这一张。
+      const usable = (list: FileItem[] | undefined) =>
+        list && list.some((f) => f.id === file.id)
+          ? list.filter((f) => f.status === "ready" && previewKind(f) === "image")
+          : null;
+      const gallerySnapshot =
+        kind === "image"
+          ? (usable(gallery) ?? usable(previewGalleryRef.current) ?? [file])
+          : [];
       const base: Preview = {
-        file, kind, loading: true, error: "", text: "", encoding: "",
-        nextOffset: null, totalChars: 0, url: "", objectUrl: false,
+        file, kind, gallery: gallerySnapshot, loading: true, error: "", text: "", encoding: "",
+        nextOffset: null, totalChars: 0, url: "", objectUrl: false, thumbUrl: "",
         progressDone: 0,
         progressTotal: kind === "text" ? 0 : file.size,
         progressLabel: kind === "text" ? "正在读取文本…" : "正在加载预览…",
@@ -2207,15 +2416,57 @@ export function App() {
             progressDone: res.text.length, progressTotal: res.totalChars,
             file: { ...file, updatedAt: res.updatedAt, canWrite: res.canWrite },
           });
-        } else if (kind === "image" || kind === "pdf") {
-          const { url } = await api.getBlobUrl({ fileId: file.id });
-          if (!alive()) return;
-          if (url) {
-            setPreview({ ...base, loading: false, url, progressDone: file.size });
-          } else if (file.size <= 64 * 1024 * 1024) {
-            // 逐分片拼回并报进度；取消在分片之间生效。
+        } else if (kind === "image") {
+          if (file.size > 64 * 1024 * 1024) {
+            setPreview({ ...base, loading: false, error: "文件较大（多分片且超过 64 MB），请下载后查看。" });
+          } else if (file.chunkCount <= 1) {
+            // 单分片：第 0 片就是整张原图，与网格缩略图共用缓存，
+            // 网格里看过的打开即显，没看过的也只一次取片。
+            const url = await loadThumbUrl(file);
+            if (!alive()) return;
+            if (url) {
+              setPreview({ ...base, loading: false, url, progressDone: file.size });
+            } else {
+              throw new Error("图片加载失败，可重试。");
+            }
+          } else {
+            // 多分片：已有缩略图先显示、原图并行拼片到了再换；
+            // 看过/预加载过的走会话缓存秒显。
+            const cached = previewImageCache.get(file.id);
+            if (cached?.url && cached.updatedAt === file.updatedAt) {
+              setPreview({ ...base, loading: false, url: cached.url, progressDone: file.size });
+            } else {
+              const thumb = thumbCache.get(file.id);
+              if (thumb) {
+                void thumb.then((u) => {
+                  if (alive() && u) {
+                    setPreview((prev) =>
+                      prev && prev.file.id === file.id && prev.loading
+                        ? { ...prev, thumbUrl: u }
+                        : prev,
+                    );
+                  }
+                });
+              }
+              const url = await loadPreviewImageUrl(file, {
+                control,
+                onProgress: (done, total) => {
+                  if (!alive()) return;
+                  setPreview((prev) =>
+                    prev ? { ...prev, progressDone: done, progressTotal: total } : prev,
+                  );
+                },
+              });
+              if (!alive()) return;
+              setPreview({ ...base, loading: false, url, progressDone: file.size });
+            }
+          }
+        } else if (kind === "pdf") {
+          if (file.size <= 64 * 1024 * 1024) {
+            // 并行拼片并报进度；取消在分片之间生效，预览不验哈希。
             const { parts, mime } = await fetchFileBytes(file.id, {
               control,
+              verify: false,
               onProgress: (done, total) => {
                 if (!alive()) return;
                 setPreview((prev) =>
@@ -2237,8 +2488,51 @@ export function App() {
         setPreview({ ...base, loading: false, error: err instanceof Error ? err.message : "预览失败" });
       }
     },
-    [fetchFileBytes, stopPreviewLoad],
+    [fetchFileBytes, loadPreviewImageUrl, stopPreviewLoad],
   );
+
+  // 连续预览切张：dir=-1 上一张、+1 下一张，两端停住不循环；
+  // 加载中也能切，openPreview 的令牌会作废上一张的在途加载。
+  const stepPreview = useCallback(
+    (dir: -1 | 1) => {
+      if (!preview || preview.kind !== "image" || preview.gallery.length < 2) return;
+      const idx = preview.gallery.findIndex((f) => f.id === preview.file.id);
+      const next = idx >= 0 ? preview.gallery[idx + dir] : undefined;
+      if (next) void openPreview(next, preview.gallery);
+    },
+    [openPreview, preview],
+  );
+
+  // 键盘左右方向键切图（桌面端）
+  useEffect(() => {
+    if (!preview || preview.kind !== "image" || preview.gallery.length < 2) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "ArrowLeft") stepPreview(-1);
+      else if (e.key === "ArrowRight") stepPreview(1);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [preview, stepPreview]);
+
+  // 预加载相邻图片进缓存，滑过去秒显：下一张优先，再上一张、±2 张，
+  // 逐张串行预拉不抢当前图的带宽；切张后 effect 重跑、继续往前预拉。
+  useEffect(() => {
+    if (!preview || preview.kind !== "image" || preview.loading || preview.gallery.length < 2) return;
+    const idx = preview.gallery.findIndex((f) => f.id === preview.file.id);
+    const order = [idx + 1, idx - 1, idx + 2, idx - 2]
+      .map((i) => preview.gallery[i])
+      .filter((f): f is FileItem => f !== undefined);
+    let alive = true;
+    void (async () => {
+      for (const f of order) {
+        if (!alive) return;
+        await prefetchPreviewImage(f);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [preview, prefetchPreviewImage]);
 
   const loadMoreText = useCallback(async () => {
     if (!preview || preview.nextOffset === null || preview.loadingMore) return;
@@ -2409,6 +2703,10 @@ export function App() {
       : effectiveTypeFilter === "folder"
         ? []
         : sortedFiles.filter((f) => typeFilterOf(f) === effectiveTypeFilter);
+  // 连续预览顺序 = 当前列表显示顺序里的图片（筛选/排序/搜索都跟着走）
+  previewGalleryRef.current = visibleFiles.filter(
+    (f) => f.status === "ready" && previewKind(f) === "image",
+  );
   // 类型下拉里的计数（当前列表口径）
   const typeCounts: Record<TypeFilter, number> = {
     all: rawFolders.length + rawFiles.length,
@@ -2611,190 +2909,347 @@ export function App() {
     });
   };
 
-  // 列表行（参考云端硬盘）：左图标、中名称+修改日期副信息、右三点；
-  // 多选时右端变圆形勾选圈、整行高亮，点按整行切换勾选；桌面保留左勾选框。
-  const rowClass =
-    "flex min-h-[64px] items-center gap-[11px] rounded-[20px] px-[14px] py-2 transition-colors select-none [-webkit-touch-callout:none] [touch-action:pan-y]";
+  // 列表版（资源管理器详情视图）：表头+行共用同一套列宽——
+  // 名称 / 修改日期 / 类型 / 大小 / 文件数量 / 操作（三点，多选时勾选圈）。
+  // 文件夹的文件数量为含全部子文件夹的文件总数，文件该列显示 —；
+  // 手机窄屏日期分两行、类型截断、表格贴边全宽，五列不横滑；
+  // 备注/位置/删除日期/未传完提示收在名称下方小字，不占列。
+  const detailGridClass =
+    "grid grid-cols-[minmax(0,1fr)_62px_48px_44px_44px_36px] items-center gap-x-1 px-2 sm:grid-cols-[minmax(0,1fr)_104px_84px_64px_56px_76px] sm:gap-x-2 sm:px-3 lg:grid-cols-[minmax(0,1fr)_140px_160px_88px_80px_80px] lg:gap-x-3";
+  const rowClass = `min-h-[60px] py-2 transition-colors select-none [-webkit-touch-callout:none] [touch-action:pan-y] ${detailGridClass}`;
   const rowNameClass =
-    "min-w-0 flex-1 text-[17px] font-semibold leading-5 text-[var(--text)] sm:text-[15px]";
+    "min-w-0 flex-1 text-[15px] font-medium leading-5 text-[var(--text)] sm:text-[15px]";
   const rowSubClass =
-    "block text-sm leading-[18px] text-[var(--dim)] mt-0.5 font-mono-num sm:text-[13px]";
-  const rowIconClass = "h-[26px] w-[30px] sm:h-6 sm:w-7";
+    "mt-0.5 flex min-w-0 items-center gap-1.5 text-xs leading-4 text-[var(--dim)]";
+  const rowCellClass =
+    "min-w-0 truncate text-[11px] leading-4 text-[var(--dim)] tabular-nums sm:text-[13px] sm:leading-5";
+  const rowNumClass = `${rowCellClass} text-right`;
+  const rowNameSelClass =
+    "min-w-0 flex-1 text-[15px] font-medium leading-5 text-white";
+  const rowSubSelClass =
+    "mt-0.5 flex min-w-0 items-center gap-1.5 text-xs leading-4 text-white/70";
+  const rowCellSelClass =
+    "min-w-0 truncate text-[11px] leading-4 text-white/85 tabular-nums sm:text-[13px] sm:leading-5";
+  const rowNumSelClass = `${rowCellSelClass} text-right`;
+  const rowIconClass = "h-5 w-5 sm:h-[22px] sm:w-[22px]";
+  // 参考图式图标块：文件夹橙色圆角方块，文件灰底圆角方块
+  const folderTileClass =
+    "flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-[var(--amber)] text-white sm:h-10 sm:w-10";
+  const fileTileClass =
+    "flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-[var(--surface-alt)] text-[var(--dim)] sm:h-10 sm:w-10";
   const iconBtnClass =
     "shrink-0 flex items-center justify-center w-11 h-11 sm:w-9 sm:h-9 rounded-full text-[var(--dim)] hover:bg-[var(--surface-alt)]";
+  const rowDotsClass =
+    "shrink-0 flex items-center justify-center w-9 h-9 rounded-[10px] border border-[var(--border)] bg-[var(--surface-alt)]/60 text-[var(--dim)] hover:bg-[var(--surface-alt)] hover:text-[var(--text)]";
+  const rowDotsSelectedClass =
+    "shrink-0 flex items-center justify-center w-9 h-9 rounded-[10px] border border-white/25 bg-white/10 text-white hover:bg-white/20";
   const toolbarBtnClass =
     "flex h-10 items-center gap-1.5 rounded-lg px-3 text-[15px] bg-[var(--surface-alt)] text-[var(--text)] disabled:opacity-50 sm:h-9 sm:text-sm";
   const primaryBtnClass =
     "px-4 py-2 rounded-full bg-[var(--accent)] text-[var(--on-accent)] font-medium disabled:opacity-50";
   const dangerBtnClass =
     "px-4 py-2 rounded-full bg-[var(--danger)] text-white font-medium disabled:opacity-50";
+  // 选中行深蓝高亮（参考图），行内文字随之转白，见各行 sel 分支
   const selectedRowClass = (key: string) =>
     selection.has(key)
-      ? "bg-[var(--accent-soft)]/60"
+      ? "bg-[#17456e] text-white"
       : selecting
         ? "hover:bg-[var(--surface-alt)]"
         : "hover:bg-[var(--surface-alt)]/60";
 
+  // 修改日期单元格：窄屏日期/时间两行，宽屏一行
+  const renderDateCell = (iso: string, selected = false) => {
+    const parts = formatDateParts(iso);
+    return (
+      <span
+        className={selected ? rowCellSelClass : rowCellClass}
+        title={formatDate(iso)}
+      >
+        <span className="block lg:inline">{parts.date}</span>
+        <span className="block lg:ml-1.5 lg:inline">{parts.time}</span>
+      </span>
+    );
+  };
+
+  // 表头：前四列可点按排序（再点一次反向，与排序菜单同一状态），
+  // 文件数量列只显示不排序；操作列留空与行三点对齐。
+  const renderDetailHeader = () => {
+    const columns: { label: string; field?: SortField; align?: string }[] = [
+      { label: "名称", field: "name" },
+      { label: "修改日期", field: "date" },
+      { label: "类型", field: "type" },
+      { label: "大小", field: "size", align: "text-right" },
+      { label: "文件数量", align: "text-right" },
+    ];
+    return (
+      <div
+        className={`${detailGridClass} border-b border-[var(--border)] py-1.5 text-[11px] font-semibold text-[var(--text)] sm:py-2 sm:text-[13px]`}
+      >
+        {columns.map((col) =>
+          col.field ? (
+            <button
+              key={col.label}
+              type="button"
+              aria-label={`按${col.label}排序`}
+              aria-pressed={sortFieldOf(sortKey) === col.field}
+              title={`按${col.label}排序，再点一次反向`}
+              className={`min-h-0 min-w-0 truncate rounded px-0.5 py-1 hover:bg-[var(--surface-alt)] ${col.align ?? "text-left"}`}
+              onClick={() => {
+                const field = col.field as SortField;
+                if (sortFieldOf(sortKey) === field) {
+                  setSortKey(sortKeyOf(field, sortKey.endsWith("Asc") ? "desc" : "asc"));
+                } else {
+                  setSortKey(sortKeyOf(field, "asc"));
+                }
+              }}
+            >
+              {col.label}
+              {sortFieldOf(sortKey) === col.field && (
+                <span aria-hidden="true">{sortKey.endsWith("Asc") ? " ↑" : " ↓"}</span>
+              )}
+            </button>
+          ) : (
+            <span key={col.label} className={`min-w-0 whitespace-nowrap py-1 ${col.align ?? ""}`}>
+              {col.label}
+            </span>
+          ),
+        )}
+        <span className="min-w-0 whitespace-nowrap py-1 text-right">操作</span>
+      </div>
+    );
+  };
+
   const renderFolderRow = (folder: FolderItem) => {
     const key = `d:${folder.id}`;
+    const sel = selection.has(key);
+    // 名称下小字只显位置/删除日期（文件数量在「文件数量」列）
+    const subText = [
+      folder.path ? `位于 ${folder.path}` : "",
+      folder.trashedAt ? `删除于 ${formatDate(folder.trashedAt)}` : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
     return (
       <div key={key} className={`${rowClass} ${selectedRowClass(key)}`} {...longPressProps(key)}>
-        {!selecting && (
-          <input
-            type="checkbox"
-            data-no-longpress
-            aria-label={`选择文件夹 ${folder.name}`}
-            className="hidden h-5 w-5 shrink-0 accent-[#0b57d0] sm:block"
-            checked={selection.has(key)}
-            onChange={() => toggleSelect(key)}
-          />
-        )}
-        <span className="shrink-0 text-[var(--amber)]">
-          <Icon d={PATHS.folder} size={30} className={rowIconClass} />
-        </span>
-        <button
-          type="button"
-          className="min-h-11 flex-1 min-w-0 text-left"
-          aria-label={selecting ? `切换选择文件夹 ${folder.name}` : `打开文件夹 ${folder.name}`}
-          onClick={() =>
-            selecting ? toggleSelect(key) : view !== "trash" && enterFolder(folder.id)
-          }
-        >
-          <span className="flex items-center gap-[6px]">
-            <NameText
-              name={folder.name}
-              isFolder
-              query={searching ? searchQuery : undefined}
-              className={rowNameClass}
+        <div className="flex min-w-0 items-center gap-1.5 sm:gap-2.5">
+          {!selecting && (
+            <input
+              type="checkbox"
+              data-no-longpress
+              aria-label={`选择文件夹 ${folder.name}`}
+              className="hidden h-5 w-5 shrink-0 accent-[#0b57d0] sm:block"
+              checked={selection.has(key)}
+              onChange={() => toggleSelect(key)}
             />
-            {folder.starred && (
-              <span className="shrink-0 text-[var(--amber)]" aria-label="已加星标">
-                <Icon d={PATHS.star} size={16} />
+          )}
+          <span className={folderTileClass}>
+            <Icon d={PATHS.folder} size={22} className={rowIconClass} />
+          </span>
+          <button
+            type="button"
+            className="min-h-11 min-w-0 flex-1 text-left"
+            aria-label={selecting ? `切换选择文件夹 ${folder.name}` : `打开文件夹 ${folder.name}`}
+            onClick={() =>
+              selecting ? toggleSelect(key) : view !== "trash" && enterFolder(folder.id)
+            }
+          >
+            <span className="flex items-center gap-[6px]">
+              <NameText
+                name={folder.name}
+                isFolder
+                query={searching ? searchQuery : undefined}
+                className={sel ? rowNameSelClass : rowNameClass}
+              />
+              {folder.starred && (
+                <span className="shrink-0 text-[var(--amber)]" aria-label="已加星标">
+                  <Icon d={PATHS.star} size={16} />
+                </span>
+              )}
+            </span>
+            {(subText || folder.collaboratorAccess !== "inherit") && (
+              <span className={sel ? rowSubSelClass : rowSubClass}>
+                <AccessBadge item={folder} />
+                {subText && (
+                  <span className="min-w-0 truncate font-mono-num" title={subText}>
+                    {subText}
+                  </span>
+                )}
               </span>
             )}
-            <AccessBadge item={folder} />
-          </span>
-          <span className={rowSubClass}>
-            {folder.fileCount} 个文件 · {formatSize(folder.totalSize)}
-            {folder.path ? ` · 位于 ${folder.path}` : ""}
-            {folder.trashedAt
-              ? ` · 删除于 ${formatDate(folder.trashedAt)}`
-              : ` · 修改日期 ${formatDate(folder.updatedAt)}`}
-          </span>
-        </button>
-        {selecting ? (
-          renderCheckCircle(key, folder.name)
-        ) : (
-          view !== "trash" && (
-            <button
-              type="button"
-              data-no-longpress
-              className={iconBtnClass}
-              aria-label={`${folder.name} 的更多操作`}
-              onClick={(e) => openItemMenu(e, { folder })}
-            >
-              <Icon d={PATHS.dots} />
-            </button>
-          )
-        )}
+          </button>
+        </div>
+        {renderDateCell(folder.updatedAt, sel)}
+        <span className={sel ? rowCellSelClass : rowCellClass} title="文件夹">
+          文件夹
+        </span>
+        <span
+          className={sel ? rowNumSelClass : rowNumClass}
+          title={`${folder.totalSize.toLocaleString()} 字节`}
+        >
+          {formatSize(folder.totalSize)}
+        </span>
+        <span
+          className={sel ? rowNumSelClass : rowNumClass}
+          title={`含子文件夹共 ${folder.fileCount} 个文件`}
+          aria-label={`${folder.fileCount} 个文件`}
+        >
+          {folder.fileCount}
+        </span>
+        <span className="flex items-center justify-end">
+          {selecting ? (
+            renderCheckCircle(key, folder.name, false, true)
+          ) : (
+            view !== "trash" && (
+              <button
+                type="button"
+                data-no-longpress
+                className={sel ? rowDotsSelectedClass : rowDotsClass}
+                aria-label={`${folder.name} 的更多操作`}
+                onClick={(e) => openItemMenu(e, { folder })}
+              >
+                <Icon d={PATHS.dots} />
+              </button>
+            )
+          )}
+        </span>
       </div>
     );
   };
 
   const renderFileRow = (file: FileItem) => {
     const key = `f:${file.id}`;
+    const sel = selection.has(key);
+    const subText = [
+      file.path ? `位于 ${file.path}` : "",
+      file.trashedAt ? `删除于 ${formatDate(file.trashedAt)}` : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
     return (
       <div key={key} className={`${rowClass} ${selectedRowClass(key)}`} {...longPressProps(key)}>
-        {!selecting && (
-          <input
-            type="checkbox"
-            data-no-longpress
-            aria-label={`选择文件 ${file.name}`}
-            className="hidden h-5 w-5 shrink-0 accent-[#0b57d0] sm:block"
-            checked={selection.has(key)}
-            onChange={() => toggleSelect(key)}
-          />
-        )}
-        <span className="shrink-0 text-[var(--dim)]">
-          <Icon d={fileIconPath(file)} size={30} className={rowIconClass} />
-        </span>
-        <button
-          type="button"
-          className="min-h-11 flex-1 min-w-0 text-left"
-          aria-label={selecting ? `切换选择文件 ${file.name}` : `预览文件 ${file.name}`}
-          onClick={() =>
-            selecting
-              ? toggleSelect(key)
-              : file.status === "ready" && void openPreview(file)
-          }
-        >
-          <span className="flex items-center gap-[6px]">
-            <NameText
-              name={file.name}
-              query={searching ? searchQuery : undefined}
-              className={rowNameClass}
+        <div className="flex min-w-0 items-center gap-1.5 sm:gap-2.5">
+          {!selecting && (
+            <input
+              type="checkbox"
+              data-no-longpress
+              aria-label={`选择文件 ${file.name}`}
+              className="hidden h-5 w-5 shrink-0 accent-[#0b57d0] sm:block"
+              checked={selection.has(key)}
+              onChange={() => toggleSelect(key)}
             />
-            {file.starred && (
-              <span className="shrink-0 text-[var(--amber)]" aria-label="已加星标">
-                <Icon d={PATHS.star} size={16} />
+          )}
+          <span className={fileTileClass}>
+            <Icon d={fileIconPath(file)} size={22} className={rowIconClass} />
+          </span>
+          <button
+            type="button"
+            className="min-h-11 min-w-0 flex-1 text-left"
+            aria-label={selecting ? `切换选择文件 ${file.name}` : `预览文件 ${file.name}`}
+            onPointerDown={() => {
+              if (!selecting) void prefetchPreviewImage(file);
+            }}
+            onClick={() =>
+              selecting
+                ? toggleSelect(key)
+                : file.status === "ready" && void openPreview(file)
+            }
+          >
+            <span className="flex items-center gap-[6px]">
+              <NameText
+                name={file.name}
+                query={searching ? searchQuery : undefined}
+                className={sel ? rowNameSelClass : rowNameClass}
+              />
+              {file.starred && (
+                <span className="shrink-0 text-[var(--amber)]" aria-label="已加星标">
+                  <Icon d={PATHS.star} size={16} />
+                </span>
+              )}
+            </span>
+            {(file.note || subText || file.collaboratorAccess !== "inherit") && (
+              <span className={sel ? rowSubSelClass : rowSubClass}>
+                <AccessBadge item={file} />
+                {file.note && (
+                  <span className="min-w-0 truncate" title={file.note}>
+                    备注：
+                    <HighlightText
+                      text={file.note}
+                      query={searching ? searchQuery : undefined}
+                    />
+                  </span>
+                )}
+                {subText && (
+                  <span className="min-w-0 truncate font-mono-num" title={subText}>
+                    {subText}
+                  </span>
+                )}
               </span>
             )}
-            <AccessBadge item={file} />
-          </span>
-          <span className={rowSubClass}>
-            {fileKindLabel(file)} · {formatSize(file.size)} · 修改日期 {formatDate(file.updatedAt)}
-            {file.path !== undefined && file.path !== "" ? ` · 位于 ${file.path}` : ""}
-            {file.trashedAt ? ` · 删除于 ${formatDate(file.trashedAt)}` : ""}
-          </span>
-          {file.note && (
-            <span
-              className="mt-0.5 block truncate text-[13px] leading-[18px] text-[var(--dim)]"
-              title={file.note}
-            >
-              备注：<HighlightText text={file.note} query={searching ? searchQuery : undefined} />
-            </span>
-          )}
-          {file.status === "uploading" && (
-            <span className="block text-xs mt-0.5 text-[var(--amber)]">
-              未传完——重新选择同名同大小文件即可断点续传，或删除清理
-            </span>
-          )}
-        </button>
-        {selecting ? (
-          renderCheckCircle(key, file.name)
-        ) : (
-          <>
-            {view !== "trash" && file.status === "ready" && (
-              <button
-                type="button"
-                data-no-longpress
-                className={`${iconBtnClass} hidden sm:flex`}
-                aria-label={`下载 ${file.name}`}
-                onClick={() => confirmDownloadSingle(file)}
-              >
-                <Icon d={PATHS.download} />
-              </button>
+            {file.status === "uploading" && (
+              <span className="mt-0.5 block truncate text-xs leading-4 text-[var(--amber)]">
+                未传完——重新选择同名同大小文件即可断点续传，或删除清理
+              </span>
             )}
-            {view !== "trash" && (
-              <button
-                type="button"
-                data-no-longpress
-                className={iconBtnClass}
-                aria-label={`${file.name} 的更多操作`}
-                onClick={(e) => openItemMenu(e, { file })}
-              >
-                <Icon d={PATHS.dots} />
-              </button>
-            )}
-          </>
-        )}
+          </button>
+        </div>
+        {renderDateCell(file.updatedAt, sel)}
+        <span
+          className={sel ? rowCellSelClass : rowCellClass}
+          title={explorerTypeLabel(file)}
+        >
+          {explorerTypeLabel(file)}
+        </span>
+        <span
+          className={sel ? rowNumSelClass : rowNumClass}
+          title={`${file.size.toLocaleString()} 字节`}
+        >
+          {formatSize(file.size)}
+        </span>
+        <span
+          className={sel ? rowNumSelClass : rowNumClass}
+          aria-label="文件数量不适用"
+        >
+          —
+        </span>
+        <span className="flex items-center justify-end gap-0.5">
+          {selecting ? (
+            renderCheckCircle(key, file.name, false, true)
+          ) : (
+            <>
+              {view !== "trash" && file.status === "ready" && (
+                <button
+                  type="button"
+                  data-no-longpress
+                  className={`${rowDotsClass} hidden sm:flex`}
+                  aria-label={`下载 ${file.name}`}
+                  onClick={() => confirmDownloadSingle(file)}
+                >
+                  <Icon d={PATHS.download} />
+                </button>
+              )}
+              {view !== "trash" && (
+                <button
+                  type="button"
+                  data-no-longpress
+                  className={sel ? rowDotsSelectedClass : rowDotsClass}
+                  aria-label={`${file.name} 的更多操作`}
+                  onClick={(e) => openItemMenu(e, { file })}
+                >
+                  <Icon d={PATHS.dots} />
+                </button>
+              )}
+            </>
+          )}
+        </span>
       </div>
     );
   };
 
-  // 网格卡片（参考云端硬盘）：一行三列（手机/桌面同），上行小图标+名称两行
-  // 省略+三点（多选时变勾选圈），下方预览区（图片真缩略图、文件夹大图标、
-  // 其余类型大图标占位），底部一行副信息；选中整卡高亮，点按切换勾选。
+  // 网格（图标）卡片：一行三列（手机/桌面同），只显示图标/预览+名称——
+  // 上行小图标+名称两行省略+三点（多选时变勾选圈），下方预览区（图片
+  // 真缩略图、文件夹大图标、其余类型大图标），不显示大小/日期/备注等
+  // 副信息（详情看三点菜单「详情」）；星标、单独设置的协作者徽标、
+  // 未传完状态保留。选中整卡高亮，点按切换勾选。
   // 手机三列卡窄：标题小图标隐藏（预览区已示类型）、字号与预览区收紧，
   // 桌面恢复原尺寸。
   const cardNameClass =
@@ -2862,13 +3317,12 @@ export function App() {
         >
           <Icon d={PATHS.folder} size={64} className="h-11 w-11 sm:h-16 sm:w-16" />
         </div>
-        <span className="mt-1.5 flex min-h-5 flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] leading-4 text-[var(--dim)] font-mono-num sm:mt-2 sm:flex-nowrap sm:text-xs">
-          <span className="min-w-0 truncate">
-            {folder.fileCount} 个文件 · {formatSize(folder.totalSize)}
-            {folder.path ? ` · 位于 ${folder.path}` : ""}
+        {folder.collaboratorAccess !== "inherit" && (
+          <span className="mt-1.5 flex min-h-5 items-center sm:mt-2">
+            <AccessBadge item={folder} />
           </span>
-          <AccessBadge item={folder} />
-        </span>
+        )}
+        <div aria-hidden="true" className="hidden h-5 shrink-0 sm:block" />
         {!selecting && (
           <input
             type="checkbox"
@@ -2905,6 +3359,9 @@ export function App() {
             className="min-w-0 flex-1 text-left"
             aria-label={selecting ? `切换选择文件 ${file.name}` : `预览文件 ${file.name}`}
             title={file.name}
+            onPointerDown={() => {
+              if (!selecting) void prefetchPreviewImage(file);
+            }}
             onClick={() =>
               selecting
                 ? toggleSelect(key)
@@ -2939,6 +3396,9 @@ export function App() {
         <div
           aria-hidden="true"
           className={`${cardPreviewClass} bg-[var(--surface-alt)] text-[var(--dim)]`}
+          onPointerDown={() => {
+            if (!selecting) void prefetchPreviewImage(file);
+          }}
           onClick={() =>
             selecting
               ? toggleSelect(key)
@@ -2948,27 +3408,18 @@ export function App() {
           {isImage && file.size <= 3 * 1024 * 1024 ? (
             <ImageThumb file={file} />
           ) : (
-            <span className="flex flex-col items-center gap-0.5 sm:gap-1">
-              <Icon d={fileIconPath(file)} size={44} className="h-9 w-9 sm:h-11 sm:w-11" />
-              <span className="text-[11px] font-medium sm:text-xs">{fileKindLabel(file)}</span>
-            </span>
+            <Icon d={fileIconPath(file)} size={44} className="h-9 w-9 sm:h-11 sm:w-11" />
           )}
         </div>
-        <span className="mt-1.5 block truncate text-[11px] leading-4 text-[var(--dim)] font-mono-num sm:mt-2 sm:text-xs">
-          {formatSize(file.size)} · {formatDate(file.updatedAt)}
-          {file.path ? ` · 位于 ${file.path}` : ""}
-        </span>
-        {file.note && (
-          <span className="mt-0.5 block truncate text-[11px] leading-4 text-[var(--dim)] sm:text-xs" title={file.note}>
-            备注：<HighlightText text={file.note} query={searching ? searchQuery : undefined} />
+        {file.status === "uploading" && (
+          <span className="mt-1.5 block text-[11px] leading-4 text-[var(--amber)] sm:mt-2 sm:text-xs">未传完，可断点续传</span>
+        )}
+        {file.collaboratorAccess !== "inherit" && (
+          <span className="mt-1.5 flex min-h-5 items-center sm:mt-2">
+            <AccessBadge item={file} />
           </span>
         )}
-        {file.status === "uploading" && (
-          <span className="mt-0.5 block text-[11px] leading-4 text-[var(--amber)] sm:text-xs">未传完，可断点续传</span>
-        )}
-        <span className="mt-1 flex min-h-5 items-center">
-          <AccessBadge item={file} />
-        </span>
+        <div aria-hidden="true" className="hidden h-5 shrink-0 sm:block" />
         {!selecting && (
           <input
             type="checkbox"
@@ -3008,7 +3459,8 @@ export function App() {
           : listQuery.error;
 
   // 三点菜单面板：桌面锚定下拉（贴按钮、靠边夹紧、放不下向上翻），移动底部抽屉
-  const isItemMenu = modal?.type === "item" || modal?.type === "itemAccess";
+  const isItemMenu =
+    modal?.type === "item" || modal?.type === "itemAccess" || modal?.type === "itemDetail";
   const menuAnchor = isItemMenu ? modal.anchor : null;
   const menuPanelStyle: React.CSSProperties | undefined =
     isItemMenu && isDesktop && menuAnchor
@@ -3819,40 +4271,43 @@ export function App() {
               </div>
             )}
 
-            {!listLoading && !listError && visibleFolders.length > 0 && (
-              <>
-                <h2 className={`mt-2 mb-1 text-sm font-bold lg:text-[13px] ${layout === "grid" ? "px-1" : "px-[14px]"}`}>文件夹</h2>
-                {layout === "grid" ? (
-                  <div className="grid grid-cols-3 gap-2 sm:gap-2.5">
-                    {visibleFolders.map(renderFolderCard)}
-                  </div>
-                ) : (
-                  <section
-                    aria-label="文件夹列表"
-                    className=""
-                  >
+            {/* 图标版：文件夹/文件分段标题+三列卡片（只显示图标与名称）；
+                列表版：文件夹与文件合并一张详情表（表头名称/修改日期/类型/
+                大小/文件数量，文件夹在前），手机贴边全宽不横滑。 */}
+            {!listLoading &&
+              !listError &&
+              (visibleFolders.length > 0 || visibleFiles.length > 0) &&
+              (layout === "grid" ? (
+                <>
+                  {visibleFolders.length > 0 && (
+                    <>
+                      <h2 className="mt-2 mb-1 px-1 text-sm font-bold lg:text-[13px]">文件夹</h2>
+                      <div className="grid grid-cols-3 gap-2 sm:gap-2.5">
+                        {visibleFolders.map(renderFolderCard)}
+                      </div>
+                    </>
+                  )}
+                  {visibleFiles.length > 0 && (
+                    <>
+                      <h2 className="mt-3 mb-1 px-1 text-sm font-bold lg:mt-4 lg:text-[13px]">文件</h2>
+                      <div className="grid grid-cols-3 gap-2 sm:gap-2.5">
+                        {visibleFiles.map(renderFileCard)}
+                      </div>
+                    </>
+                  )}
+                </>
+              ) : (
+                <section
+                  aria-label={view === "trash" ? "回收站列表" : "文件列表"}
+                  className="-mx-2 mt-2 overflow-hidden rounded-[20px] border border-[var(--border)] bg-[var(--surface)] sm:mx-0"
+                >
+                  {renderDetailHeader()}
+                  <div className="divide-y divide-[var(--border)]/70">
                     {visibleFolders.map(renderFolderRow)}
-                  </section>
-                )}
-              </>
-            )}
-            {!listLoading && !listError && visibleFiles.length > 0 && (
-              <>
-                <h2 className={`mt-3 mb-1 text-sm font-bold lg:mt-4 lg:text-[13px] ${layout === "grid" ? "px-1" : "px-[14px]"}`}>文件</h2>
-                {layout === "grid" ? (
-                  <div className="grid grid-cols-3 gap-2 sm:gap-2.5">
-                    {visibleFiles.map(renderFileCard)}
-                  </div>
-                ) : (
-                  <section
-                    aria-label={view === "trash" ? "回收站列表" : "文件列表"}
-                    className=""
-                  >
                     {visibleFiles.map(renderFileRow)}
-                  </section>
-                )}
-              </>
-            )}
+                  </div>
+                </section>
+              ))}
           </>
         )}
 
@@ -3956,7 +4411,7 @@ export function App() {
                         type="button"
                         className="flex-1 min-w-0 text-left"
                         aria-label={`预览文件 ${f.name}`}
-                        onClick={() => void openPreview(f)}
+                        onClick={() => void openPreview(f, capacity.largestFiles)}
                       >
                         <NameText name={f.name} className="text-sm font-medium" />
                         <span className="block text-xs text-[var(--dim)] font-mono-num">
@@ -4455,6 +4910,7 @@ export function App() {
           {(modal.type === "new" ||
             modal.type === "item" ||
             modal.type === "itemAccess" ||
+            modal.type === "itemDetail" ||
             modal.type === "folderAccess" ||
             modal.type === "move" ||
             modal.type === "copy") && (
@@ -4874,6 +5330,22 @@ export function App() {
                         <Icon d={PATHS.doc} size={20} /> 预览
                       </button>
                     )}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      aria-label="详情"
+                      className={menuItemClass}
+                      onClick={() =>
+                        setModal({
+                          type: "itemDetail",
+                          file: modal.file,
+                          folder: modal.folder,
+                          anchor: modal.anchor,
+                        })
+                      }
+                    >
+                      <Icon d={PATHS.info} size={20} /> 详情
+                    </button>
                     {/* 协作者权限二级菜单入口：显示当前生效值，点进去选跟随上级/全读写/只读/关闭 */}
                     <button
                       type="button"
@@ -5029,6 +5501,121 @@ export function App() {
                   </div>
                   <button type="button" aria-label="关闭操作菜单" className="mt-2 w-full px-4 py-2.5 rounded-full text-[var(--dim)]" onClick={() => setModal(null)}>
                     取消
+                  </button>
+                </div>
+              );
+            })()}
+
+            {modal.type === "itemDetail" && (modal.file || modal.folder) && (() => {
+              const item = (modal.file ?? modal.folder) as FileItem | FolderItem;
+              const kind = modal.file ? ("file" as const) : ("folder" as const);
+              const sizeBytes = modal.file ? modal.file.size : (modal.folder?.totalSize ?? 0);
+              const sizeText =
+                sizeBytes >= 1024
+                  ? `${formatSize(sizeBytes)}（${sizeBytes.toLocaleString()} 字节）`
+                  : formatSize(sizeBytes);
+              const location = item.path
+                ? item.path
+                : modal.file
+                  ? modal.file.folderId === null
+                    ? "我的文件（根目录）"
+                    : currentFolder && currentFolder.id === modal.file.folderId
+                      ? currentFolder.name
+                      : "文件夹"
+                  : modal.folder?.parentId === null
+                    ? "我的文件（根目录）"
+                    : currentFolder && modal.folder?.parentId === currentFolder.id
+                      ? currentFolder.name
+                      : "文件夹";
+              const rows: { label: string; value: string }[] = [
+                {
+                  label: "类型",
+                  value: modal.file
+                    ? `${explorerTypeLabel(modal.file)}${modal.file.ext ? `（.${modal.file.ext}）` : ""}`
+                    : "文件夹",
+                },
+                { label: "大小", value: sizeText },
+                ...(modal.folder
+                  ? [
+                      {
+                        label: "文件数量",
+                        value: `${modal.folder.fileCount} 个（含子文件夹）`,
+                      },
+                    ]
+                  : []),
+                ...(modal.file
+                  ? [
+                      { label: "分片", value: `${modal.file.chunkCount} 片（8 MiB/片）` },
+                      { label: "MIME", value: modal.file.mime },
+                      {
+                        label: "状态",
+                        value:
+                          modal.file.status === "uploading"
+                            ? "未传完（可断点续传）"
+                            : "完整可用",
+                      },
+                    ]
+                  : []),
+                { label: "修改日期", value: formatDate(item.updatedAt) },
+                { label: "创建日期", value: formatDate(item.createdAt) },
+                ...(modal.file?.lastOpenedAt
+                  ? [{ label: "最近打开", value: formatDate(modal.file.lastOpenedAt) }]
+                  : []),
+                ...(item.trashedAt
+                  ? [{ label: "删除日期", value: formatDate(item.trashedAt) }]
+                  : []),
+                { label: "位置", value: location },
+                ...(modal.file
+                  ? [{ label: "备注", value: modal.file.note || "无" }]
+                  : []),
+                { label: "星标", value: item.starred ? "已加星标" : "未加星标" },
+                {
+                  label: "协作者权限",
+                  value: `${ACCESS_LABEL[item.effectiveAccess]}（${accessSourceLabel(kind, item.effectiveSource)}）`,
+                },
+              ];
+              return (
+                <div className="p-4">
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      aria-label="返回操作菜单"
+                      className="flex items-center justify-center w-9 h-9 rounded-full text-[var(--dim)] hover:bg-[var(--surface-alt)]"
+                      onClick={() => setModal({ type: "item", file: modal.file, folder: modal.folder, anchor: modal.anchor })}
+                    >
+                      <Icon d={PATHS.back} size={20} />
+                    </button>
+                    <span className={`shrink-0 ${modal.folder ? "text-[var(--amber)]" : "text-[var(--dim)]"}`}>
+                      <Icon
+                        d={modal.folder ? PATHS.folder : fileIconPath(modal.file as FileItem)}
+                        size={24}
+                      />
+                    </span>
+                    <h2 className="flex-1 min-w-0 pr-10 text-base font-medium">
+                      <NameText name={item.name} isFolder={kind === "folder"} />
+                    </h2>
+                  </div>
+                  <p className="px-2 mt-1 text-xs text-[var(--dim)]">详情</p>
+                  <dl className="mt-1 px-2">
+                    {rows.map((row) => (
+                      <div
+                        key={row.label}
+                        className="flex items-start justify-between gap-4 border-b border-[var(--border)]/70 py-2 text-sm last:border-b-0"
+                      >
+                        <dt className="shrink-0 text-[var(--dim)]">{row.label}</dt>
+                        <dd className="min-w-0 break-words text-right font-mono-num">
+                          {row.value}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                  <button
+                    type="button"
+                    aria-label="关闭详情"
+                    className="mt-3 w-full px-4 py-2.5 rounded-full text-[var(--dim)]"
+                    onClick={() => setModal(null)}
+                  >
+                    完成
                   </button>
                 </div>
               );
@@ -5537,6 +6124,10 @@ export function App() {
           preview.kind === "text"
             ? `${preview.progressDone} / ${preview.progressTotal} 字符`
             : `${formatSize(preview.progressDone)} / ${formatSize(preview.progressTotal)}`;
+        // 连续预览位置（图片且同列不止一张时才显示切图栏）
+        const galleryIdx = preview.gallery.findIndex((f) => f.id === preview.file.id);
+        const galleryTotal = preview.gallery.length;
+        const showGalleryNav = preview.kind === "image" && galleryTotal > 1 && galleryIdx >= 0;
         // 在线编辑禁用原因（只读/回收站/过大），禁用时明示，不让用户猜
         const editDisabledReason =
           preview.kind !== "text"
@@ -5590,6 +6181,7 @@ export function App() {
                 <p className="text-xs text-[var(--dim)] font-mono-num">
                   {formatSize(preview.file.size)}
                   {preview.kind === "text" && preview.encoding ? ` · 识别编码 ${preview.encoding} · 共 ${preview.totalChars} 字符` : ""}
+                  {showGalleryNav ? ` · 第 ${galleryIdx + 1} / ${galleryTotal} 张` : ""}
                 </p>
                 {preview.file.note && (
                   <p className="mt-0.5 truncate text-xs text-[var(--dim)]" title={preview.file.note}>
@@ -5604,12 +6196,38 @@ export function App() {
                 <Icon d={PATHS.close} />
               </button>
             </div>
-            <div className="overflow-y-auto px-4 py-4">
-              {preview.loading && progressBar(preview.progressLabel)}
+            <div
+              className="overflow-y-auto px-4 py-4"
+              onTouchStart={
+                showGalleryNav
+                  ? (e) => {
+                      const t = e.touches[0];
+                      previewTouchRef.current = t ? { x: t.clientX, y: t.clientY } : null;
+                    }
+                  : undefined
+              }
+              onTouchEnd={
+                showGalleryNav
+                  ? (e) => {
+                      const start = previewTouchRef.current;
+                      previewTouchRef.current = null;
+                      const t = e.changedTouches[0];
+                      if (!start || !t) return;
+                      const dx = t.clientX - start.x;
+                      const dy = t.clientY - start.y;
+                      // 横向滑动够长且明显横向才切图：左滑下一张、右滑上一张
+                      if (Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+                        stepPreview(dx < 0 ? 1 : -1);
+                      }
+                    }
+                  : undefined
+              }
+            >
+              {preview.loading && !(preview.kind === "image" && preview.thumbUrl) && progressBar(preview.progressLabel)}
               {!preview.loading && preview.cancelled && (
                 <div className="py-10 text-center">
                   <p className="text-[var(--dim)]">已取消加载。</p>
-                  <button type="button" aria-label="重试预览加载" className={`${primaryBtnClass} mt-4`} onClick={() => void openPreview(preview.file)}>
+                  <button type="button" aria-label="重试预览加载" className={`${primaryBtnClass} mt-4`} onClick={() => void openPreview(preview.file, preview.gallery)}>
                     重试加载
                   </button>
                 </div>
@@ -5617,7 +6235,7 @@ export function App() {
               {!preview.loading && !preview.cancelled && preview.error && (
                 <div className="py-10 text-center">
                   <p className="text-[var(--danger)]">{preview.error}</p>
-                  <button type="button" aria-label="重试预览加载" className={`${primaryBtnClass} mt-4`} onClick={() => void openPreview(preview.file)}>
+                  <button type="button" aria-label="重试预览加载" className={`${primaryBtnClass} mt-4`} onClick={() => void openPreview(preview.file, preview.gallery)}>
                     重试加载
                   </button>
                 </div>
@@ -5685,7 +6303,7 @@ export function App() {
                           type="button"
                           aria-label="放弃草稿并重新加载最新内容"
                           className="ml-2 underline font-medium"
-                          onClick={() => void openPreview(preview.file)}
+                          onClick={() => void openPreview(preview.file, preview.gallery)}
                         >
                           放弃草稿，重新加载最新内容
                         </button>
@@ -5720,8 +6338,22 @@ export function App() {
                   </div>
                 </div>
               )}
-              {!preview.loading && !preview.cancelled && !preview.error && preview.kind === "image" && preview.url && (
-                <img src={preview.url} alt={preview.file.name} className="max-w-full h-auto mx-auto rounded" />
+              {!preview.cancelled && !preview.error && preview.kind === "image" && (preview.url || preview.thumbUrl) && (
+                <div className="relative">
+                  <img
+                    src={preview.url || preview.thumbUrl}
+                    alt={preview.file.name}
+                    draggable={false}
+                    fetchPriority="high"
+                    decoding="async"
+                    className="max-w-full h-auto mx-auto rounded select-none touch-pan-y"
+                  />
+                  {preview.loading && (
+                    <span className="absolute bottom-2 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-black/55 px-3 py-1 text-xs text-white font-mono-num">
+                      正在加载原图{pct !== null ? ` ${pct}%` : "…"}
+                    </span>
+                  )}
+                </div>
               )}
               {!preview.loading && !preview.cancelled && !preview.error && preview.kind === "pdf" && preview.url && (
                 <PdfViewer
@@ -5748,6 +6380,31 @@ export function App() {
                 </div>
               )}
             </div>
+            {showGalleryNav && (
+              <div className="flex items-center justify-between gap-2 border-t border-[var(--border)] px-3 py-2">
+                <button
+                  type="button"
+                  aria-label="上一张图片"
+                  disabled={galleryIdx <= 0}
+                  className="inline-flex items-center gap-0.5 rounded-full border border-[var(--border)] px-3 py-1.5 text-sm disabled:opacity-35"
+                  onClick={() => stepPreview(-1)}
+                >
+                  <Icon d={PATHS.chevronLeft} size={18} /> 上一张
+                </button>
+                <span className="text-xs text-[var(--dim)] font-mono-num">
+                  {galleryIdx + 1} / {galleryTotal} · 左右滑动切换
+                </span>
+                <button
+                  type="button"
+                  aria-label="下一张图片"
+                  disabled={galleryIdx >= galleryTotal - 1}
+                  className="inline-flex items-center gap-0.5 rounded-full border border-[var(--border)] px-3 py-1.5 text-sm disabled:opacity-35"
+                  onClick={() => stepPreview(1)}
+                >
+                  下一张 <Icon d={PATHS.chevronRight} size={18} />
+                </button>
+              </div>
+            )}
           </div>
         </div>
         );
