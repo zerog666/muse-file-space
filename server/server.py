@@ -2146,8 +2146,9 @@ UI_HTML = r"""<!DOCTYPE html>
 --mut:#98989f;--line:#3a3a3c;--soft:#1c3557;--header:rgba(28,28,30,.82);--markbg:#7a5c00;--markink:#fff3c4;--shadow:0 6px 24px rgba(0,0,0,.45);--menu:#2e3542;--menu-ink:#f2f4f8;--menu-mut:#aeb6c4;--menu-line:#49536a;--menu-hover:#3b4457;--menu-field:#242b37;--menu-shadow:0 20px 52px rgba(0,0,0,.55),0 3px 12px rgba(0,0,0,.40);--danger:#f0988d;--danger-bg:#463036;--danger-solid:#c2504a;}
 /* 顶部整体菜单向中间靠拢：与下方内容区同宽对齐（main 1020-左右内边距=988），
    标题/账号按钮、筛选+搜索、导航在该窄栏内居中成簇、边缘与下方对齐 */
-.toprow,nav{max-width:988px;margin-left:auto;margin-right:auto}
-/* 顶部行序：①标题+日夜/设置 ②导航 ③大小/时间/搜索（导航后一行居中）④根目录/排序+类型筛选；「+ 新建」为右下角悬浮按钮 */
+.toprow,.navrow{max-width:988px;margin-left:auto;margin-right:auto}
+/* 顶部三行定版：①标题+日夜/设置居中窄栏 ②导航+搜索+大小/时间 ③根目录+排序+列表/多选+类型+已用；
+   三行同宽（988，与下方内容区对齐）居中成簇不贴边；「+ 新建」为右下角悬浮按钮 */
 .toprow{display:flex;align-items:center;justify-content:safe center;gap:8px;margin-bottom:8px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
 .toprow::-webkit-scrollbar{display:none}
 .toprow button{flex:0 0 auto;white-space:nowrap}
@@ -2186,11 +2187,14 @@ margin:0;background:var(--bg);color:var(--ink)}
 header{padding:12px 16px 10px;background:var(--header);border-bottom:1px solid var(--line);
 position:sticky;top:0;z-index:4;backdrop-filter:saturate(160%) blur(18px);-webkit-backdrop-filter:saturate(160%) blur(18px)}
 h1{font-size:19px;margin:0 0 12px;letter-spacing:.02em}
-/* 大小/时间/搜索行放在导航之后，整行居中成簇、与下方内容区同宽对齐；搜索框缩小跟在筛选之后 */
-#searchfilters{display:flex;align-items:center;gap:8px;justify-content:safe center;margin:8px auto 0;width:auto;max-width:988px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
-#searchfilters::-webkit-scrollbar{display:none}
+/* 第二行：导航+搜索+大小/时间同一行居中成簇，窄屏单行横滑 */
+.navrow{display:flex;align-items:center;justify-content:safe center;gap:8px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
+.navrow::-webkit-scrollbar{display:none}
+.navrow nav{flex:0 0 auto;margin:0}
+#searchfilters{display:flex;align-items:center;gap:6px;flex:0 0 auto;flex-wrap:nowrap}
 #searchfilters label{flex:0 0 auto;white-space:nowrap}
-#search{flex:0 1 220px;width:min(220px,28vw);min-width:130px;padding:7px 12px;border:1px solid var(--line);border-radius:999px;
+#searchfilters select{border:1px solid var(--menu-line);border-radius:10px;padding:5px 4px;background:var(--menu);color:var(--menu-ink)}
+#search{flex:0 1 180px;width:min(180px,24vw);min-width:118px;padding:7px 12px;border:1px solid var(--line);border-radius:999px;
 font-size:14px;background:var(--card);color:var(--ink);box-shadow:var(--shadow);outline:none}
 #search:focus{border-color:var(--blue2)}
 nav{display:flex;gap:6px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;align-items:center;justify-content:safe center;margin-top:0;padding-bottom:2px}
@@ -2211,17 +2215,18 @@ button:hover{border-color:var(--blue2)}
 main{max-width:1020px;margin:0 auto;padding:16px 16px 120px}
 .toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0}
 /* 根目录/排序行与下方内容区同宽并居中成簇，不贴边 */
-main>.toolbar{justify-content:safe center;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin:8px 0 10px;padding-bottom:2px}
+main>.toolbar{justify-content:safe center;gap:6px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin:8px 0 10px;padding-bottom:2px}
 main>.toolbar::-webkit-scrollbar{display:none}
 main>.toolbar>*{flex:0 0 auto}
 #cap{white-space:nowrap}
 #crumbs{white-space:nowrap}
-.toolbar select{border:1px solid var(--menu-line);border-radius:10px;padding:6px 8px;
+.toolbar select{border:1px solid var(--menu-line);border-radius:10px;padding:5px 5px;
 background:var(--menu);color:var(--menu-ink);box-shadow:0 2px 8px rgba(80,70,50,.08)}
 select option{background:var(--menu);color:var(--menu-ink)}
 #filters{display:flex;gap:6px;flex-wrap:nowrap;justify-content:center;margin:0}
 #ttabs{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin:4px 0 12px}
-#filters button,#ttabs button{border-radius:999px;padding:5px 11px;font-size:13px;white-space:nowrap}
+#filters button{border-radius:999px;padding:5px 9px;font-size:13px;white-space:nowrap}
+#ttabs button{border-radius:999px;padding:5px 11px;font-size:13px;white-space:nowrap}
 #filters button.on,#ttabs button.on{background:var(--blue);color:#fff;border-color:var(--blue);font-weight:600}
 #ttabs .cnt{display:inline-block;min-width:18px;padding:0 5px;margin-left:6px;border-radius:999px;background:var(--soft);color:var(--mut);font-size:11px;line-height:18px;text-align:center}
 #ttabs button.on .cnt{background:rgba(255,255,255,.25);color:#fff}
@@ -2242,8 +2247,8 @@ a{color:var(--blue);text-decoration:none;cursor:pointer}
 font-size:14px;box-shadow:var(--shadow);overflow-wrap:break-word;
 transition:transform .15s ease,box-shadow .15s ease}
 .card .tile{display:flex;margin:0 0 8px}
-.card .name{display:block;padding-right:36px;overflow-wrap:break-word}
-.card .mut{overflow-wrap:normal;word-break:normal;line-height:1.5}
+.card .name{display:block;padding-right:36px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card .mut{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;word-break:normal;line-height:1.5}
 .cardmenu{position:absolute;top:8px;right:8px;width:36px;height:36px;padding:0;
 border-radius:50%;font-size:18px;line-height:1;display:flex;align-items:center;justify-content:center}
 /* 批量重命名预览：旧名→新名，可上下移动排序，重名标红 */
@@ -2356,7 +2361,7 @@ box-shadow:0 6px 18px rgba(37,99,235,.35)}
 /* 移动端布局：顶部紧凑、导航与操作行单行横滑、首屏至少露出 5 行完整文件 */
 @media (max-width:640px){
 header{position:static;padding:8px 10px 6px}
-.toprow{flex-wrap:nowrap;overflow-x:auto;justify-content:flex-start;gap:5px;margin-bottom:5px}
+.toprow{flex-wrap:nowrap;overflow-x:auto;justify-content:safe center;gap:5px;margin-bottom:5px}
 .toprow h1{font-size:15px;white-space:nowrap;flex:none;letter-spacing:0}
 .toprow button{flex:0 0 auto;min-width:0;height:28px;padding:0 10px;font-size:0;white-space:nowrap}
 .toprow button::after{font-size:12px}
@@ -2364,17 +2369,18 @@ header{position:static;padding:8px 10px 6px}
 #settingsbtn::after{content:"设置"}
 #settingsmenu button{font-size:14px;height:auto;padding:10px 12px}
 #settingsmenu button::after{content:none}
-#search{flex:1 1 150px;width:auto;max-width:300px;height:34px;padding:6px 12px;font-size:13px}
-#searchfilters{flex-wrap:nowrap;justify-content:safe center;overflow-x:auto;margin:6px auto 0!important;gap:5px;scrollbar-width:none}
+#search{flex:0 1 150px;width:150px;min-width:110px;height:34px;padding:6px 12px;font-size:13px}
+.navrow{justify-content:safe center;gap:5px}
+#searchfilters{gap:5px}
 #searchfilters::-webkit-scrollbar,nav::-webkit-scrollbar,#filters::-webkit-scrollbar,#ttabs::-webkit-scrollbar{display:none}
 #searchfilters label{flex:0 0 auto;font-size:12px;white-space:nowrap}
 #searchfilters select{height:26px;padding:2px 4px;font-size:12px}
-nav{flex-wrap:nowrap;overflow-x:auto;justify-content:safe center;margin-top:6px;gap:5px;padding-bottom:2px;scrollbar-width:none}
+nav{flex-wrap:nowrap;overflow-x:visible;justify-content:center;margin-top:0;gap:5px;padding-bottom:2px;scrollbar-width:none}
 nav button{flex:0 0 auto;padding:5px 10px;font-size:13px}
 nav .acts{display:contents}
 nav button.act{flex:0 0 auto;padding:5px 10px;text-align:center}
 main{padding:8px 10px calc(104px + env(safe-area-inset-bottom))}
-main>.toolbar{gap:4px 6px;margin:2px 0 6px;flex-wrap:nowrap;overflow-x:auto;justify-content:flex-start}
+main>.toolbar{gap:4px 6px;margin:2px 0 6px;flex-wrap:nowrap;overflow-x:auto;justify-content:safe center}
 #crumbs{flex:0 0 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:16px;font-weight:600}
 main>.toolbar label.mut{flex:0 0 auto;white-space:nowrap}
 main>.toolbar select{height:30px;padding:3px 6px}
@@ -2418,7 +2424,7 @@ dialog{max-width:94vw;padding:16px}
 <button id="accountbtn" role="menuitem">账号设置</button>
 <button id="logoutbtn" role="menuitem">退出登录</button>
 </span></span></div>
-<nav id="nav">
+<div class="navrow"><nav id="nav">
 <button data-view="list" class="on">我的文件</button>
 <button data-view="recent">最近使用</button>
 <button data-view="starred">已加星标</button>
@@ -2427,14 +2433,14 @@ dialog{max-width:94vw;padding:16px}
 <button data-view="transfers">传输</button>
 </nav>
 <div id="searchfilters">
+<input id="search" placeholder="搜索文件名/拼音/备注/标签">
 <label class="mut">大小 <select id="fsize"><option value="">不限</option>
 <option value="0-1048576">1 MB 以内</option><option value="1048576-104857600">1-100 MB</option>
 <option value="104857600-">100 MB 以上</option></select></label>
 <label class="mut">时间 <select id="ftime"><option value="">不限</option>
 <option value="1">最近 1 天</option><option value="7">最近 7 天</option>
 <option value="30">最近 30 天</option><option value="365">最近 1 年</option></select></label>
-<input id="search" placeholder="搜索文件名/拼音/备注/标签">
-</div>
+</div></div>
 </header>
 <span class="newwrap"><button id="newbtn" class="act primary" aria-haspopup="menu" aria-expanded="false"><span class="plus">+</span> 新建 ▴</button>
 <span id="newmenu" role="menu">
@@ -5286,10 +5292,10 @@ function render(folders, files) {
   }
   if (grid) {
     el.innerHTML = extra + '<div class="grid">'
-      + folders.map(f => `<div class="card" data-folder="${esc(f.path)}" data-fname="${esc(f.name)}" data-fcount="${f.file_count}"><button class="cardmenu" aria-label="文件夹菜单" onclick="folderMenu('${esc(f.path)}','${esc(f.name)}',${f.file_count})">⋮</button><input type="checkbox" class="selfolder" value="${esc(f.path)}" onchange="updateBatch()"><span class="tile folder">📁</span><span class="name">${esc(f.name)}</span>
+      + folders.map(f => `<div class="card" data-folder="${esc(f.path)}" data-fname="${esc(f.name)}" data-fcount="${f.file_count}"><button class="cardmenu" aria-label="文件夹菜单" onclick="folderMenu('${esc(f.path)}','${esc(f.name)}',${f.file_count})">⋮</button><input type="checkbox" class="selfolder" value="${esc(f.path)}" onchange="updateBatch()"><span class="tile folder">📁</span><span class="name" title="${esc(f.name)}">${esc(f.name)}</span>
           <div class="mut">${f.file_count} 个文件 · ${fmt(f.size)}</div></div>`).join('')
       + files.map(f => `<div class="card" data-file="${f.id}"><input type="checkbox" class="sel" value="${f.id}" onchange="updateBatch()">
-          <div class="name">${tile(f.name)}${f.starred ? '★ ' : ''}${hi(f.name)}</div>
+          <div class="name" title="${esc(f.name)}">${tile(f.name)}${f.starred ? '★ ' : ''}${hi(f.name)}</div>
           <div class="mut">${fmt(f.size)} · ${when(f.updated_at)}</div>${noteLine(f)}${ops(f, true)}</div>`).join('')
       + '</div>';
     return;
