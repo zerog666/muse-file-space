@@ -2,7 +2,7 @@
 """Muse 文件系统 · 独立参考实现（Python 3 标准库，零依赖）。
 
 一套私人文件系统：搜索、我的文件/最近使用/已加星标/回收站/存储空间、
-排序、列表/网格、文件夹文件数、右下角悬浮「+ 新建」按钮（菜单向上展开，上传文件/上传整个文件夹/
+排序、列表/网格、文件夹文件数、右下角纯「+」悬浮按钮（右边缘与顶部「设置」对齐、向中心收，菜单向上展开，上传文件/上传整个文件夹/
 新建文件夹/新建文本文件，谷歌云盘式合并一个按钮）、拖拽/点击/粘贴上传、分片断点续传、去重自动跳过、预览、下载、
 多文件/文件夹 ZIP 打包下载（下载进度弹窗可暂停/继续/取消）、重命名、移动/复制、星标、批量操作、完整性检查、
 外链分享（随机 token 链接，可设有效期、提取密码与下载次数限制，带二维码，可撤销，打开免登录），
@@ -2150,7 +2150,7 @@ UI_HTML = r"""<!DOCTYPE html>
 /* 顶部三行定版：三行与下方内容区同宽（988）两端对齐、左右齐边：
    ①标题靠左、日夜/设置靠右 ②导航靠左、搜索+大小/时间靠右
    ③根目录/已用靠左、类型筛选居中、排序下拉+列表/多选靠右（无「排序」文字）；
-   「+ 新建」为右下角悬浮按钮 */
+   纯「+」为右下角悬浮按钮，右边缘与「设置」对齐 */
 .toprow{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
 .toprow h1{margin-right:auto}
 .toprow::-webkit-scrollbar{display:none}
@@ -2164,12 +2164,13 @@ border:1px solid var(--menu-line);border-radius:14px;box-shadow:var(--menu-shado
 color:var(--menu-ink);padding:10px 12px;font-size:14px;box-shadow:none}
 #settingsmenu button:hover{background:var(--menu-hover)}
 #settingsmenu #logoutbtn{color:var(--danger)}
-/* 「+ 新建」右下角悬浮按钮（谷歌云盘式）：上传文件/上传整个文件夹/新建文件夹/新建文本文件合并一个按钮，
-   距右/下边缘留边距（含安全区），菜单向上展开；z-index 低于登录页，登录前不露出 */
-.newwrap{position:fixed;right:24px;bottom:calc(24px + env(safe-area-inset-bottom));z-index:15}
-#newbtn{font-size:15px;padding:12px 24px;border-radius:999px;border:0;font-weight:600;color:#fff;
+/* 纯「+」右下角圆形悬浮按钮（谷歌云盘式）：上传文件/上传整个文件夹/新建文件夹/新建文本文件合并一个按钮，
+   位置向中心收：右边缘与顶部「设置」对齐（内容区 988 右边缘=中心+494，窄屏贴 16px），
+   菜单向上展开；z-index 低于登录页，登录前不露出 */
+.newwrap{position:fixed;right:max(16px,calc(50% - 494px));bottom:calc(24px + env(safe-area-inset-bottom));z-index:15}
+#newbtn{display:flex;align-items:center;justify-content:center;width:56px;height:56px;padding:0;border-radius:50%;border:0;color:#fff;
 background:linear-gradient(135deg,var(--blue2),var(--blue));box-shadow:0 8px 24px rgba(37,99,235,.40)}
-#newbtn .plus{font-size:19px;line-height:1;font-weight:400;vertical-align:-2px;margin-right:2px}
+#newbtn .plus{font-size:32px;line-height:1;font-weight:300}
 #newmenu{position:fixed;z-index:30;min-width:228px;display:none;background:var(--menu);color:var(--menu-ink);
 border:1px solid var(--menu-line);border-radius:16px;box-shadow:var(--menu-shadow);padding:6px}
 #newmenu.open{display:block}
@@ -2410,8 +2411,8 @@ main>.toolbar select{height:30px;padding:3px 6px}
 .card{padding:12px;overflow-wrap:break-word}
 #batch{max-width:94vw;flex-wrap:wrap;justify-content:center;border-radius:18px;bottom:calc(10px + env(safe-area-inset-bottom));padding:8px 12px}
 #queue{left:10px;bottom:calc(10px + env(safe-area-inset-bottom))}
-.newwrap{right:16px;bottom:calc(16px + env(safe-area-inset-bottom))}
-#newbtn{padding:11px 20px}
+.newwrap{right:10px;bottom:calc(16px + env(safe-area-inset-bottom))}
+#newbtn{width:52px;height:52px;padding:0}
 #toast{bottom:calc(76px + env(safe-area-inset-bottom))}
 dialog{max-width:94vw;padding:16px}
 }
@@ -2449,7 +2450,7 @@ dialog{max-width:94vw;padding:16px}
 <option value="30">最近 30 天</option><option value="365">最近 1 年</option></select></label>
 </div></div>
 </header>
-<span class="newwrap"><button id="newbtn" class="act primary" aria-haspopup="menu" aria-expanded="false"><span class="plus">+</span> 新建 ▴</button>
+<span class="newwrap"><button id="newbtn" class="act primary" aria-haspopup="menu" aria-expanded="false" aria-label="新建" title="新建"><span class="plus" aria-hidden="true">+</span></button>
 <span id="newmenu" role="menu">
 <button role="menuitem" onclick="pickFiles()"><span class="nic">⬆</span>上传文件</button>
 <button role="menuitem" onclick="pickFolder()"><span class="nic">📂</span>上传整个文件夹</button>
@@ -5294,7 +5295,7 @@ function render(folders, files) {
     ? '<div class="toolbar"><button class="danger" onclick="purgeOld()">清理超过 30 天的</button>'
       + '<button class="danger" onclick="emptyTrash()">清空回收站</button></div>' : '';
   if (!folders.length && !files.length) {
-    el.innerHTML = extra + '<div class="empty"><span class="badge2">☁</span><br>这里是空的<br><span class="mut">点右下角「+ 新建」→「上传文件」，上传在后台进行</span></div>';
+    el.innerHTML = extra + '<div class="empty"><span class="badge2">☁</span><br>这里是空的<br><span class="mut">点右下角「+」→「上传文件」，上传在后台进行</span></div>';
     return;
   }
   if (grid) {
@@ -6272,7 +6273,7 @@ settingsBtn.onclick = e => {
   settingsMenu.classList.add('open'); settingsBtn.setAttribute('aria-expanded','true');
 };
 settingsMenu.addEventListener('click', closeSettings);
-// 「+ 新建」悬浮按钮开关：点按钮向上展开/收起菜单，点菜单项、点外部或 Esc 收起
+// 纯「+」悬浮按钮开关：点按钮向上展开/收起菜单，点菜单项、点外部或 Esc 收起
 const newBtn = document.getElementById('newbtn');
 const newMenu = document.getElementById('newmenu');
 function closeNew(){ newMenu.classList.remove('open'); newBtn.setAttribute('aria-expanded','false'); }
