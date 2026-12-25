@@ -2147,9 +2147,12 @@ UI_HTML = r"""<!DOCTYPE html>
 /* 顶部整体菜单向中间靠拢：与下方内容区同宽对齐（main 1020-左右内边距=988），
    标题/账号按钮、筛选+搜索、导航在该窄栏内居中成簇、边缘与下方对齐 */
 .toprow,.navrow{max-width:988px;margin-left:auto;margin-right:auto}
-/* 顶部三行定版：①标题+日夜/设置居中窄栏 ②导航+搜索+大小/时间 ③根目录+排序+列表/多选+类型+已用；
-   三行同宽（988，与下方内容区对齐）居中成簇不贴边；「+ 新建」为右下角悬浮按钮 */
-.toprow{display:flex;align-items:center;justify-content:safe center;gap:8px;margin-bottom:8px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
+/* 顶部三行定版：三行与下方内容区同宽（988）两端对齐、左右齐边：
+   ①标题靠左、日夜/设置靠右 ②导航靠左、搜索+大小/时间靠右
+   ③根目录/已用靠左、类型筛选居中、排序下拉+列表/多选靠右（无「排序」文字）；
+   「+ 新建」为右下角悬浮按钮 */
+.toprow{display:flex;align-items:center;justify-content:flex-start;gap:8px;margin-bottom:8px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
+.toprow h1{margin-right:auto}
 .toprow::-webkit-scrollbar{display:none}
 .toprow button{flex:0 0 auto;white-space:nowrap}
 /* 设置下拉：分享管理/操作日志/账号设置/退出登录合并一个按钮（fixed 定位避开顶行横滑裁剪） */
@@ -2187,8 +2190,9 @@ margin:0;background:var(--bg);color:var(--ink)}
 header{padding:12px 16px 10px;background:var(--header);border-bottom:1px solid var(--line);
 position:sticky;top:0;z-index:4;backdrop-filter:saturate(160%) blur(18px);-webkit-backdrop-filter:saturate(160%) blur(18px)}
 h1{font-size:19px;margin:0 0 12px;letter-spacing:.02em}
-/* 第二行：导航+搜索+大小/时间同一行居中成簇，窄屏单行横滑 */
-.navrow{display:flex;align-items:center;justify-content:safe center;gap:8px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
+/* 第二行：导航靠左、搜索+大小/时间靠右，两端与内容区齐边，窄屏单行横滑 */
+.navrow{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
+#searchfilters{margin-left:auto}
 .navrow::-webkit-scrollbar{display:none}
 .navrow nav{flex:0 0 auto;margin:0}
 #searchfilters{display:flex;align-items:center;gap:6px;flex:0 0 auto;flex-wrap:nowrap}
@@ -2214,10 +2218,11 @@ color:var(--ink);padding:6px 12px;cursor:pointer}
 button:hover{border-color:var(--blue2)}
 main{max-width:1020px;margin:0 auto;padding:16px 16px 120px}
 .toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0}
-/* 根目录/排序行与下方内容区同宽并居中成簇，不贴边 */
-main>.toolbar{justify-content:safe center;gap:6px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin:8px 0 10px;padding-bottom:2px}
-main>.toolbar::-webkit-scrollbar{display:none}
-main>.toolbar>*{flex:0 0 auto}
+/* 第三行：与下方内容区同宽两端齐边——左根目录/已用、中类型筛选、右排序下拉+列表/多选 */
+main>.toolbar{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:6px;margin:8px 0 10px;padding-bottom:2px}
+.toolleft{display:flex;align-items:center;gap:8px;min-width:0;justify-self:start}
+.toolright{display:flex;align-items:center;gap:6px;justify-self:end}
+main>.toolbar #filters{justify-self:center}
 #cap{white-space:nowrap}
 #crumbs{white-space:nowrap}
 .toolbar select{border:1px solid var(--menu-line);border-radius:10px;padding:5px 5px;
@@ -2361,7 +2366,7 @@ box-shadow:0 6px 18px rgba(37,99,235,.35)}
 /* 移动端布局：顶部紧凑、导航与操作行单行横滑、首屏至少露出 5 行完整文件 */
 @media (max-width:640px){
 header{position:static;padding:8px 10px 6px}
-.toprow{flex-wrap:nowrap;overflow-x:auto;justify-content:safe center;gap:5px;margin-bottom:5px}
+.toprow{flex-wrap:nowrap;overflow-x:auto;justify-content:flex-start;gap:5px;margin-bottom:5px}
 .toprow h1{font-size:15px;white-space:nowrap;flex:none;letter-spacing:0}
 .toprow button{flex:0 0 auto;min-width:0;height:28px;padding:0 10px;font-size:0;white-space:nowrap}
 .toprow button::after{font-size:12px}
@@ -2370,7 +2375,7 @@ header{position:static;padding:8px 10px 6px}
 #settingsmenu button{font-size:14px;height:auto;padding:10px 12px}
 #settingsmenu button::after{content:none}
 #search{flex:0 1 150px;width:150px;min-width:110px;height:34px;padding:6px 12px;font-size:13px}
-.navrow{justify-content:safe center;gap:5px}
+.navrow{justify-content:space-between;gap:5px}
 #searchfilters{gap:5px}
 #searchfilters::-webkit-scrollbar,nav::-webkit-scrollbar,#filters::-webkit-scrollbar,#ttabs::-webkit-scrollbar{display:none}
 #searchfilters label{flex:0 0 auto;font-size:12px;white-space:nowrap}
@@ -2380,7 +2385,9 @@ nav button{flex:0 0 auto;padding:5px 10px;font-size:13px}
 nav .acts{display:contents}
 nav button.act{flex:0 0 auto;padding:5px 10px;text-align:center}
 main{padding:8px 10px calc(104px + env(safe-area-inset-bottom))}
-main>.toolbar{gap:4px 6px;margin:2px 0 6px;flex-wrap:nowrap;overflow-x:auto;justify-content:safe center}
+main>.toolbar{gap:4px 6px;margin:2px 0 6px;overflow-x:auto;scrollbar-width:none;grid-template-columns:auto auto auto;justify-content:space-between}
+main>.toolbar::-webkit-scrollbar{display:none}
+.toolleft,.toolright{flex-wrap:nowrap}
 #crumbs{flex:0 0 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:16px;font-weight:600}
 main>.toolbar label.mut{flex:0 0 auto;white-space:nowrap}
 main>.toolbar select{height:30px;padding:3px 6px}
@@ -2452,17 +2459,16 @@ dialog{max-width:94vw;padding:16px}
 </span></span>
 <main>
 <div class="toolbar">
-<span id="crumbs"></span>
-<label class="mut">排序 <select id="sort">
+<div class="toolleft"><span id="crumbs"></span><span class="mut" id="cap"></span></div>
+<div id="filters"></div>
+<div class="toolright"><label class="mut"><select id="sort" aria-label="排序" title="排序">
 <option value="name">名称（升序）</option><option value="name_desc">名称（降序）</option>
 <option value="size_asc">大小（升序）</option><option value="size_desc">大小（降序）</option>
 <option value="date_asc">日期（升序）</option><option value="date_desc">日期（降序）</option>
 <option value="type_asc">类型（升序）</option><option value="type_desc">类型（降序）</option>
 </select></label>
 <button id="viewtoggle">网格</button>
-<button id="selecttoggle" aria-pressed="false">多选</button>
-<div id="filters"></div>
-<span class="mut" id="cap"></span>
+<button id="selecttoggle" aria-pressed="false">多选</button></div>
 </div>
 <div id="drop">把文件拖到这里，或直接粘贴；上传在后台进行，不影响浏览；同名+同扩展名+同大小的重复文件会自动跳过</div>
 <div id="content"></div>
@@ -5097,6 +5103,7 @@ async function refresh() {
   }
   render(folders, files);
   const c = await (await api('/api/capacity')).json();
+  document.getElementById('cap').style.display = '';
   document.getElementById('cap').textContent =
     `已用 ${fmt(c.used_bytes)} · ${c.file_count} 个文件`;
   updateBatch();
@@ -6016,6 +6023,7 @@ document.getElementById('pvcancel').onclick = () => {
 document.getElementById('pvretry').onclick = () => { if (pvId) preview(pvId); };
 async function preview(id) {
   pvStop(); pvId = id;
+  document.getElementById('cap').style.display = 'none';  // 打开文件后自动隐藏已用容量/文件数，刷新或切换目录恢复
   const f = menuFiles[id] || lastFiles.find(x => x.id === id) || {};
   const e = extOf(f.name || '');
   const dlg = document.getElementById('playerdlg');
