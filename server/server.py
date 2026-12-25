@@ -2148,8 +2148,8 @@ UI_HTML = r"""<!DOCTYPE html>
    标题/账号按钮、筛选+搜索、导航在该窄栏内居中成簇、边缘与下方对齐 */
 .toprow,.navrow{max-width:988px;margin-left:auto;margin-right:auto}
 /* 顶部三行定版：三行与下方内容区同宽（988）两端对齐、左右齐边：
-   ①标题靠左、日夜/设置靠右 ②导航靠左、搜索+大小/时间靠右
-   ③根目录/已用靠左、类型筛选居中、排序下拉+列表/多选靠右（无「排序」文字）；
+   ①标题+我的文件下拉（最近/星标/回收站/存储/传输）+类型下拉（全部/文档/图片/视频/音乐/压缩包/其他）靠左、日夜/设置靠右 ②搜索+大小/时间靠右
+   ③根目录/已用靠左、排序下拉+列表/多选靠右（无「排序」文字）；
    纯「+」为右下角悬浮按钮，右边缘与「设置」对齐 */
 .toprow{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
 .toprow h1{margin-right:auto}
@@ -2164,6 +2164,16 @@ border:1px solid var(--menu-line);border-radius:14px;box-shadow:var(--menu-shado
 color:var(--menu-ink);padding:10px 12px;font-size:14px;box-shadow:none}
 #settingsmenu button:hover{background:var(--menu-hover)}
 #settingsmenu #logoutbtn{color:var(--danger)}
+/* 首行合并下拉：我的文件（含最近/星标/回收站/存储/传输）、类型·全部（含文档/图片/视频/音乐/压缩包/其他） */
+.topdrop{position:relative;flex:0 0 auto}
+.topmenu{position:fixed;z-index:30;min-width:186px;display:none;background:var(--menu);color:var(--menu-ink);
+border:1px solid var(--menu-line);border-radius:14px;box-shadow:var(--menu-shadow);padding:6px}
+.topmenu.open{display:block}
+.topmenu button{display:block;width:100%;text-align:left;border:0;border-radius:9px;background:transparent;
+color:var(--menu-ink);padding:10px 12px;font-size:14px;box-shadow:none}
+.topmenu button:hover{background:var(--menu-hover)}
+.topmenu button.on{background:var(--soft);color:var(--blue);font-weight:600}
+.topmenu button.on::after{content:" ✓";float:right}
 /* 纯「+」右下角圆形悬浮按钮（谷歌云盘式）：上传文件/上传整个文件夹/新建文件夹/新建文本文件合并一个按钮，
    位置向中心收：右边缘与顶部「设置」对齐（内容区 988 右边缘=中心+494，窄屏贴 16px），
    菜单向上展开；z-index 低于登录页，登录前不露出 */
@@ -2191,7 +2201,7 @@ margin:0;background:var(--bg);color:var(--ink)}
 header{padding:12px 16px 10px;background:var(--header);border-bottom:1px solid var(--line);
 position:sticky;top:0;z-index:4;backdrop-filter:saturate(160%) blur(18px);-webkit-backdrop-filter:saturate(160%) blur(18px)}
 h1{font-size:19px;margin:0 0 12px;letter-spacing:.02em}
-/* 第二行：导航靠左、搜索+大小/时间靠右，两端与内容区齐边，窄屏单行横滑 */
+/* 第二行：搜索+大小/时间靠右，两端与内容区齐边，窄屏单行横滑 */
 .navrow{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
 #searchfilters{margin-left:auto}
 .navrow::-webkit-scrollbar{display:none}
@@ -2219,11 +2229,10 @@ color:var(--ink);padding:6px 12px;cursor:pointer}
 button:hover{border-color:var(--blue2)}
 main{max-width:1020px;margin:0 auto;padding:16px 16px 120px}
 .toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0}
-/* 第三行：与下方内容区同宽两端齐边——左根目录/已用、中类型筛选、右排序下拉+列表/多选 */
-main>.toolbar{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:6px;margin:8px 0 10px;padding-bottom:2px}
+/* 第三行：与下方内容区同宽两端齐边——左根目录/已用、右排序下拉+列表/多选（类型筛选已并入首行下拉） */
+main>.toolbar{display:grid;grid-template-columns:1fr auto;align-items:center;gap:6px;margin:8px 0 10px;padding-bottom:2px}
 .toolleft{display:flex;align-items:center;gap:8px;min-width:0;justify-self:start}
 .toolright{display:flex;align-items:center;gap:6px;justify-self:end}
-main>.toolbar #filters{justify-self:center}
 #cap{white-space:nowrap}
 #crumbs{white-space:nowrap}
 .toolbar select{border:1px solid var(--menu-line);border-radius:10px;padding:5px 5px;
@@ -2375,6 +2384,11 @@ header{position:static;padding:8px 10px 6px}
 #settingsbtn::after{content:"设置"}
 #settingsmenu button{font-size:14px;height:auto;padding:10px 12px}
 #settingsmenu button::after{content:none}
+.toprow .topdrop>button{font-size:12px}
+.toprow .topdrop>button::after{content:none}
+.topmenu button{font-size:14px;height:auto;padding:10px 12px}
+.topmenu button::after{content:none}
+.topmenu button.on::after{content:" ✓"}
 #search{flex:0 1 150px;width:150px;min-width:110px;height:34px;padding:6px 12px;font-size:13px}
 .navrow{justify-content:space-between;gap:5px}
 #searchfilters{gap:5px}
@@ -2386,7 +2400,7 @@ nav button{flex:0 0 auto;padding:5px 10px;font-size:13px}
 nav .acts{display:contents}
 nav button.act{flex:0 0 auto;padding:5px 10px;text-align:center}
 main{padding:8px 10px calc(104px + env(safe-area-inset-bottom))}
-main>.toolbar{gap:4px 6px;margin:2px 0 6px;overflow-x:auto;scrollbar-width:none;grid-template-columns:auto auto auto;justify-content:space-between}
+main>.toolbar{gap:4px 6px;margin:2px 0 6px;overflow-x:auto;scrollbar-width:none;grid-template-columns:auto auto;justify-content:space-between}
 main>.toolbar::-webkit-scrollbar{display:none}
 .toolleft,.toolright{flex-wrap:nowrap}
 #crumbs{flex:0 0 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:16px;font-weight:600}
@@ -2424,6 +2438,25 @@ dialog{max-width:94vw;padding:16px}
 </style></head><body>
 <header>
 <div class="toprow"><h1>Muse 文件系统</h1>
+<span class="topdrop"><button id="viewbtn" aria-haspopup="menu" aria-expanded="false">我的文件 ▾</button>
+<span id="viewmenu" class="topmenu" role="menu">
+<button data-view="list" role="menuitem" class="on">我的文件</button>
+<button data-view="recent" role="menuitem">最近使用</button>
+<button data-view="starred" role="menuitem">已加星标</button>
+<button data-view="trash" role="menuitem">回收站</button>
+<button data-view="storage" role="menuitem">存储空间</button>
+<button data-view="transfers" role="menuitem">传输</button>
+</span></span>
+<span class="topdrop"><button id="typebtn" aria-haspopup="menu" aria-expanded="false">类型：全部 ▾</button>
+<span id="typemenu" class="topmenu" role="menu">
+<button data-type="all" role="menuitem" class="on">全部</button>
+<button data-type="doc" role="menuitem">文档</button>
+<button data-type="image" role="menuitem">图片</button>
+<button data-type="video" role="menuitem">视频</button>
+<button data-type="music" role="menuitem">音乐</button>
+<button data-type="zip" role="menuitem">压缩包</button>
+<button data-type="other" role="menuitem">其他</button>
+</span></span>
 <button id="themebtn" title="日夜模式切换">🌙 深色</button>
 <span class="settingswrap"><button id="settingsbtn" aria-haspopup="menu" aria-expanded="false">⚙ 设置 ▾</button>
 <span id="settingsmenu" role="menu">
@@ -2432,14 +2465,7 @@ dialog{max-width:94vw;padding:16px}
 <button id="accountbtn" role="menuitem">账号设置</button>
 <button id="logoutbtn" role="menuitem">退出登录</button>
 </span></span></div>
-<div class="navrow"><nav id="nav">
-<button data-view="list" class="on">我的文件</button>
-<button data-view="recent">最近使用</button>
-<button data-view="starred">已加星标</button>
-<button data-view="trash">回收站</button>
-<button data-view="storage">存储空间</button>
-<button data-view="transfers">传输</button>
-</nav>
+<div class="navrow">
 <div id="searchfilters">
 <input id="search" placeholder="搜索文件名/拼音/备注/标签">
 <label class="mut">大小 <select id="fsize"><option value="">不限</option>
@@ -2461,7 +2487,6 @@ dialog{max-width:94vw;padding:16px}
 <main>
 <div class="toolbar">
 <div class="toolleft"><span id="crumbs"></span><span class="mut" id="cap"></span></div>
-<div id="filters"></div>
 <div class="toolright"><label class="mut"><select id="sort" aria-label="排序" title="排序">
 <option value="name">名称（升序）</option><option value="name_desc">名称（降序）</option>
 <option value="size_asc">大小（升序）</option><option value="size_desc">大小（降序）</option>
@@ -5025,7 +5050,9 @@ const fmt = n => n < 1024 ? n + '\u00a0B' : n < 1048576 ? (n/1024).toFixed(1) + 
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const when = t => t ? new Date(t * 1000).toLocaleString() : '-';
 
-document.getElementById('nav').addEventListener('click', e => {
+const VIEW_LABELS = {list:'我的文件',recent:'最近使用',starred:'已加星标',
+  trash:'回收站',storage:'存储空间',transfers:'传输',search:'搜索结果'};
+document.getElementById('viewmenu').addEventListener('click', e => {
   if (e.target.dataset.view) { view = e.target.dataset.view; refresh(); }
 });
 document.getElementById('sort').addEventListener('change', e => {
@@ -5079,8 +5106,10 @@ function pickFiles() { document.getElementById('picker').click(); }
 function pickFolder() { document.getElementById('dirpicker').click(); }
 
 async function refresh() {
-  document.querySelectorAll('#nav button').forEach(b =>
+  document.querySelectorAll('#viewmenu button').forEach(b =>
     b.classList.toggle('on', b.dataset.view === view));
+  document.getElementById('viewbtn').textContent =
+    (VIEW_LABELS[view] || '我的文件') + ' ▾';
   document.getElementById('viewtoggle').textContent = grid ? '列表' : '网格';
   crumbs();
   if (view === 'transfers') return showTransfers();
@@ -5271,11 +5300,17 @@ function tile(name) { const t = TILE[classify(name)] || TILE.other;
   const e = extOf(name).slice(0, 4).toUpperCase();
   return `<span class="tile" style="background:${t[0]}">${esc(e || t[1])}</span>`; }
 function renderFilters() {
-  document.getElementById('filters').innerHTML = TYPE_DEFS.map(([k, label]) =>
-    `<button data-type="${k}" class="${typeFilter === k ? 'on' : ''}">${label}</button>`).join('');
-  document.querySelectorAll('#filters button').forEach(b => b.onclick = () => {
-    typeFilter = b.dataset.type; renderFilters(); render(lastFolders, lastFiles); });
+  const cur = TYPE_DEFS.find(([k]) => k === typeFilter);
+  document.getElementById('typebtn').textContent =
+    '类型：' + (cur ? cur[1] : '全部') + ' ▾';
+  document.querySelectorAll('#typemenu button').forEach(b =>
+    b.classList.toggle('on', b.dataset.type === typeFilter));
 }
+document.getElementById('typemenu').addEventListener('click', e => {
+  if (!e.target.dataset.type) return;
+  typeFilter = e.target.dataset.type; renderFilters();
+  render(lastFolders, lastFiles);
+});
 function hi(name) { return hiText(name); }
 function hiText(text) {
   // 搜索结果高亮：文件名、备注、标签都标出命中词
@@ -6272,6 +6307,7 @@ const settingsMenu = document.getElementById('settingsmenu');
 function closeSettings(){ settingsMenu.classList.remove('open'); settingsBtn.setAttribute('aria-expanded','false'); }
 settingsBtn.onclick = e => {
   e.stopPropagation();
+  closeTopDrops(); closeNew();
   if (settingsMenu.classList.contains('open')) { closeSettings(); return; }
   const r = settingsBtn.getBoundingClientRect();
   settingsMenu.style.top = (r.bottom + 6) + 'px';
@@ -6279,6 +6315,24 @@ settingsBtn.onclick = e => {
   settingsMenu.classList.add('open'); settingsBtn.setAttribute('aria-expanded','true');
 };
 settingsMenu.addEventListener('click', closeSettings);
+// 首行合并下拉开关：我的文件/类型，点按钮展开/收起，点菜单项、外部或 Esc 收起，互斥
+const topDrops = [['viewbtn','viewmenu'],['typebtn','typemenu']].map(([b,m]) =>
+  [document.getElementById(b), document.getElementById(m)]);
+function closeTopDrops(){ topDrops.forEach(([b,m]) => {
+  m.classList.remove('open'); b.setAttribute('aria-expanded','false'); }); }
+topDrops.forEach(([btn, menu]) => {
+  btn.onclick = e => {
+    e.stopPropagation();
+    const was = menu.classList.contains('open');
+    closeTopDrops(); closeSettings(); closeNew();
+    if (was) return;
+    const r = btn.getBoundingClientRect();
+    menu.style.top = (r.bottom + 6) + 'px';
+    menu.style.left = Math.max(8, Math.min(r.left, innerWidth - 202)) + 'px';
+    menu.classList.add('open'); btn.setAttribute('aria-expanded','true');
+  };
+  menu.addEventListener('click', closeTopDrops);
+});
 // 纯「+」悬浮按钮开关：点按钮向上展开/收起菜单，点菜单项、点外部或 Esc 收起
 const newBtn = document.getElementById('newbtn');
 const newMenu = document.getElementById('newmenu');
@@ -6286,7 +6340,7 @@ function closeNew(){ newMenu.classList.remove('open'); newBtn.setAttribute('aria
 newBtn.onclick = e => {
   e.stopPropagation();
   if (newMenu.classList.contains('open')) { closeNew(); return; }
-  closeSettings();
+  closeSettings(); closeTopDrops();
   const r = newBtn.getBoundingClientRect();
   newMenu.style.top = 'auto'; newMenu.style.left = 'auto';
   newMenu.style.bottom = (innerHeight - r.top + 10) + 'px';  // 菜单向上展开
@@ -6297,8 +6351,9 @@ newMenu.addEventListener('click', closeNew);
 document.addEventListener('click', e => {
   if (!settingsMenu.contains(e.target)) closeSettings();
   if (!newMenu.contains(e.target)) closeNew();
+  if (!topDrops.some(([,m]) => m.contains(e.target))) closeTopDrops();
 });
-document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeSettings(); closeNew(); } });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeSettings(); closeNew(); closeTopDrops(); } });
 document.getElementById('logoutbtn').onclick = logout;
 document.getElementById('acclogout').onclick = logout;
 let isAdmin = false;
