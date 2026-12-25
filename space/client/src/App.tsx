@@ -103,6 +103,12 @@
 // 图共用缓存，打开即显）；多分片 4 路并行拼片、预览不验哈希；看过的图
 // 进会话缓存（滑回/重开秒显），相邻 ±1/±2 张后台预加载进缓存，点按前
 // pointerdown 先起跑；原图没到时先显示已有缩略图、到了再换。
+// 第十九批（主人反馈：上传不能后台、完成后队列菜单不消失）：列表左侧
+// 加常驻传输图标（与 box 版一致，带进行中/失败徽标），点它开关队列
+// 面板；面板头部加「后台传输」收起面板、上传继续、列表照常浏览操作；
+// 全部传完后面板停留几秒显示汇总再自动消失并清掉完成/跳过记录，
+// 失败记录保留在传输图标红徽标里点开看原因。上传中申请屏幕常亮防
+// 息屏中断，切回前台自动续跑队列。
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -291,6 +297,8 @@ const PATHS = {
   arrowUp: "M4 12l1.41 1.41L11 7.83V20h2V7.83l5.58 5.59L20 12l-8-8-8 8z",
   arrowDown: "M20 12l-1.41-1.41L13 16.17V4h-2v12.17l-5.58-5.59L4 12l8 8 8-8z",
   info: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z",
+  // 传输（上下双箭头，与 box 版左侧传输图标一致）
+  transfer: "M16 17.01V10h-2v7.01h-3L15 21l4-3.99h-3zM9 3L5 6.99h3V14h2V6.99h3L9 3z",
 };
 
 type SortKey =
@@ -993,7 +1001,9 @@ export function App() {
   // 取消/失败只给简短 toast。
   const openNewModal = () => setModal({ type: "new" });
   const [dragging, setDragging] = useState(false);
-  const [queueOpen, setQueueOpen] = useState(true);
+  // 队列面板开关：默认收起，入队时打开；「后台传输」/左侧传输图标收起，
+  // 全部传完自动消失。收起只是藏面板，上传引擎照常跑。
+  const [queuePanelOpen, setQueuePanelOpen] = useState(false);
   const [downloadState, setDownloadState] = useState<DownloadState | null>(null);
   const downloadControlRef = useRef<DownloadControl | null>(null);
   // 排序默认名称、文件夹在前；排序与视图状态记住（localStorage）
@@ -1162,10 +1172,15 @@ export function App() {
 
   // ---------- 上传队列引擎：2 路并发，失败排队尾退避重试 ----------
   const queueRef = useRef<QueueItem[]>([]);
-  const [, setQueueVersion] = useState(0);
+  const [queueVersion, setQueueVersion] = useState(0);
   const bumpQueue = useCallback(() => setQueueVersion((v) => v + 1), []);
   const workersRef = useRef(0);
   const seenRef = useRef<Set<string>>(new Set());
+  // 文件夹批量入队进行中计数：建目录/分组入队没结束前不判「全部传完」，
+  // 免得先入队的文件传完就误报完成、面板闪关。
+  const enqueueBatchDepthRef = useRef(0);
+  // 已自动收起过的那批记录签名：失败记录保留后用户点开查看，不再被自动关。
+  const autoDismissedRef = useRef("");
 
   const processItem = useCallback(
     async (item: QueueItem) => {
@@ -1246,7 +1261,7 @@ export function App() {
         return 0;
       }
       // 选文件后队列面板立刻出现
-      setQueueOpen(true);
+      setQueuePanelOpen(true);
       const items: QueueItem[] = files.map((file) => {
         const dedupeKey = `${targetFolderId ?? "root"}\n${file.name}\n${file.size}`;
         const dupInBatch = seenRef.current.has(dedupeKey);
@@ -1292,6 +1307,81 @@ export function App() {
     },
     [bumpQueue, invalidateAll],
   );
+
+  const isQueueActive = useCallback(
+    (q: QueueItem) =>
+      q.status === "queued" || q.status === "uploading" || q.status === "retry-wait",
+    [],
+  );
+
+  // 全部传完：面板停留几秒看汇总（有失败停久一点），然后自动消失，
+  // 完成/跳过/丢弃记录一并清掉；失败记录保留，左侧传输图标红徽标
+  // 提示，点开能看原因、手动清除。后台状态下传完同样自动清并 toast。
+  useEffect(() => {
+    const q = queueRef.current;
+    if (q.length === 0 || enqueueBatchDepthRef.current > 0) return;
+    if (q.some(isQueueActive)) return;
+    const signature = q.map((i) => i.key).join(",");
+    if (autoDismissedRef.current === signature) return;
+    const done = q.filter((i) => i.status === "done").length;
+    const skipped = q.filter((i) => i.status === "skipped").length;
+    const failed = q.filter((i) => i.status === "failed").length;
+    const timer = window.setTimeout(
+      () => {
+        const cur = queueRef.current;
+        if (cur.some(isQueueActive) || enqueueBatchDepthRef.current > 0) return;
+        const remaining = cur.filter((i) => i.status === "failed");
+        autoDismissedRef.current = remaining.map((i) => i.key).join(",");
+        queueRef.current = remaining;
+        setQueuePanelOpen(false);
+        bumpQueue();
+        if (done + skipped + failed > 0) {
+          showToast(
+            failed > 0
+              ? `传输结束：完成 ${done}，跳过 ${skipped}，失败 ${failed}（点左侧传输图标看原因）`
+              : `上传完成：完成 ${done}${skipped > 0 ? `，跳过 ${skipped}` : ""}`,
+          );
+        }
+      },
+      failed > 0 ? 6000 : 3000,
+    );
+    return () => window.clearTimeout(timer);
+  }, [queueVersion, bumpQueue, isQueueActive, showToast]);
+
+  // 上传中申请屏幕常亮，防息屏把传输掐断；传完释放。切到别的 App
+  // 回来（visibilitychange）自动续跑队列，排队/等待重试的不用手动点。
+  const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
+  useEffect(() => {
+    const active = queueRef.current.some(isQueueActive);
+    if (active && !wakeLockRef.current) {
+      const nav = navigator as Navigator & {
+        wakeLock?: {
+          request: (type: "screen") => Promise<{ release: () => Promise<void> }>;
+        };
+      };
+      nav.wakeLock
+        ?.request("screen")
+        .then((sentinel) => {
+          if (queueRef.current.some(isQueueActive)) {
+            wakeLockRef.current = sentinel;
+          } else {
+            void sentinel.release().catch(() => undefined);
+          }
+        })
+        .catch(() => undefined);
+    }
+    if (!active && wakeLockRef.current) {
+      void wakeLockRef.current.release().catch(() => undefined);
+      wakeLockRef.current = null;
+    }
+  }, [queueVersion, isQueueActive]);
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === "visible") ensureWorkers();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [ensureWorkers]);
 
   // ---------- 文件选择器 ----------
   // 点按直达 input 本身调起选择器（桌面/手机同路，文件夹走
@@ -1373,7 +1463,7 @@ export function App() {
   // showDirectoryPicker 读到的全部目录（含空文件夹），input 路径传空数组。
   // 逐项隔离失败：一个子目录建失败只丢它下面的文件，其余照常入队；
   // 选完立刻关弹窗、开队列面板，进度马上可见。
-  const enqueueFolderEntries = useCallback(
+  const enqueueFolderEntriesInner = useCallback(
     async (
       entries: { file: File; relPath: string }[],
       emptyDirs: string[],
@@ -1384,7 +1474,7 @@ export function App() {
       }
       setModal(null);
       setView("files");
-      setQueueOpen(true);
+      setQueuePanelOpen(true);
       const dirIds = new Map<string, number | null>([["", folderId]]);
       const failedDirs = new Map<string, string>();
       const ensureDir = async (dirPath: string): Promise<number | null> => {
@@ -1478,6 +1568,23 @@ export function App() {
       invalidateAll();
     },
     [enqueueFiles, folderId, invalidateAll, showToast],
+  );
+
+  // 文件夹批量入队期间挂起「全部传完自动消失」判定，入队结束再放行。
+  const enqueueFolderEntries = useCallback(
+    async (
+      entries: { file: File; relPath: string }[],
+      emptyDirs: string[],
+    ): Promise<void> => {
+      enqueueBatchDepthRef.current += 1;
+      try {
+        await enqueueFolderEntriesInner(entries, emptyDirs);
+      } finally {
+        enqueueBatchDepthRef.current -= 1;
+        bumpQueue();
+      }
+    },
+    [bumpQueue, enqueueFolderEntriesInner],
   );
 
   // input 路径（webkitdirectory）：选回的文件带 webkitRelativePath 才算真
@@ -4683,30 +4790,100 @@ export function App() {
         </div>
       )}
 
-      {/* 上传队列面板：多选坐在操作栏上方（手机 162/桌面 offset-24），未多选坐在「+」按钮上方（手机 160/桌面 offset-24） */}
-      {queue.length > 0 && (
+      {/* 列表左侧常驻传输图标（与 box 版一致）：点它开关队列面板；
+          进行中显示数量徽标，失败保留红徽标。收起面板即后台传输，
+          上传继续、列表照常浏览。多选时抬到批量栏上方不遮挡。 */}
+      <button
+        type="button"
+        aria-label={
+          queueCounts.active > 0
+            ? `传输队列，进行中 ${queueCounts.active} 个，点按${queuePanelOpen ? "收起" : "查看"}`
+            : queueCounts.failed > 0
+              ? `传输队列，失败 ${queueCounts.failed} 个，点按查看原因`
+              : "打开传输队列"
+        }
+        aria-expanded={queuePanelOpen}
+        title="传输队列"
+        className={`fixed left-4 z-40 flex h-12 w-12 items-center justify-center rounded-full border shadow-lg transition-colors ${
+          selection.size > 0
+            ? "bottom-[160px] sm:bottom-[96px]"
+            : "bottom-[96px] sm:bottom-safe-offset-6"
+        } ${
+          queueCounts.active > 0
+            ? "border-transparent bg-[var(--accent)] text-[var(--on-accent)]"
+            : "border-[var(--border)] bg-[var(--surface)] text-[var(--accent)]"
+        }`}
+        onClick={() => setQueuePanelOpen((v) => !v)}
+      >
+        <Icon d={PATHS.transfer} size={24} />
+        {(queueCounts.active > 0 || queueCounts.failed > 0) && (
+          <span
+            aria-hidden="true"
+            className={`absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[11px] font-semibold text-white ${
+              queueCounts.active > 0
+                ? "bg-[var(--amber)] motion-safe:animate-pulse"
+                : "bg-[var(--danger)]"
+            }`}
+          >
+            {queueCounts.active > 0 ? queueCounts.active : queueCounts.failed}
+          </span>
+        )}
+      </button>
+
+      {/* 上传队列面板：贴左侧传输图标上方打开；头部「后台传输」收起
+          面板上传继续，全部传完几秒后自动消失（见自动收起 effect）。 */}
+      {queuePanelOpen && (
         <section
           aria-label="上传队列"
-          className={`fixed left-3 right-3 sm:left-auto sm:right-4 sm:w-96 z-40 rounded-[var(--radius)] bg-[var(--surface)] border border-[var(--border)] shadow-xl overflow-hidden ${selection.size > 0 ? "bottom-[162px] sm:bottom-safe-offset-24" : "bottom-[160px] sm:bottom-safe-offset-24"}`}
+          className={`fixed left-3 right-3 sm:left-4 sm:right-auto sm:w-96 z-40 flex max-h-[70dvh] flex-col rounded-[var(--radius)] bg-[var(--surface)] border border-[var(--border)] shadow-xl overflow-hidden ${
+            selection.size > 0
+              ? "bottom-[224px] sm:bottom-[160px]"
+              : "bottom-[160px] sm:bottom-safe-offset-24"
+          }`}
         >
-          <button
-            type="button"
-            aria-label={queueOpen ? "收起上传队列" : "展开上传队列"}
-            className="w-full flex items-center gap-2 px-4 py-3 text-left"
-            onClick={() => setQueueOpen((v) => !v)}
-          >
-            <span className="font-medium flex-1">
-              上传队列
-              {queueCounts.active > 0 ? ` · 进行中 ${queueCounts.active}` : ""}
+          <div className="flex items-center gap-2 px-4 py-3">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--accent-soft)] text-[var(--accent)]">
+              <Icon d={PATHS.transfer} size={18} />
             </span>
-            <span className="text-xs text-[var(--dim)] font-mono-num">
-              完成 {queueCounts.done} · 跳过 {queueCounts.skipped} · 失败 {queueCounts.failed}
+            <span className="min-w-0 flex-1">
+              <span className="block font-medium leading-5">
+                上传队列
+                {queueCounts.active > 0 ? ` · 进行中 ${queueCounts.active}` : ""}
+              </span>
+              <span className="block text-xs text-[var(--dim)] font-mono-num">
+                完成 {queueCounts.done} · 跳过 {queueCounts.skipped} · 失败 {queueCounts.failed}
+              </span>
             </span>
-            <span aria-hidden="true">{queueOpen ? "▾" : "▴"}</span>
-          </button>
-          {queueOpen && (
+            {queueCounts.active > 0 ? (
+              <button
+                type="button"
+                aria-label="后台传输，收起队列面板继续上传"
+                className="shrink-0 rounded-full bg-[var(--accent-soft)] px-3 py-1.5 text-[13px] font-medium text-[var(--accent)]"
+                onClick={() => {
+                  setQueuePanelOpen(false);
+                  showToast("已转到后台传输，点左侧传输图标查看进度");
+                }}
+              >
+                后台传输
+              </button>
+            ) : (
+              <button
+                type="button"
+                aria-label="关闭上传队列"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--dim)] hover:bg-[var(--surface-alt)]"
+                onClick={() => setQueuePanelOpen(false)}
+              >
+                <Icon d={PATHS.close} size={20} />
+              </button>
+            )}
+          </div>
+          {queue.length === 0 ? (
+            <p className="border-t border-[var(--border)] px-4 py-4 text-sm text-[var(--dim)]">
+              暂无传输任务。上传文件后进度显示在这里，可点「后台传输」收起面板继续浏览。
+            </p>
+          ) : (
             <>
-              <ul className="max-h-64 overflow-y-auto border-t border-[var(--border)]">
+              <ul className="min-h-0 flex-1 overflow-y-auto border-t border-[var(--border)]">
                 {queue.map((item) => {
                   const pct = item.file.size === 0 ? 100 : Math.min(100, Math.round((item.uploadedBytes / item.file.size) * 100));
                   const statusLabel =
