@@ -2757,6 +2757,7 @@ dialog{max-width:94vw;padding:16px}
 <h3 id="playername"></h3>
 <progress id="pvbar" max="100" value="0" style="width:100%"></progress>
 <p class="mut" id="pvnote">准备预览…</p><div id="playerbox"></div>
+<div id="pvnav" style="display:none;gap:10px;justify-content:space-between;align-items:center;margin-top:10px"><button id="pvprev">‹ 上一张</button><span class="mut" id="pvcnt"></span><button id="pvnext">下一张 ›</button></div>
 <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:12px">
 <button id="pvretry" style="display:none">重试</button>
 <button id="pvcancel">取消加载</button>
@@ -6252,6 +6253,72 @@ async function zipFolder(path, name) {
 // 非媒体文件流式读取按已收字节算进度，读完在弹窗内渲染图片/PDF/文本；
 // 音视频用缓冲进度，取消即停载，失败或取消后可重试（重新取票据）。
 let pvCtrl = null, pvUrl = '', pvId = null;
+// 图片连续预览：按当前列表顺序左右滑/上一张下一张/方向键切换；
+// 提速：缩略图先行显示、相邻图片后台预加载、已看图片缓存复用
+let pvSeq = [], pvIdx = -1;
+const pvCache = new Map();  // id -> objectURL（原图，已看/预加载）
+function pvNavUpdate() {
+  const nav = document.getElementById('pvnav');
+  if (pvIdx < 0 || pvSeq.length < 2) { nav.style.display = 'none'; return; }
+  nav.style.display = 'flex';
+  document.getElementById('pvcnt').textContent = (pvIdx + 1) + ' / ' + pvSeq.length;
+  document.getElementById('pvprev').disabled = pvIdx <= 0;
+  document.getElementById('pvnext').disabled = pvIdx >= pvSeq.length - 1;
+}
+function pvGo(d) {
+  const n = pvIdx + d;
+  if (n < 0 || n >= pvSeq.length) return;
+  preview(pvSeq[n].id);
+}
+document.getElementById('pvprev').onclick = () => pvGo(-1);
+document.getElementById('pvnext').onclick = () => pvGo(1);
+document.addEventListener('keydown', e => {
+  if (!document.getElementById('playerdlg').open) return;
+  if (e.key === 'ArrowLeft') pvGo(-1);
+  else if (e.key === 'ArrowRight') pvGo(1);
+});
+let pvTouchX = null;
+document.getElementById('playerbox').addEventListener('touchstart', e => {
+  pvTouchX = e.changedTouches[0].clientX;
+}, {passive: true});
+document.getElementById('playerbox').addEventListener('touchend', e => {
+  if (pvTouchX === null) return;
+  const dx = e.changedTouches[0].clientX - pvTouchX; pvTouchX = null;
+  if (Math.abs(dx) > 40) pvGo(dx < 0 ? 1 : -1);
+}, {passive: true});
+function pvCachePut(id, url) {
+  pvCache.set(id, url);
+  while (pvCache.size > 16) {
+    const k = pvCache.keys().next().value;
+    if (k === pvId) break;
+    URL.revokeObjectURL(pvCache.get(k)); pvCache.delete(k);
+  }
+}
+function pvPreload() {  // 后台预加载相邻两张原图，切换时直接命中缓存
+  [pvIdx - 1, pvIdx + 1].forEach(i => {
+    const f = pvSeq[i];
+    if (!f || pvCache.has(f.id)) return;
+    fetch('/api/files/' + f.id + '/preview', {headers: H()})
+      .then(r => r.ok ? r.blob() : null)
+      .then(b => { if (b && b.type.startsWith('image/'))
+        pvCachePut(f.id, URL.createObjectURL(b)); })
+      .catch(() => {});
+  });
+}
+function pvThumbFirst(f) {  // 原图到达前先显示缩略图，不等整图
+  if (!isThumb(f)) return;
+  const box = document.getElementById('playerbox');
+  const show = url => {
+    if (pvId === f.id && box.dataset.loading === f.id)
+      box.innerHTML = `<img src="${url}" style="max-width:100%;border-radius:12px;filter:blur(1px)">`;
+  };
+  for (const [k, url] of thumbCache)
+    if (k.startsWith(f.id + '?')) return show(url);
+  fetch('/api/files/' + f.id + '/thumb', {headers: H()})
+    .then(r => r.ok ? r.blob() : null)
+    .then(b => { if (b) show(URL.createObjectURL(b)); })
+    .catch(() => {});
+}
 function pvSet(pct, note) {
   const bar = document.getElementById('pvbar');
   if (pct === null) bar.removeAttribute('value'); else bar.value = pct;
@@ -6266,7 +6333,8 @@ function pvStop() {
   if (pvCtrl) { pvCtrl.abort(); pvCtrl = null; }
   const m = document.querySelector('#playerbox video, #playerbox audio');
   if (m) { m.pause(); m.removeAttribute('src'); m.load(); }
-  if (pvUrl) { URL.revokeObjectURL(pvUrl); pvUrl = ''; }
+  if (pvUrl && ![...pvCache.values()].includes(pvUrl)) URL.revokeObjectURL(pvUrl);
+  pvUrl = '';
 }
 document.getElementById('pvcancel').onclick = () => {
   pvStop(); pvFail('已取消加载，可重试。');
@@ -6277,9 +6345,14 @@ async function preview(id) {
   document.getElementById('cap').style.display = 'none';  // 打开文件后自动隐藏已用容量/文件数，刷新或切换目录恢复
   const f = menuFiles[id] || lastFiles.find(x => x.id === id) || {};
   const e = extOf(f.name || '');
+  pvSeq = IMAGE_EXTS.includes(e)
+    ? lastFiles.filter(x => IMAGE_EXTS.includes(extOf(x.name || ''))) : [];
+  pvIdx = pvSeq.findIndex(x => x.id === id);
+  pvNavUpdate();
   const dlg = document.getElementById('playerdlg');
   document.getElementById('playername').textContent = f.name || '预览';
-  document.getElementById('playerbox').innerHTML = '';
+  const pbox = document.getElementById('playerbox');
+  pbox.innerHTML = ''; pbox.dataset.loading = id;
   document.getElementById('pvretry').style.display = 'none';
   document.getElementById('pvcancel').style.display = '';
   pvSet(0, '正在加载预览…');
@@ -6311,6 +6384,18 @@ async function preview(id) {
       m.addEventListener('error', () => pvFail('媒体加载失败，可重试。'), true);
       return;
     }
+    if (pvCache.has(id)) {  // 已看/预加载命中：秒开，再预加载新的相邻图
+      pvUrl = pvCache.get(id);
+      document.getElementById('playerbox').innerHTML =
+        `<img src="${pvUrl}" style="max-width:100%;border-radius:12px">`;
+      pvSet(100, '预览已加载（缓存）');
+      document.getElementById('pvcancel').style.display = 'none';
+      document.getElementById('pvretry').style.display = '';
+      document.getElementById('pvretry').textContent = '重新加载';
+      pvPreload();
+      return;
+    }
+    if (IMAGE_EXTS.includes(e)) pvThumbFirst(f);
     const r = await fetch(`/api/files/${id}/preview`, {headers: H(), signal});
     if (!r.ok) {
       const d = await r.json().catch(() => ({}));
@@ -6329,8 +6414,11 @@ async function preview(id) {
       {type: r.headers.get('Content-Type') || 'application/octet-stream'});
     pvUrl = URL.createObjectURL(blob);
     const box = document.getElementById('playerbox');
-    if (blob.type.startsWith('image/'))
+    if (blob.type.startsWith('image/')) {
+      pvCachePut(id, pvUrl);
       box.innerHTML = `<img src="${pvUrl}" style="max-width:100%;border-radius:12px">`;
+      pvPreload();
+    }
     else if (blob.type === 'application/pdf')
       box.innerHTML = `<iframe src="${pvUrl}" style="width:100%;height:65vh;border:0;border-radius:12px"></iframe>`;
     else if (blob.type.startsWith('text/'))
