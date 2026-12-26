@@ -195,6 +195,3 @@ FILE_SPACE_TOKEN=部署者口令 FILE_SPACE_COLLAB_TOKEN=协作者口令 \
 
 MIT，见 `LICENSE`。
 
-## 空间版源码
-
-`space/` 为零文件系统 Space 版完整源码（client/server/drizzle，排除文件数据与构建产物）。
