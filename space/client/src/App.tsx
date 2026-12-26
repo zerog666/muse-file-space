@@ -111,6 +111,11 @@
 // 息屏中断，切回前台自动续跑队列。
 // 第二十批：主人给列表/网格切换胶囊截图，传输按钮从列表左侧悬浮
 // 移到排序行右侧、紧贴切换胶囊前面（徽标/开关队列面板不变）。
+// 第二十一批（借鉴菜菜网格版的密度思路、不照搬）：网格列数随屏宽走
+// （手机 3、sm 4、lg 5、xl 6，桌面不再三列大卡浪费横向空间）；卡片
+// 改预览置顶（4:3 比例随卡宽缩放、图片铺满成墙）+名称在下，三点/勾选
+// 圈/桌面复选框/权限徽标/未传完都浮在预览上，卡底不再留空占位，
+// 同行卡片等高齐整；分段标题带项数方便扫读。
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -2084,7 +2089,11 @@ export function App() {
         aria-pressed={checked}
         className={`flex shrink-0 items-center justify-center rounded-full ${
           // 网格卡片（compact）勾选圈与三点同位：钉在卡片右上角
-          compact ? "absolute right-1 top-1 z-10 h-9 w-9" : row ? "h-10 w-9" : "h-11 w-11"
+          compact
+            ? "absolute right-1 top-1 z-10 h-9 w-9 bg-[var(--surface)]/85 shadow-sm backdrop-blur"
+            : row
+              ? "h-10 w-9"
+              : "h-11 w-11"
         } ${checked ? "check-pop" : ""}`}
         onClick={() => toggleSelect(key)}
       >
@@ -3354,57 +3363,53 @@ export function App() {
     );
   };
 
-  // 网格（图标）卡片：一行三列（手机/桌面同），只显示图标/预览+名称——
-  // 上行小图标+名称两行省略+三点（多选时变勾选圈），下方预览区（图片
-  // 真缩略图、文件夹大图标、其余类型大图标），不显示大小/日期/备注等
-  // 副信息（详情看三点菜单「详情」）；星标、单独设置的协作者徽标、
-  // 未传完状态保留。选中整卡高亮，点按切换勾选。
-  // 手机三列卡窄：标题小图标隐藏（预览区已示类型）、字号与预览区收紧，
-  // 桌面恢复原尺寸。
+  // 网格（图标）卡片：列数随屏宽走（手机 3、sm 4、lg 5、xl 6），
+  // 只显示预览+名称，不显示大小/日期/备注等副信息（详情看三点菜单
+  // 「详情」）。预览置顶、4:3 随卡宽缩放，图片铺满成墙；名称在下
+  // 两行省略；三点/多选勾选圈浮在预览右上角、桌面复选框浮左上角、
+  // 权限徽标与未传完浮预览底部，卡底不留空占位，同行等高齐整。
+  // 选中整卡高亮+描边，点按预览或名称打开/切换勾选。
   const cardNameClass =
-    "line-clamp-2 min-h-9 break-words text-[13px] font-medium leading-[18px] sm:min-h-10 sm:text-[15px] sm:leading-5";
-  // 三点钉在卡片右上角（绝对定位，不随名称长短/副信息漂移）；
-  // 标题行右侧留 pr-9 给它让位，名称不钻到按钮下面。
+    "line-clamp-2 min-h-9 break-words text-[13px] font-medium leading-[18px] sm:min-h-10 sm:text-sm sm:leading-5";
   const cardDotsClass =
-    "absolute right-1 top-1 z-10 flex h-9 w-9 items-center justify-center rounded-full text-[var(--dim)] hover:bg-[var(--surface-alt)]";
+    "absolute right-1 top-1 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-[var(--surface)]/85 text-[var(--dim)] shadow-sm backdrop-blur hover:bg-[var(--surface)]";
   const cardPreviewClass =
-    "mt-1.5 flex h-[72px] w-full cursor-pointer items-center justify-center overflow-hidden rounded-xl sm:mt-2 sm:h-24 sm:rounded-[14px]";
+    "relative flex aspect-[4/3] w-full cursor-pointer items-center justify-center overflow-hidden rounded-xl sm:rounded-[14px]";
+  const cardCheckboxClass =
+    "absolute left-2 top-2 z-10 hidden h-5 w-5 rounded accent-[#0b57d0] shadow sm:block";
+  const cardBadgeWrapClass =
+    "absolute bottom-1.5 left-1.5 z-10 rounded-md bg-[var(--surface)]/85 backdrop-blur";
   const renderFolderCard = (folder: FolderItem) => {
     const key = `d:${folder.id}`;
+    const selected = selection.has(key);
+    const open = () =>
+      selecting ? toggleSelect(key) : view !== "trash" && enterFolder(folder.id);
     return (
       <div
         key={key}
-        className={`relative flex h-full flex-col rounded-2xl px-2 py-2.5 transition-colors select-none [-webkit-touch-callout:none] [touch-action:pan-y] sm:rounded-[20px] sm:px-3 sm:py-3 ${
-          selection.has(key) ? "bg-[var(--accent-soft)]/70" : "bg-[var(--surface-alt)]"
+        className={`relative flex h-full flex-col rounded-2xl p-1.5 transition-shadow select-none [-webkit-touch-callout:none] [touch-action:pan-y] sm:rounded-[20px] sm:p-2 sm:hover:shadow-md ${
+          selected
+            ? "bg-[var(--accent-soft)]/70 ring-2 ring-[var(--accent)]/60"
+            : "bg-[var(--surface-alt)]"
         }`}
         {...longPressProps(key)}
       >
-        <div className="flex items-start gap-1 pr-9 sm:gap-2">
-          <span className="mt-0.5 hidden shrink-0 text-[var(--amber)] sm:block">
-            <Icon d={PATHS.folder} size={24} />
-          </span>
-          <button
-            type="button"
-            className="min-w-0 flex-1 text-left"
-            aria-label={selecting ? `切换选择文件夹 ${folder.name}` : `打开文件夹 ${folder.name}`}
-            title={folder.name}
-            onClick={() =>
-              selecting ? toggleSelect(key) : view !== "trash" && enterFolder(folder.id)
-            }
-          >
-            <span className={cardNameClass}>
-              <HighlightText text={folder.name} query={searching ? searchQuery : undefined} />
-              {folder.starred && (
-                <span className="ml-1 inline-block align-[-2px] text-[var(--amber)]" aria-label="已加星标">
-                  <Icon d={PATHS.star} size={15} className="h-3.5 w-3.5 sm:h-[15px] sm:w-[15px]" />
-                </span>
-              )}
+        <div
+          className={`${cardPreviewClass} bg-[var(--surface)] text-[var(--amber)]`}
+          onClick={open}
+        >
+          <Icon d={PATHS.folder} size={64} className="h-12 w-12 sm:h-14 sm:w-14" />
+          {folder.collaboratorAccess !== "inherit" && (
+            <span className={cardBadgeWrapClass}>
+              <AccessBadge item={folder} />
             </span>
-          </button>
-          {selecting ? (
-            renderCheckCircle(key, folder.name, true)
-          ) : (
-            view !== "trash" && (
+          )}
+        </div>
+        {selecting ? (
+          renderCheckCircle(key, folder.name, true)
+        ) : (
+          <>
+            {view !== "trash" && (
               <button
                 type="button"
                 data-no-longpress
@@ -3414,82 +3419,83 @@ export function App() {
               >
                 <Icon d={PATHS.dots} />
               </button>
-            )
-          )}
-        </div>
-        <div
-          aria-hidden="true"
-          className={`${cardPreviewClass} bg-[var(--surface)] text-[var(--amber)]`}
-          onClick={() =>
-            selecting ? toggleSelect(key) : view !== "trash" && enterFolder(folder.id)
-          }
+            )}
+            <input
+              type="checkbox"
+              data-no-longpress
+              aria-label={`选择文件夹 ${folder.name}`}
+              className={cardCheckboxClass}
+              checked={selected}
+              onChange={() => toggleSelect(key)}
+            />
+          </>
+        )}
+        <button
+          type="button"
+          className="min-w-0 px-0.5 pt-1.5 text-left sm:pt-2"
+          aria-label={selecting ? `切换选择文件夹 ${folder.name}` : `打开文件夹 ${folder.name}`}
+          title={folder.name}
+          onClick={open}
         >
-          <Icon d={PATHS.folder} size={64} className="h-11 w-11 sm:h-16 sm:w-16" />
-        </div>
-        {folder.collaboratorAccess !== "inherit" && (
-          <span className="mt-1.5 flex min-h-5 items-center sm:mt-2">
-            <AccessBadge item={folder} />
+          <span className={cardNameClass}>
+            <HighlightText text={folder.name} query={searching ? searchQuery : undefined} />
+            {folder.starred && (
+              <span className="ml-1 inline-block align-[-2px] text-[var(--amber)]" aria-label="已加星标">
+                <Icon d={PATHS.star} size={15} className="h-3.5 w-3.5 sm:h-[15px] sm:w-[15px]" />
+              </span>
+            )}
           </span>
-        )}
-        <div aria-hidden="true" className="hidden h-5 shrink-0 sm:block" />
-        {!selecting && (
-          <input
-            type="checkbox"
-            data-no-longpress
-            aria-label={`选择文件夹 ${folder.name}`}
-            className="absolute bottom-2.5 right-3 hidden h-5 w-5 accent-[#0b57d0] sm:block"
-            checked={selection.has(key)}
-            onChange={() => toggleSelect(key)}
-          />
-        )}
+        </button>
       </div>
     );
   };
 
   const renderFileCard = (file: FileItem) => {
     const key = `f:${file.id}`;
+    const selected = selection.has(key);
     const isImage = previewKind(file) === "image";
+    const open = () =>
+      selecting
+        ? toggleSelect(key)
+        : file.status === "ready" && void openPreview(file);
     return (
       <div
         key={key}
-        className={`relative flex h-full flex-col rounded-2xl border px-2 py-2.5 transition-colors select-none [-webkit-touch-callout:none] [touch-action:pan-y] sm:rounded-[20px] sm:px-3 sm:py-3 ${
-          selection.has(key)
-            ? "border-transparent bg-[var(--accent-soft)]/70"
+        className={`relative flex h-full flex-col rounded-2xl border p-1.5 transition-shadow select-none [-webkit-touch-callout:none] [touch-action:pan-y] sm:rounded-[20px] sm:p-2 sm:hover:shadow-md ${
+          selected
+            ? "border-transparent bg-[var(--accent-soft)]/70 ring-2 ring-[var(--accent)]/60"
             : "border-[var(--border)] bg-[var(--surface)]"
         }`}
         {...longPressProps(key)}
       >
-        <div className="flex items-start gap-1 pr-9 sm:gap-2">
-          <span className="mt-0.5 hidden shrink-0 text-[var(--dim)] sm:block">
-            <Icon d={fileIconPath(file)} size={24} />
-          </span>
-          <button
-            type="button"
-            className="min-w-0 flex-1 text-left"
-            aria-label={selecting ? `切换选择文件 ${file.name}` : `预览文件 ${file.name}`}
-            title={file.name}
-            onPointerDown={() => {
-              if (!selecting) void prefetchPreviewImage(file);
-            }}
-            onClick={() =>
-              selecting
-                ? toggleSelect(key)
-                : file.status === "ready" && void openPreview(file)
-            }
-          >
-            <span className={cardNameClass}>
-              <HighlightText text={file.name} query={searching ? searchQuery : undefined} />
-              {file.starred && (
-                <span className="ml-1 inline-block align-[-2px] text-[var(--amber)]" aria-label="已加星标">
-                  <Icon d={PATHS.star} size={15} className="h-3.5 w-3.5 sm:h-[15px] sm:w-[15px]" />
-                </span>
-              )}
-            </span>
-          </button>
-          {selecting ? (
-            renderCheckCircle(key, file.name, true)
+        <div
+          className={`${cardPreviewClass} bg-[var(--surface-alt)] text-[var(--dim)]`}
+          onPointerDown={() => {
+            if (!selecting) void prefetchPreviewImage(file);
+          }}
+          onClick={open}
+        >
+          {isImage && file.size <= 3 * 1024 * 1024 ? (
+            <ImageThumb file={file} />
           ) : (
-            view !== "trash" && (
+            <Icon d={fileIconPath(file)} size={44} className="h-10 w-10 sm:h-11 sm:w-11" />
+          )}
+          {file.status === "uploading" && (
+            <span className="absolute inset-x-0 bottom-0 z-10 bg-[var(--amber)]/90 px-1.5 py-0.5 text-center text-[11px] font-medium leading-4 text-white">
+              未传完，可断点续传
+            </span>
+          )}
+          {file.collaboratorAccess !== "inherit" && file.status !== "uploading" && (
+            <span className={cardBadgeWrapClass}>
+              <AccessBadge item={file} />
+            </span>
+          )}
+        </div>
+        {selecting ? (
+          renderCheckCircle(key, file.name, true)
+        ) : (
+          <>
+            {view !== "trash" && (
               <button
                 type="button"
                 data-no-longpress
@@ -3499,46 +3505,36 @@ export function App() {
               >
                 <Icon d={PATHS.dots} />
               </button>
-            )
-          )}
-        </div>
-        <div
-          aria-hidden="true"
-          className={`${cardPreviewClass} bg-[var(--surface-alt)] text-[var(--dim)]`}
+            )}
+            <input
+              type="checkbox"
+              data-no-longpress
+              aria-label={`选择文件 ${file.name}`}
+              className={cardCheckboxClass}
+              checked={selected}
+              onChange={() => toggleSelect(key)}
+            />
+          </>
+        )}
+        <button
+          type="button"
+          className="min-w-0 px-0.5 pt-1.5 text-left sm:pt-2"
+          aria-label={selecting ? `切换选择文件 ${file.name}` : `预览文件 ${file.name}`}
+          title={file.name}
           onPointerDown={() => {
             if (!selecting) void prefetchPreviewImage(file);
           }}
-          onClick={() =>
-            selecting
-              ? toggleSelect(key)
-              : file.status === "ready" && void openPreview(file)
-          }
+          onClick={open}
         >
-          {isImage && file.size <= 3 * 1024 * 1024 ? (
-            <ImageThumb file={file} />
-          ) : (
-            <Icon d={fileIconPath(file)} size={44} className="h-9 w-9 sm:h-11 sm:w-11" />
-          )}
-        </div>
-        {file.status === "uploading" && (
-          <span className="mt-1.5 block text-[11px] leading-4 text-[var(--amber)] sm:mt-2 sm:text-xs">未传完，可断点续传</span>
-        )}
-        {file.collaboratorAccess !== "inherit" && (
-          <span className="mt-1.5 flex min-h-5 items-center sm:mt-2">
-            <AccessBadge item={file} />
+          <span className={cardNameClass}>
+            <HighlightText text={file.name} query={searching ? searchQuery : undefined} />
+            {file.starred && (
+              <span className="ml-1 inline-block align-[-2px] text-[var(--amber)]" aria-label="已加星标">
+                <Icon d={PATHS.star} size={15} className="h-3.5 w-3.5 sm:h-[15px] sm:w-[15px]" />
+              </span>
+            )}
           </span>
-        )}
-        <div aria-hidden="true" className="hidden h-5 shrink-0 sm:block" />
-        {!selecting && (
-          <input
-            type="checkbox"
-            data-no-longpress
-            aria-label={`选择文件 ${file.name}`}
-            className="absolute bottom-2.5 right-3 hidden h-5 w-5 accent-[#0b57d0] sm:block"
-            checked={selection.has(key)}
-            onChange={() => toggleSelect(key)}
-          />
-        )}
+        </button>
       </div>
     );
   };
@@ -4428,16 +4424,22 @@ export function App() {
                 <>
                   {visibleFolders.length > 0 && (
                     <>
-                      <h2 className="mt-2 mb-1 px-1 text-sm font-bold lg:text-[13px]">文件夹</h2>
-                      <div className="grid grid-cols-3 gap-2 sm:gap-2.5">
+                      <h2 className="mt-2 mb-1.5 px-1 text-sm font-bold lg:text-[13px]">
+                        文件夹
+                        <span className="ml-1.5 font-normal text-[var(--dim)]">{visibleFolders.length}</span>
+                      </h2>
+                      <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 sm:gap-3 lg:grid-cols-5 xl:grid-cols-6">
                         {visibleFolders.map(renderFolderCard)}
                       </div>
                     </>
                   )}
                   {visibleFiles.length > 0 && (
                     <>
-                      <h2 className="mt-3 mb-1 px-1 text-sm font-bold lg:mt-4 lg:text-[13px]">文件</h2>
-                      <div className="grid grid-cols-3 gap-2 sm:gap-2.5">
+                      <h2 className="mt-3 mb-1.5 px-1 text-sm font-bold lg:mt-4 lg:text-[13px]">
+                        文件
+                        <span className="ml-1.5 font-normal text-[var(--dim)]">{visibleFiles.length}</span>
+                      </h2>
+                      <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 sm:gap-3 lg:grid-cols-5 xl:grid-cols-6">
                         {visibleFiles.map(renderFileCard)}
                       </div>
                     </>
