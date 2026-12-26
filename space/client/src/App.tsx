@@ -116,6 +116,13 @@
 // 改预览置顶（4:3 比例随卡宽缩放、图片铺满成墙）+名称在下，三点/勾选
 // 圈/桌面复选框/权限徽标/未传完都浮在预览上，卡底不再留空占位，
 // 同行卡片等高齐整；分段标题带项数方便扫读。
+// 第二十二批（主人令图片预览直接用菜菜的预览模式）：图片不再进暖色
+// 卡片弹窗，改全屏黑底灯箱——图片整幅铺满一屏（object-contain 不裁切），
+// 顶部渐变条浮文件名/大小/计数+下载/关闭，底部浮上一张/计数/下一张，
+// 桌面两侧另有箭头；点图片显隐上下工具栏（沉浸看图），双击/双点放大
+// 2.5 倍可拖动平移、再双击还原，左右滑动/方向键切张、下滑或点空白或
+// Esc 关闭；加载进度/取消/重试/缩略图先行/相邻预加载照旧。文本/PDF
+// 预览仍走原卡片弹窗不变。
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -1000,6 +1007,14 @@ export function App() {
   const [selection, setSelection] = useState<Set<string>>(new Set());
   const [modal, setModal] = useState<Modal>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
+  // 图片全屏灯箱：上下工具栏显隐（点图片切换）、双击放大倍数与平移量；
+  // 换张时自动复位（见下方 effect）。
+  const [previewChrome, setPreviewChrome] = useState(true);
+  const [previewZoom, setPreviewZoom] = useState<{ scale: number; x: number; y: number }>({
+    scale: 1,
+    x: 0,
+    y: 0,
+  });
   const [toast, setToast] = useState("");
   const [folderName, setFolderName] = useState("");
   const [folderNameError, setFolderNameError] = useState("");
@@ -2455,6 +2470,25 @@ export function App() {
   const previewGalleryRef = useRef<FileItem[]>([]);
   // 图片区触摸起点，松手时判左右滑动（横向为主且够长才切，竖滑照常滚页面）
   const previewTouchRef = useRef<{ x: number; y: number } | null>(null);
+  // 灯箱手势：单击延时判定（等双击窗口过再显隐工具栏）、放大后拖动平移的
+  // 起点与「刚拖过」标记（拖完松手的那次 click 不算点按）。
+  const previewTapTimerRef = useRef<number | null>(null);
+  const previewPanRef = useRef<{ startX: number; startY: number; baseX: number; baseY: number; moved: boolean } | null>(null);
+  const previewPannedRef = useRef(false);
+
+  // 换一张图：工具栏回来、放大复位，不把上一张的状态带过去
+  const previewFileId = preview?.kind === "image" ? preview.file.id : null;
+  useEffect(() => {
+    if (previewFileId === null) return;
+    setPreviewChrome(true);
+    setPreviewZoom({ scale: 1, x: 0, y: 0 });
+    previewPanRef.current = null;
+    previewPannedRef.current = false;
+    if (previewTapTimerRef.current !== null) {
+      window.clearTimeout(previewTapTimerRef.current);
+      previewTapTimerRef.current = null;
+    }
+  }, [previewFileId]);
 
   const stopPreviewLoad = useCallback(() => {
     previewTokenRef.current += 1;
@@ -2621,16 +2655,17 @@ export function App() {
     [openPreview, preview],
   );
 
-  // 键盘左右方向键切图（桌面端）
+  // 键盘：左右方向键切图、Esc 关灯箱（桌面端）
   useEffect(() => {
-    if (!preview || preview.kind !== "image" || preview.gallery.length < 2) return;
+    if (!preview || preview.kind !== "image") return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "ArrowLeft") stepPreview(-1);
+      if (e.key === "Escape") closePreview();
+      else if (e.key === "ArrowLeft") stepPreview(-1);
       else if (e.key === "ArrowRight") stepPreview(1);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [preview, stepPreview]);
+  }, [preview, stepPreview, closePreview]);
 
   // 预加载相邻图片进缓存，滑过去秒显：下一张优先，再上一张、±2 张，
   // 逐张串行预拉不抢当前图的带宽；切张后 effect 重跑、继续往前预拉。
@@ -6351,17 +6386,285 @@ export function App() {
             </div>
           </div>
         );
+        // 图片：全屏黑底灯箱（菜菜的预览模式），不进下面的卡片弹窗。
+        if (preview.kind === "image") {
+          const zoomed = previewZoom.scale > 1;
+          const chromeClass = previewChrome
+            ? "opacity-100"
+            : "pointer-events-none opacity-0";
+          const navBtnClass =
+            "inline-flex min-h-11 items-center gap-0.5 rounded-full bg-white/12 px-4 py-2 text-sm text-white backdrop-blur transition disabled:opacity-30";
+          return (
+            <div
+              className="fixed inset-0 z-50 bg-black"
+              role="dialog"
+              aria-modal="true"
+              aria-label={`预览 ${preview.file.name}`}
+            >
+              {/* 图片区铺满全屏：点图片周围空白关闭、左右滑切张、下滑关闭；
+                  放大后改为拖动平移，不切张也不关闭 */}
+              <div
+                className="absolute inset-0 flex touch-none items-center justify-center overflow-hidden"
+                onClick={(e) => {
+                  if (e.target === e.currentTarget) closePreview();
+                }}
+                onTouchStart={(e) => {
+                  const t = e.touches[0];
+                  previewTouchRef.current = t ? { x: t.clientX, y: t.clientY } : null;
+                }}
+                onTouchEnd={(e) => {
+                  const start = previewTouchRef.current;
+                  previewTouchRef.current = null;
+                  const t = e.changedTouches[0];
+                  if (!start || !t || zoomed) return;
+                  const dx = t.clientX - start.x;
+                  const dy = t.clientY - start.y;
+                  if (showGalleryNav && Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+                    stepPreview(dx < 0 ? 1 : -1);
+                  } else if (dy >= 90 && dy > Math.abs(dx) * 1.5) {
+                    closePreview();
+                  }
+                }}
+              >
+                {preview.loading && !preview.thumbUrl && (
+                  <div className="px-6 text-center">
+                    <p className="text-white/85">
+                      {preview.progressLabel}
+                      {pct !== null ? ` ${pct}%（${progressText}）` : ""}
+                    </p>
+                    <div
+                      className="mx-auto mt-3 h-1.5 w-56 max-w-[70vw] overflow-hidden rounded-full bg-white/20"
+                      role="progressbar"
+                      aria-label={preview.progressLabel}
+                      aria-valuenow={pct ?? undefined}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                    >
+                      <div
+                        className={`h-full rounded-full bg-white transition-[width] ${pct === null ? "w-1/3 animate-pulse" : ""}`}
+                        style={pct === null ? undefined : { width: `${pct}%` }}
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      aria-label="取消预览加载"
+                      className="mt-5 rounded-full bg-white/12 px-5 py-2 text-sm text-white backdrop-blur"
+                      onClick={cancelPreviewLoad}
+                    >
+                      取消加载
+                    </button>
+                  </div>
+                )}
+                {!preview.loading && preview.cancelled && (
+                  <div className="px-6 text-center">
+                    <p className="text-white/85">已取消加载。</p>
+                    <button
+                      type="button"
+                      aria-label="重试预览加载"
+                      className="mt-4 rounded-full bg-white px-5 py-2 text-sm font-medium text-black"
+                      onClick={() => void openPreview(preview.file, preview.gallery)}
+                    >
+                      重试加载
+                    </button>
+                  </div>
+                )}
+                {!preview.loading && !preview.cancelled && preview.error && (
+                  <div className="px-6 text-center">
+                    <p className="text-white/90">{preview.error}</p>
+                    <button
+                      type="button"
+                      aria-label="重试预览加载"
+                      className="mt-4 rounded-full bg-white px-5 py-2 text-sm font-medium text-black"
+                      onClick={() => void openPreview(preview.file, preview.gallery)}
+                    >
+                      重试加载
+                    </button>
+                  </div>
+                )}
+                {!preview.cancelled && !preview.error && (preview.url || preview.thumbUrl) && (
+                  <>
+                    <img
+                      src={preview.url || preview.thumbUrl}
+                      alt={preview.file.name}
+                      draggable={false}
+                      fetchPriority="high"
+                      decoding="async"
+                      className={`block max-h-full max-w-full object-contain select-none ${zoomed ? "cursor-grab active:cursor-grabbing" : ""}`}
+                      style={{
+                        transform: `translate(${previewZoom.x}px, ${previewZoom.y}px) scale(${previewZoom.scale})`,
+                        transition: previewPanRef.current ? "none" : "transform 200ms ease-out",
+                      }}
+                      onClick={() => {
+                        // 刚拖动平移完的那次 click 不算点按
+                        if (previewPannedRef.current) {
+                          previewPannedRef.current = false;
+                          return;
+                        }
+                        if (previewTapTimerRef.current !== null) {
+                          // 第二下（双击/双点）：放大 <-> 还原
+                          window.clearTimeout(previewTapTimerRef.current);
+                          previewTapTimerRef.current = null;
+                          setPreviewZoom((z) =>
+                            z.scale > 1 ? { scale: 1, x: 0, y: 0 } : { scale: 2.5, x: 0, y: 0 },
+                          );
+                          return;
+                        }
+                        // 单击先等双击窗口，过后才显隐工具栏
+                        previewTapTimerRef.current = window.setTimeout(() => {
+                          previewTapTimerRef.current = null;
+                          setPreviewChrome((c) => !c);
+                        }, 260);
+                      }}
+                      onPointerDown={(e) => {
+                        if (!zoomed) return;
+                        previewPanRef.current = {
+                          startX: e.clientX,
+                          startY: e.clientY,
+                          baseX: previewZoom.x,
+                          baseY: previewZoom.y,
+                          moved: false,
+                        };
+                        e.currentTarget.setPointerCapture(e.pointerId);
+                      }}
+                      onPointerMove={(e) => {
+                        const pan = previewPanRef.current;
+                        if (!pan) return;
+                        const dx = e.clientX - pan.startX;
+                        const dy = e.clientY - pan.startY;
+                        if (Math.abs(dx) + Math.abs(dy) > 4) pan.moved = true;
+                        const maxX = (window.innerWidth * (previewZoom.scale - 1)) / 2;
+                        const maxY = (window.innerHeight * (previewZoom.scale - 1)) / 2;
+                        setPreviewZoom((z) => ({
+                          ...z,
+                          x: Math.max(-maxX, Math.min(maxX, pan.baseX + dx)),
+                          y: Math.max(-maxY, Math.min(maxY, pan.baseY + dy)),
+                        }));
+                      }}
+                      onPointerUp={() => {
+                        if (previewPanRef.current?.moved) previewPannedRef.current = true;
+                        previewPanRef.current = null;
+                      }}
+                      onPointerCancel={() => {
+                        previewPanRef.current = null;
+                      }}
+                    />
+                    {preview.loading && (
+                      <span className="pointer-events-none absolute bottom-24 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-black/55 px-3 py-1 text-xs text-white font-mono-num">
+                        正在加载原图{pct !== null ? ` ${pct}%` : "…"}
+                      </span>
+                    )}
+                  </>
+                )}
+              </div>
+
+              {/* 顶部工具栏：文件名/大小/计数 + 下载/关闭，点图片显隐 */}
+              <div
+                className={`absolute inset-x-0 top-0 bg-gradient-to-b from-black/70 to-transparent px-4 pb-8 pt-safe transition-opacity duration-200 ${chromeClass}`}
+              >
+                <div className="flex items-start gap-2 pt-3">
+                  <div className="min-w-0 flex-1">
+                    <h2 className="truncate font-medium text-white">
+                      <NameText name={preview.file.name} />
+                    </h2>
+                    <p className="text-xs text-white/70 font-mono-num">
+                      {formatSize(preview.file.size)}
+                      {showGalleryNav ? ` · 第 ${galleryIdx + 1} / ${galleryTotal} 张` : ""}
+                    </p>
+                    {preview.file.note && (
+                      <p className="mt-0.5 truncate text-xs text-white/70" title={preview.file.note}>
+                        备注：{preview.file.note}
+                      </p>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="下载预览文件"
+                    className="flex min-h-11 min-w-11 items-center justify-center rounded-full bg-white/12 text-white backdrop-blur"
+                    onClick={() => confirmDownloadSingle(preview.file)}
+                  >
+                    <Icon d={PATHS.download} />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="关闭预览"
+                    className="flex min-h-11 min-w-11 items-center justify-center rounded-full bg-white/12 text-white backdrop-blur"
+                    onClick={closePreview}
+                  >
+                    <Icon d={PATHS.close} />
+                  </button>
+                </div>
+              </div>
+
+              {showGalleryNav && (
+                <>
+                  {/* 桌面两侧箭头 */}
+                  <button
+                    type="button"
+                    aria-label="灯箱上一张"
+                    disabled={galleryIdx <= 0}
+                    className={`absolute left-3 top-1/2 hidden min-h-11 min-w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white/12 text-white backdrop-blur transition-opacity duration-200 disabled:opacity-30 md:flex ${chromeClass}`}
+                    onClick={() => stepPreview(-1)}
+                  >
+                    <Icon d={PATHS.chevronLeft} size={22} />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="灯箱下一张"
+                    disabled={galleryIdx >= galleryTotal - 1}
+                    className={`absolute right-3 top-1/2 hidden min-h-11 min-w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white/12 text-white backdrop-blur transition-opacity duration-200 disabled:opacity-30 md:flex ${chromeClass}`}
+                    onClick={() => stepPreview(1)}
+                  >
+                    <Icon d={PATHS.chevronRight} size={22} />
+                  </button>
+                  {/* 底部切图栏 */}
+                  <div
+                    className={`absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent px-4 pt-8 transition-opacity duration-200 ${chromeClass}`}
+                  >
+                    <div className="flex items-center justify-between gap-2 pb-safe">
+                      <button
+                        type="button"
+                        aria-label="上一张图片"
+                        disabled={galleryIdx <= 0}
+                        className={navBtnClass}
+                        onClick={() => stepPreview(-1)}
+                      >
+                        <Icon d={PATHS.chevronLeft} size={18} /> 上一张
+                      </button>
+                      <span className="whitespace-nowrap text-xs text-white/80 font-mono-num">
+                        {galleryIdx + 1} / {galleryTotal}
+                        <span className="hidden sm:inline"> · 左右滑动切换 · 双击放大</span>
+                      </span>
+                      <button
+                        type="button"
+                        aria-label="下一张图片"
+                        disabled={galleryIdx >= galleryTotal - 1}
+                        className={navBtnClass}
+                        onClick={() => stepPreview(1)}
+                      >
+                        下一张 <Icon d={PATHS.chevronRight} size={18} />
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+          );
+        }
         return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center px-3 py-4 sm:py-6 bg-black/60" role="dialog" aria-modal="true" aria-label={`预览 ${preview.file.name}`}>
-          {/* 图片预览占满可用高度并放宽到大屏，整幅图按屏幕等比缩放、一屏看全 */}
-          <div className={`w-full max-h-full flex flex-col rounded-[28px] bg-[var(--surface)] shadow-2xl overflow-hidden ${preview.kind === "image" ? "h-full max-w-5xl" : "max-w-3xl"}`}>
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center px-3 py-4 sm:py-6 bg-black/60"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`预览 ${preview.file.name}`}
+        >
+          {/* 文本/PDF/其他类型走卡片弹窗；图片已在上方走全屏灯箱 */}
+          <div className="max-h-full w-full max-w-3xl flex flex-col rounded-[28px] bg-[var(--surface)] shadow-2xl overflow-hidden">
             <div className="flex shrink-0 items-start gap-2 px-4 py-3 border-b border-[var(--border)]">
               <div className="flex-1 min-w-0">
                 <h2 className="min-w-0 flex-1 font-medium"><NameText name={preview.file.name} /></h2>
                 <p className="text-xs text-[var(--dim)] font-mono-num">
                   {formatSize(preview.file.size)}
                   {preview.kind === "text" && preview.encoding ? ` · 识别编码 ${preview.encoding} · 共 ${preview.totalChars} 字符` : ""}
-                  {showGalleryNav ? ` · 第 ${galleryIdx + 1} / ${galleryTotal} 张` : ""}
                 </p>
                 {preview.file.note && (
                   <p className="mt-0.5 truncate text-xs text-[var(--dim)]" title={preview.file.note}>
@@ -6376,38 +6679,8 @@ export function App() {
                 <Icon d={PATHS.close} />
               </button>
             </div>
-            <div
-              className={
-                preview.kind === "image"
-                  ? "flex min-h-0 flex-1 flex-col overflow-hidden px-3 py-3"
-                  : "overflow-y-auto px-4 py-4"
-              }
-              onTouchStart={
-                showGalleryNav
-                  ? (e) => {
-                      const t = e.touches[0];
-                      previewTouchRef.current = t ? { x: t.clientX, y: t.clientY } : null;
-                    }
-                  : undefined
-              }
-              onTouchEnd={
-                showGalleryNav
-                  ? (e) => {
-                      const start = previewTouchRef.current;
-                      previewTouchRef.current = null;
-                      const t = e.changedTouches[0];
-                      if (!start || !t) return;
-                      const dx = t.clientX - start.x;
-                      const dy = t.clientY - start.y;
-                      // 横向滑动够长且明显横向才切图：左滑下一张、右滑上一张
-                      if (Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy) * 1.5) {
-                        stepPreview(dx < 0 ? 1 : -1);
-                      }
-                    }
-                  : undefined
-              }
-            >
-              {preview.loading && !(preview.kind === "image" && preview.thumbUrl) && progressBar(preview.progressLabel)}
+            <div className="overflow-y-auto px-4 py-4">
+              {preview.loading && progressBar(preview.progressLabel)}
               {!preview.loading && preview.cancelled && (
                 <div className="my-auto py-10 text-center">
                   <p className="text-[var(--dim)]">已取消加载。</p>
@@ -6522,24 +6795,6 @@ export function App() {
                   </div>
                 </div>
               )}
-              {!preview.cancelled && !preview.error && preview.kind === "image" && (preview.url || preview.thumbUrl) && (
-                <div className="relative min-h-0 flex-1">
-                  {/* object-contain + 占满剩余空间：横图按宽、竖图按高，整幅一屏显示，无需拖动滚动 */}
-                  <img
-                    src={preview.url || preview.thumbUrl}
-                    alt={preview.file.name}
-                    draggable={false}
-                    fetchPriority="high"
-                    decoding="async"
-                    className="h-full w-full rounded object-contain select-none"
-                  />
-                  {preview.loading && (
-                    <span className="absolute bottom-2 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-black/55 px-3 py-1 text-xs text-white font-mono-num">
-                      正在加载原图{pct !== null ? ` ${pct}%` : "…"}
-                    </span>
-                  )}
-                </div>
-              )}
               {!preview.loading && !preview.cancelled && !preview.error && preview.kind === "pdf" && preview.url && (
                 <PdfViewer
                   src={preview.url}
@@ -6565,31 +6820,6 @@ export function App() {
                 </div>
               )}
             </div>
-            {showGalleryNav && (
-              <div className="flex shrink-0 items-center justify-between gap-2 border-t border-[var(--border)] px-3 py-2">
-                <button
-                  type="button"
-                  aria-label="上一张图片"
-                  disabled={galleryIdx <= 0}
-                  className="inline-flex items-center gap-0.5 rounded-full border border-[var(--border)] px-3 py-1.5 text-sm disabled:opacity-35"
-                  onClick={() => stepPreview(-1)}
-                >
-                  <Icon d={PATHS.chevronLeft} size={18} /> 上一张
-                </button>
-                <span className="text-xs text-[var(--dim)] font-mono-num">
-                  {galleryIdx + 1} / {galleryTotal} · 左右滑动切换
-                </span>
-                <button
-                  type="button"
-                  aria-label="下一张图片"
-                  disabled={galleryIdx >= galleryTotal - 1}
-                  className="inline-flex items-center gap-0.5 rounded-full border border-[var(--border)] px-3 py-1.5 text-sm disabled:opacity-35"
-                  onClick={() => stepPreview(1)}
-                >
-                  下一张 <Icon d={PATHS.chevronRight} size={18} />
-                </button>
-              </div>
-            )}
           </div>
         </div>
         );
