@@ -625,7 +625,7 @@ function AccessControl({
               type="radio"
               name={`access-${kind}-${itemName}`}
               aria-label={`协作者权限设为${opt.label}`}
-              className="mt-0.5 w-5 h-5 shrink-0 accent-[#0b57d0]"
+              className="mt-0.5 w-5 h-5 shrink-0 accent-[#b84e2e]"
               checked={setting === opt.value}
               disabled={pending}
               onChange={() => {
@@ -2102,7 +2102,7 @@ export function App() {
             compact ? "h-6 w-6 sm:h-7 sm:w-7" : "h-7 w-7"
           } ${
             checked
-              ? "border-transparent bg-white text-[#17456e] shadow"
+              ? "border-transparent bg-white text-[#9c3040] shadow"
               : "border-[var(--dim)] text-transparent"
           }`}
         >
@@ -3052,25 +3052,25 @@ export function App() {
   const rowIconClass = "h-5 w-5 sm:h-[22px] sm:w-[22px]";
   // 参考图式图标块：文件夹橙色圆角方块，文件灰底圆角方块
   const folderTileClass =
-    "flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-[var(--amber)] text-white sm:h-10 sm:w-10";
+    "flex h-9 w-9 shrink-0 items-center justify-center rounded-[12px] bg-[var(--amber)] text-white sm:h-10 sm:w-10";
   const fileTileClass =
-    "flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-[var(--surface-alt)] text-[var(--dim)] sm:h-10 sm:w-10";
+    "flex h-9 w-9 shrink-0 items-center justify-center rounded-[12px] bg-[var(--surface-alt)] text-[var(--dim)] sm:h-10 sm:w-10";
   const iconBtnClass =
     "shrink-0 flex items-center justify-center w-11 h-11 sm:w-9 sm:h-9 rounded-full text-[var(--dim)] hover:bg-[var(--surface-alt)]";
   const rowDotsClass =
-    "shrink-0 flex items-center justify-center w-9 h-9 rounded-[10px] border border-[var(--border)] bg-[var(--surface-alt)]/60 text-[var(--dim)] hover:bg-[var(--surface-alt)] hover:text-[var(--text)]";
+    "shrink-0 flex items-center justify-center w-9 h-9 rounded-[12px] border border-[var(--border)] bg-[var(--surface-alt)]/60 text-[var(--dim)] hover:bg-[var(--surface-alt)] hover:text-[var(--text)]";
   const rowDotsSelectedClass =
-    "shrink-0 flex items-center justify-center w-9 h-9 rounded-[10px] border border-white/25 bg-white/10 text-white hover:bg-white/20";
+    "shrink-0 flex items-center justify-center w-9 h-9 rounded-[12px] border border-white/25 bg-white/10 text-white hover:bg-white/20";
   const toolbarBtnClass =
-    "flex h-10 items-center gap-1.5 rounded-lg px-3 text-[15px] bg-[var(--surface-alt)] text-[var(--text)] disabled:opacity-50 sm:h-9 sm:text-sm";
+    "flex h-10 items-center gap-1.5 rounded-full border border-[var(--border)] px-3.5 text-[15px] bg-[var(--surface)] text-[var(--text)] transition-colors hover:bg-[var(--surface-alt)] disabled:opacity-50 sm:h-9 sm:text-sm";
   const primaryBtnClass =
     "px-4 py-2 rounded-full bg-[var(--accent)] text-[var(--on-accent)] font-medium disabled:opacity-50";
   const dangerBtnClass =
     "px-4 py-2 rounded-full bg-[var(--danger)] text-white font-medium disabled:opacity-50";
-  // 选中行深蓝高亮（参考图），行内文字随之转白，见各行 sel 分支
+  // 选中行酒红高亮（暖色风格），行内文字随之转白，见各行 sel 分支
   const selectedRowClass = (key: string) =>
     selection.has(key)
-      ? "bg-[#17456e] text-white"
+      ? "bg-[#9c3040] text-white"
       : selecting
         ? "hover:bg-[var(--surface-alt)]"
         : "hover:bg-[var(--surface-alt)]/60";
@@ -3155,7 +3155,7 @@ export function App() {
               type="checkbox"
               data-no-longpress
               aria-label={`选择文件夹 ${folder.name}`}
-              className="hidden h-5 w-5 shrink-0 accent-[#0b57d0] sm:block"
+              className="hidden h-5 w-5 shrink-0 accent-[#b84e2e] sm:block"
               checked={selection.has(key)}
               onChange={() => toggleSelect(key)}
             />
@@ -3251,7 +3251,7 @@ export function App() {
               type="checkbox"
               data-no-longpress
               aria-label={`选择文件 ${file.name}`}
-              className="hidden h-5 w-5 shrink-0 accent-[#0b57d0] sm:block"
+              className="hidden h-5 w-5 shrink-0 accent-[#b84e2e] sm:block"
               checked={selection.has(key)}
               onChange={() => toggleSelect(key)}
             />
@@ -3374,9 +3374,9 @@ export function App() {
   const cardDotsClass =
     "absolute right-1 top-1 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-[var(--surface)]/85 text-[var(--dim)] shadow-sm backdrop-blur hover:bg-[var(--surface)]";
   const cardPreviewClass =
-    "relative flex aspect-[4/3] w-full cursor-pointer items-center justify-center overflow-hidden rounded-xl sm:rounded-[14px]";
+    "relative flex aspect-[4/3] w-full cursor-pointer items-center justify-center overflow-hidden rounded-[18px] sm:rounded-[20px]";
   const cardCheckboxClass =
-    "absolute left-2 top-2 z-10 hidden h-5 w-5 rounded accent-[#0b57d0] shadow sm:block";
+    "absolute left-2 top-2 z-10 hidden h-5 w-5 rounded accent-[#b84e2e] shadow sm:block";
   const cardBadgeWrapClass =
     "absolute bottom-1.5 left-1.5 z-10 rounded-md bg-[var(--surface)]/85 backdrop-blur";
   const renderFolderCard = (folder: FolderItem) => {
@@ -3387,7 +3387,7 @@ export function App() {
     return (
       <div
         key={key}
-        className={`relative flex h-full flex-col rounded-2xl p-1.5 transition-shadow select-none [-webkit-touch-callout:none] [touch-action:pan-y] sm:rounded-[20px] sm:p-2 sm:hover:shadow-md ${
+        className={`relative flex h-full flex-col rounded-[24px] p-1.5 shadow-[0_2px_10px_rgba(120,72,20,0.07)] transition-shadow select-none [-webkit-touch-callout:none] [touch-action:pan-y] sm:rounded-[26px] sm:p-2 sm:hover:shadow-md ${
           selected
             ? "bg-[var(--accent-soft)]/70 ring-2 ring-[var(--accent)]/60"
             : "bg-[var(--surface-alt)]"
@@ -3461,7 +3461,7 @@ export function App() {
     return (
       <div
         key={key}
-        className={`relative flex h-full flex-col rounded-2xl border p-1.5 transition-shadow select-none [-webkit-touch-callout:none] [touch-action:pan-y] sm:rounded-[20px] sm:p-2 sm:hover:shadow-md ${
+        className={`relative flex h-full flex-col rounded-[24px] border p-1.5 shadow-[0_2px_10px_rgba(120,72,20,0.07)] transition-shadow select-none [-webkit-touch-callout:none] [touch-action:pan-y] sm:rounded-[26px] sm:p-2 sm:hover:shadow-md ${
           selected
             ? "border-transparent bg-[var(--accent-soft)]/70 ring-2 ring-[var(--accent)]/60"
             : "border-[var(--border)] bg-[var(--surface)]"
@@ -3596,11 +3596,11 @@ export function App() {
   // 顶部下拉菜单统一样式（我的文件/类型/排序/授权/更多）
   // 四下拉手机等宽一格（w-full 撑满格子、文字截断不溢出），桌面自然宽
   const dropBtnClass =
-    "flex h-10 w-full min-w-0 items-center justify-center gap-1 rounded-full bg-[var(--surface-alt)] px-2 text-[13px] transition-colors hover:bg-[var(--border)] disabled:opacity-50 sm:w-auto sm:gap-1.5 sm:px-3.5 sm:text-sm";
+    "flex h-10 w-full min-w-0 items-center justify-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)] px-2 text-[13px] transition-colors hover:bg-[var(--surface-alt)] disabled:opacity-50 sm:w-auto sm:gap-1.5 sm:px-3.5 sm:text-sm";
   const dropBtnActiveClass =
-    "flex h-10 w-full min-w-0 items-center justify-center gap-1 rounded-full bg-[var(--accent-soft)] px-2 text-[13px] font-medium text-[var(--accent)] transition-colors disabled:opacity-50 sm:w-auto sm:gap-1.5 sm:px-3.5 sm:text-sm";
+    "flex h-10 w-full min-w-0 items-center justify-center gap-1 rounded-full border border-transparent bg-[#9c3040] px-2 text-[13px] font-medium text-[#fff8f0] transition-colors disabled:opacity-50 sm:w-auto sm:gap-1.5 sm:px-3.5 sm:text-sm";
   const dropPanelClass =
-    "menu-pop fixed z-[90] overflow-y-auto rounded-[20px] border border-[var(--border)] bg-[var(--surface)] py-2 shadow-2xl";
+    "menu-pop fixed z-[90] overflow-y-auto rounded-[24px] border border-[var(--border)] bg-[var(--surface)] py-2 shadow-[0_16px_40px_rgba(90,50,15,0.18)]";
   // 面板定位：贴按钮下方，横向夹紧在屏幕内（靠边自动改对齐），
   // 高度只占按钮下方到屏幕底部（手机再预留底部导航 96px），放不下且按钮在下半屏时向上翻。
   const topPanelStyle = (
@@ -3683,7 +3683,7 @@ export function App() {
                   setView("files");
                 }
               }}
-              className="h-11 w-full rounded-full bg-[var(--surface-alt)] border border-transparent pl-11 pr-10 text-sm outline-none focus:bg-[var(--surface)] focus:border-[var(--accent)] lg:h-12"
+              className="h-11 w-full rounded-full bg-[var(--surface)] border border-[var(--border)] pl-11 pr-10 text-sm outline-none focus:bg-[var(--surface)] focus:border-[var(--accent)] lg:h-12"
             />
             {searchInput && (
               <button
@@ -4084,7 +4084,7 @@ export function App() {
                       aria-label={`返回 ${crumb.name}`}
                       className={`px-1 py-0.5 rounded-full text-base ${
                         i === arr.length - 1
-                          ? "font-bold"
+                          ? "font-display text-[17px] font-bold"
                           : "text-[var(--dim)] hover:bg-[var(--surface-alt)]"
                       }`}
                       onClick={() => enterFolder(crumb.id)}
@@ -4100,7 +4100,7 @@ export function App() {
                 </span>
               ))}
             {searching && (
-              <span className="px-1 text-base font-bold">
+              <span className="px-1 font-display text-[17px] font-bold">
                 搜索「{searchQuery}」
                 <span className="ml-2 text-[13px] font-normal text-[var(--dim)]">
                   按文件名/备注匹配
@@ -4108,13 +4108,13 @@ export function App() {
               </span>
             )}
             {!searching && view === "recent" && (
-              <span className="text-base font-bold px-1">最近使用</span>
+              <span className="font-display text-[17px] font-bold px-1">最近使用</span>
             )}
             {!searching && view === "starred" && (
-              <span className="text-base font-bold px-1">已加星标</span>
+              <span className="font-display text-[17px] font-bold px-1">已加星标</span>
             )}
-            {view === "trash" && <span className="text-base font-bold px-1">回收站</span>}
-            {view === "storage" && <span className="text-base font-bold px-1">存储空间</span>}
+            {view === "trash" && <span className="font-display text-[17px] font-bold px-1">回收站</span>}
+            {view === "storage" && <span className="font-display text-[17px] font-bold px-1">存储空间</span>}
             {(view === "files" || searching) && (
               <span className="px-1 text-[13px] text-[var(--dim)] font-mono-num">
                 {visibleFolders.length + visibleFiles.length} 项
@@ -4339,7 +4339,7 @@ export function App() {
                 <input
                   type="checkbox"
                   aria-label="全选"
-                  className="w-5 h-5 accent-[#0b57d0]"
+                  className="w-5 h-5 accent-[#b84e2e]"
                   checked={allSelected}
                   ref={(el) => {
                     if (el) el.indeterminate = someSelected;
@@ -4405,7 +4405,7 @@ export function App() {
                     type="button"
                     aria-label="新建"
                     title="新建"
-                    className="mt-4 inline-flex h-14 w-14 items-center justify-center rounded-full bg-[var(--fab)] text-[var(--on-fab)] shadow-lg"
+                    className="mt-4 inline-flex h-14 w-14 items-center justify-center rounded-full bg-[var(--fab)] text-[var(--on-fab)] shadow-[0_8px_20px_rgba(184,78,46,0.35)]"
                     onClick={openNewModal}
                   >
                     <Icon d={PATHS.plus} size={28} />
@@ -4424,7 +4424,7 @@ export function App() {
                 <>
                   {visibleFolders.length > 0 && (
                     <>
-                      <h2 className="mt-2 mb-1.5 px-1 text-sm font-bold lg:text-[13px]">
+                      <h2 className="mt-2 mb-1.5 px-1 font-display text-base font-bold">
                         文件夹
                         <span className="ml-1.5 font-normal text-[var(--dim)]">{visibleFolders.length}</span>
                       </h2>
@@ -4435,7 +4435,7 @@ export function App() {
                   )}
                   {visibleFiles.length > 0 && (
                     <>
-                      <h2 className="mt-3 mb-1.5 px-1 text-sm font-bold lg:mt-4 lg:text-[13px]">
+                      <h2 className="mt-3 mb-1.5 px-1 font-display text-base font-bold lg:mt-4">
                         文件
                         <span className="ml-1.5 font-normal text-[var(--dim)]">{visibleFiles.length}</span>
                       </h2>
@@ -4448,7 +4448,7 @@ export function App() {
               ) : (
                 <section
                   aria-label={view === "trash" ? "回收站列表" : "文件列表"}
-                  className="-mx-2 mt-2 overflow-hidden rounded-[20px] border border-[var(--border)] bg-[var(--surface)] sm:mx-0"
+                  className="-mx-2 mt-2 overflow-hidden rounded-[24px] border border-[var(--border)] bg-[var(--surface)] sm:mx-0"
                 >
                   {renderDetailHeader()}
                   <div className="divide-y divide-[var(--border)]/70">
@@ -4663,7 +4663,7 @@ export function App() {
           type="button"
           aria-label="新建"
           title="新建"
-          className="fixed right-4 bottom-[96px] sm:bottom-safe-offset-6 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-[var(--fab)] text-[var(--on-fab)] shadow-lg"
+          className="fixed right-4 bottom-[96px] sm:bottom-safe-offset-6 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-[var(--fab)] text-[var(--on-fab)] shadow-[0_8px_20px_rgba(184,78,46,0.35)]"
           onClick={openNewModal}
         >
           <Icon d={PATHS.plus} size={28} />
@@ -4676,7 +4676,7 @@ export function App() {
           同样），高度压缩。手机底边 88px 预留应用底部导航，桌面
           offset-4；上传队列/提示坐在它上方。非模态，列表可继续勾选。 */}
       {view !== "storage" && selection.size > 0 && (
-        <div className="fixed left-[2%] right-[2%] sm:left-1/2 sm:right-auto sm:w-[min(640px,96vw)] sm:-translate-x-1/2 bottom-[88px] sm:bottom-safe-offset-4 z-40 rounded-[20px] bg-[var(--batch-bg)] px-1.5 py-1.5 text-[var(--batch-text)] shadow-xl">
+        <div className="fixed left-[2%] right-[2%] sm:left-1/2 sm:right-auto sm:w-[min(640px,96vw)] sm:-translate-x-1/2 bottom-[88px] sm:bottom-safe-offset-4 z-40 rounded-[24px] bg-[var(--batch-bg)] px-1.5 py-1.5 text-[var(--batch-text)] shadow-xl">
           <div role="toolbar" aria-label="批量操作" className="flex items-center gap-1">
             {view !== "trash" ? (
               <>
@@ -4975,7 +4975,7 @@ export function App() {
             aria-modal="true"
             aria-label="下载进度"
           >
-            <div className="relative w-full max-w-md rounded-2xl bg-[var(--surface)] shadow-2xl p-5">
+            <div className="relative w-full max-w-md rounded-[28px] bg-[var(--surface)] shadow-2xl p-5">
               <button
                 type="button"
                 aria-label="关闭并取消下载"
@@ -5107,9 +5107,9 @@ export function App() {
             className={
               isItemMenu
                 ? isDesktop
-                  ? "absolute overflow-y-auto rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl"
+                  ? "absolute overflow-y-auto rounded-[28px] border border-[var(--border)] bg-[var(--surface)] shadow-2xl"
                   : "absolute inset-x-0 bottom-0 max-h-[85dvh] overflow-y-auto rounded-t-3xl bg-[var(--surface)] shadow-2xl pb-[88px]"
-                : "relative w-full max-w-md max-h-full overflow-y-auto rounded-2xl bg-[var(--surface)] shadow-2xl"
+                : "relative w-full max-w-md max-h-full overflow-y-auto rounded-[28px] bg-[var(--surface)] shadow-2xl"
             }
           >
             {isItemMenu && !isDesktop && (
@@ -5352,7 +5352,7 @@ export function App() {
                         type="radio"
                         name="transfer-target"
                         aria-label={`${verb}到我的文件根目录`}
-                        className="w-5 h-5 shrink-0 accent-[#0b57d0]"
+                        className="w-5 h-5 shrink-0 accent-[#b84e2e]"
                         checked={transferTarget === null}
                         disabled={!rootWritable}
                         onChange={() => setTransferTarget(null)}
@@ -5379,7 +5379,7 @@ export function App() {
                             type="radio"
                             name="transfer-target"
                             aria-label={`${verb}到 ${f.path ?? f.name}`}
-                            className="w-5 h-5 shrink-0 accent-[#0b57d0]"
+                            className="w-5 h-5 shrink-0 accent-[#b84e2e]"
                             checked={transferTarget === f.id}
                             disabled={disabled}
                             onChange={() => setTransferTarget(f.id)}
@@ -6354,7 +6354,7 @@ export function App() {
         return (
         <div className="fixed inset-0 z-50 flex items-center justify-center px-3 py-4 sm:py-6 bg-black/60" role="dialog" aria-modal="true" aria-label={`预览 ${preview.file.name}`}>
           {/* 图片预览占满可用高度并放宽到大屏，整幅图按屏幕等比缩放、一屏看全 */}
-          <div className={`w-full max-h-full flex flex-col rounded-2xl bg-[var(--surface)] shadow-2xl overflow-hidden ${preview.kind === "image" ? "h-full max-w-5xl" : "max-w-3xl"}`}>
+          <div className={`w-full max-h-full flex flex-col rounded-[28px] bg-[var(--surface)] shadow-2xl overflow-hidden ${preview.kind === "image" ? "h-full max-w-5xl" : "max-w-3xl"}`}>
             <div className="flex shrink-0 items-start gap-2 px-4 py-3 border-b border-[var(--border)]">
               <div className="flex-1 min-w-0">
                 <h2 className="min-w-0 flex-1 font-medium"><NameText name={preview.file.name} /></h2>

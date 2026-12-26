@@ -20,33 +20,35 @@
 
 :root {
   color-scheme: light dark;
-  --bg: #f8fafd;
-  --surface: #ffffff;
-  --surface-alt: #eef2f7;
-  --text: #1f1f1f;
-  --dim: #5f6368;
-  --border: #e1e6ee;
-  --accent: #0b57d0;
-  --on-accent: #ffffff;
-  --accent-soft: #d3e3fd;
-  --fab: #c2e7ff;
-  --on-fab: #001d35;
-  --amber: #e8710a;
-  --on-amber: #ffffff;
-  --ok: #15803d;
-  --danger: #b3261e;
-  --brick: #b5503c;
-  /* 批量操作栏：日间暖米灰，与页面底色柔和拉开对比、不突兀 */
-  --batch-bg: #ece3d2;
-  --batch-text: #3d362a;
-  --batch-btn: #f8f3e8;
-  --batch-border: #d9cbb2;
-  /* 连体分段控件：选中浅底深图标、未选深底浅图标（夜间对应反色） */
-  --seg-bg: #4a4f55;
-  --seg-text: #f1f3f4;
-  --seg-on: #e9eef6;
-  --seg-on-text: #1f1f1f;
-  --radius: 16px;
+  /* 暖米色风格（主人 2026-12-26 定版，参照共同清单截图）：
+     奶油米底、暖白卡、米色输入框、陶土橙主按钮、酒红选中态、深棕字 */
+  --bg: #faf2e1;
+  --surface: #fffcf4;
+  --surface-alt: #f6ead2;
+  --text: #33231a;
+  --dim: #8a7461;
+  --border: #ead9bc;
+  --accent: #b84e2e;
+  --on-accent: #fff8f0;
+  --accent-soft: #f7dfc6;
+  --fab: #b84e2e;
+  --on-fab: #fff8f0;
+  --amber: #a86a0a;
+  --on-amber: #fff8f0;
+  --ok: #2f6b4f;
+  --danger: #9c3040;
+  --brick: #b04a32;
+  /* 批量操作栏：日间深一档米色，与页面底色柔和拉开对比、不突兀 */
+  --batch-bg: #f0dfc2;
+  --batch-text: #4a3826;
+  --batch-btn: #fff8ec;
+  --batch-border: #e0c9a3;
+  /* 连体分段控件：米色轨道、酒红选中（同截图选中胶囊） */
+  --seg-bg: #ecdcc0;
+  --seg-text: #8a7461;
+  --seg-on: #9c3040;
+  --seg-on-text: #fff8f0;
+  --radius: 20px;
   --space-surface: var(--surface);
   --space-surface-alt: var(--surface-alt);
   --space-muted: var(--dim);
@@ -56,31 +58,32 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #131314;
-    --surface: #1e1f20;
-    --surface-alt: #2a2c2e;
-    --text: #e3e3e3;
-    --dim: #9aa0a6;
-    --border: #333537;
-    --accent: #a8c7fa;
-    --on-accent: #062e6f;
-    --accent-soft: #004a77;
-    --fab: #004a77;
-    --on-fab: #c2e7ff;
-    --amber: #f9ab78;
-    --on-amber: #4a2400;
-    --ok: #4ade80;
-    --danger: #f2b8b5;
+    /* 夜间暖棕：深咖底、暖棕卡、陶土橙提亮、酒红选中 */
+    --bg: #211812;
+    --surface: #2d2119;
+    --surface-alt: #3a2b20;
+    --text: #f3e7d7;
+    --dim: #c0a98f;
+    --border: #4a3828;
+    --accent: #e08a5f;
+    --on-accent: #33190c;
+    --accent-soft: #57331f;
+    --fab: #c65f38;
+    --on-fab: #fff3e6;
+    --amber: #e0a83e;
+    --on-amber: #3a2403;
+    --ok: #7fc79a;
+    --danger: #e58a97;
     --brick: #e08a76;
-    /* 批量操作栏：夜间深蓝灰，比页面底色略亮一档、柔和可辨 */
-    --batch-bg: #2c3850;
-    --batch-text: #e7edf7;
-    --batch-btn: #3a4a68;
-    --batch-border: #4a5d82;
-    --seg-bg: #2e3135;
-    --seg-text: #c4c7c5;
-    --seg-on: #dbe4f5;
-    --seg-on-text: #1a1c1e;
+    /* 批量操作栏：夜间深暖棕，比页面底色略亮一档、柔和可辨 */
+    --batch-bg: #3d2c1e;
+    --batch-text: #f3e7d7;
+    --batch-btn: #4d3826;
+    --batch-border: #5d4630;
+    --seg-bg: #3a2b20;
+    --seg-text: #c0a98f;
+    --seg-on: #b84e2e;
+    --seg-on-text: #fff8f0;
   }
 }
 
