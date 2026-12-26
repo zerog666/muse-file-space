@@ -122,9 +122,22 @@
 // 桌面两侧另有箭头；点图片显隐上下工具栏（沉浸看图），双击/双点放大
 // 2.5 倍可拖动平移、再双击还原，左右滑动/方向键切张、下滑或点空白或
 // Esc 关闭；加载进度/取消/重试/缩略图先行/相邻预加载照旧。文本/PDF
-// 预览仍走原卡片弹窗不变。
+// 预览仍走原卡片弹窗不变。音频预览卡片与底层同宽，上方一条合并条
+// 显示缓冲与播放（空间版原样；蓝灰行内条只改 box 版，空间不改）。
+// 第二十三批（主人令传输显示与 box 版一致）：点传输图标不再弹底部队列
+// 面板，改进整页「传输」——全部/上传/下载/已完成/已失败五页签带计数，
+// 上传与下载共用一张任务表（文件/方向/大小/进度/速度/状态/操作，
+// 进行中在上、已结束靠后），可暂停/继续/取消、全部取消、清除已完成/
+// 失败记录，记录保留到手动清除；后台上传时左下角胶囊显示还剩个数与
+// 总进度，点它同样进传输页。
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState
+} from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   SafeAreaTopScrim,
@@ -240,10 +253,19 @@ const TEXT_EXTS = new Set([
   "sh", "yml", "yaml", "toml", "ini", "conf", "srt", "ass", "lrc",
 ]);
 const IMAGE_EXTS = new Set(["jpg", "jpeg", "png", "gif", "webp", "bmp", "svg", "avif"]);
+const AUDIO_EXTS = new Set(["mp3", "wav", "flac", "m4a", "aac", "ogg", "opus", "wma", "ape", "mid", "midi"]);
+// 音频 Blob 类型兜底：上传时存的 mime 不是 audio/* 时按扩展名给，
+// 否则浏览器原生播放器可能拒绝播放。
+const AUDIO_MIME: Record<string, string> = {
+  mp3: "audio/mpeg", wav: "audio/wav", flac: "audio/flac", m4a: "audio/mp4",
+  aac: "audio/aac", ogg: "audio/ogg", opus: "audio/ogg", wma: "audio/x-ms-wma",
+  ape: "audio/ape", mid: "audio/midi", midi: "audio/midi",
+};
 
-function previewKind(file: FileItem): "text" | "image" | "pdf" | "other" {
+function previewKind(file: FileItem): "text" | "image" | "pdf" | "audio" | "other" {
   if (file.ext === "pdf" || file.mime === "application/pdf") return "pdf";
   if (IMAGE_EXTS.has(file.ext) || file.mime.startsWith("image/")) return "image";
+  if (AUDIO_EXTS.has(file.ext) || file.mime.startsWith("audio/")) return "audio";
   if (TEXT_EXTS.has(file.ext) || file.mime.startsWith("text/")) return "text";
   return "other";
 }
@@ -308,12 +330,350 @@ const PATHS = {
   sortLines: "M3 18h6v-2H3v2zM3 6v2h18V6H3zm0 7h12v-2H3v2z",
   pause: "M6 19h4V5H6v14zm8-14v14h4V5h-4z",
   play: "M8 5v14l11-7z",
+  volumeUp:
+    "M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z",
+  volumeOff:
+    "M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z",
+  volumeDown:
+    "M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02z",
   arrowUp: "M4 12l1.41 1.41L11 7.83V20h2V7.83l5.58 5.59L20 12l-8-8-8 8z",
   arrowDown: "M20 12l-1.41-1.41L13 16.17V4h-2v12.17l-5.58-5.59L4 12l8 8 8-8z",
   info: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z",
   // 传输（上下双箭头，与 box 版传输图标一致）
   transfer: "M16 17.01V10h-2v7.01h-3L15 21l4-3.99h-3zM9 3L5 6.99h3V14h2V6.99h3L9 3z",
 };
+
+// ---------- 音频预览播放器（单进度条，主人 2026-12-26 定版） ----------
+// 只有一条进度条：蓝色段 = 已播放，灰色段 = 已缓冲（分片下载进度，
+// 文件拼完后整条已缓冲），不再叠原生 <audio controls> 的第二条；
+// 播放/暂停、时间、音量自绘，点按/拖动进度条可跳转，方向键 ±5 秒；
+// 点音量（原静音）键弹出音量条，可拖动调节大小，也可一键静音/恢复，
+// 音量记在本机，下次预览沿用。
+function formatAudioTime(sec: number): string {
+  if (!Number.isFinite(sec) || sec < 0) return "0:00";
+  const total = Math.floor(sec);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const ss = String(s).padStart(2, "0");
+  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
+}
+
+function AudioPreviewPlayer({
+  name,
+  url,
+  bufferPct,
+  bufferText,
+  onCancel,
+}: {
+  name: string;
+  // 空串 = 还在缓冲（分片没拼完），有值 = 可播放
+  url: string;
+  bufferPct: number | null;
+  bufferText: string;
+  onCancel: () => void;
+}) {
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const barRef = useRef<HTMLDivElement | null>(null);
+  const volumeWrapRef = useRef<HTMLDivElement | null>(null);
+  const scrubbingRef = useRef(false);
+  // 静音前音量：拖到 0 或一键静音后，恢复时回到这个值
+  const lastVolumeRef = useRef(1);
+  const [playing, setPlaying] = useState(false);
+  const [muted, setMuted] = useState(false);
+  const [volume, setVolume] = useState<number>(() => {
+    try {
+      const raw = localStorage.getItem("wenjian-audio-volume");
+      if (raw === null || raw === "") return 1;
+      const saved = Number(raw);
+      return Number.isFinite(saved) && saved >= 0 && saved <= 1 ? saved : 1;
+    } catch {
+      return 1;
+    }
+  });
+  const [volumeOpen, setVolumeOpen] = useState(false);
+  const [current, setCurrent] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [playError, setPlayError] = useState("");
+  const buffering = !url;
+  const bufferedPct = buffering ? (bufferPct ?? 0) : 100;
+  const playedPct =
+    duration > 0 ? Math.min(100, Math.round((current / duration) * 100)) : 0;
+  const silent = muted || volume === 0;
+  const volumePct = Math.round((silent ? 0 : volume) * 100);
+
+  useEffect(() => {
+    setPlaying(false);
+    setCurrent(0);
+    setDuration(0);
+    setPlayError("");
+    setVolumeOpen(false);
+  }, [url]);
+
+  // 音量/静音同步到 <audio>（新文件就绪、拖动音量条时都走这里）
+  useEffect(() => {
+    const a = audioRef.current;
+    if (!a) return;
+    a.volume = volume;
+    a.muted = muted;
+  }, [volume, muted, url]);
+
+  // 音量面板打开时：点面板外或按 Esc 收起
+  useEffect(() => {
+    if (!volumeOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (!volumeWrapRef.current?.contains(e.target as Node)) {
+        setVolumeOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setVolumeOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [volumeOpen]);
+
+  const applyVolume = (v: number) => {
+    const next = Math.min(1, Math.max(0, v));
+    if (next > 0) {
+      lastVolumeRef.current = next;
+      setMuted(false);
+    }
+    setVolume(next);
+    try {
+      localStorage.setItem("wenjian-audio-volume", String(next));
+    } catch {
+      // 存不了就算了，本次预览内仍生效
+    }
+  };
+
+  const toggleMute = () => {
+    if (silent) {
+      setMuted(false);
+      if (volume === 0) {
+        applyVolume(lastVolumeRef.current > 0 ? lastVolumeRef.current : 0.5);
+      }
+    } else {
+      lastVolumeRef.current = volume;
+      setMuted(true);
+    }
+  };
+
+  const togglePlay = () => {
+    const a = audioRef.current;
+    if (!a) return;
+    if (a.paused || a.ended) {
+      if (a.ended) a.currentTime = 0;
+      void a.play().catch(() => setPlaying(false));
+    } else {
+      a.pause();
+    }
+  };
+
+  const seekToRatio = (ratio: number) => {
+    const a = audioRef.current;
+    if (!a || !(duration > 0)) return;
+    const t = Math.min(duration, Math.max(0, ratio * duration));
+    a.currentTime = t;
+    setCurrent(t);
+  };
+
+  const ratioFromPointer = (clientX: number): number => {
+    const el = barRef.current;
+    if (!el) return 0;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0) return 0;
+    return Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+  };
+
+  return (
+    <div className="py-2">
+      <div className="flex w-full items-center gap-2 rounded-full bg-[var(--surface-alt)] px-3 py-2 sm:gap-3 sm:px-4">
+        <button
+          type="button"
+          aria-label={playing ? `暂停 ${name}` : `播放 ${name}`}
+          disabled={buffering}
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--text)] disabled:opacity-40"
+          onClick={togglePlay}
+        >
+          <Icon d={playing ? PATHS.pause : PATHS.play} size={22} />
+        </button>
+        <span className="shrink-0 text-sm text-[var(--text)] font-mono-num">
+          {formatAudioTime(current)} / {formatAudioTime(duration)}
+        </span>
+        <div
+          ref={barRef}
+          role="slider"
+          aria-label={`音频进度，${bufferText}`}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={buffering ? bufferedPct : playedPct}
+          aria-valuetext={
+            buffering
+              ? `已缓冲 ${bufferedPct}%`
+              : `已播放 ${playedPct}%，${formatAudioTime(current)} / ${formatAudioTime(duration)}`
+          }
+          tabIndex={buffering ? -1 : 0}
+          className="relative flex h-9 min-w-0 flex-1 cursor-pointer touch-none items-center"
+          onPointerDown={(e) => {
+            if (buffering) return;
+            scrubbingRef.current = true;
+            e.currentTarget.setPointerCapture(e.pointerId);
+            seekToRatio(ratioFromPointer(e.clientX));
+          }}
+          onPointerMove={(e) => {
+            if (scrubbingRef.current) seekToRatio(ratioFromPointer(e.clientX));
+          }}
+          onPointerUp={() => {
+            scrubbingRef.current = false;
+          }}
+          onPointerCancel={() => {
+            scrubbingRef.current = false;
+          }}
+          onKeyDown={(e) => {
+            if (buffering || !(duration > 0)) return;
+            if (e.key === "ArrowRight") {
+              e.preventDefault();
+              seekToRatio((current + 5) / duration);
+            } else if (e.key === "ArrowLeft") {
+              e.preventDefault();
+              seekToRatio((current - 5) / duration);
+            } else if (e.key === "Home") {
+              e.preventDefault();
+              seekToRatio(0);
+            } else if (e.key === "End") {
+              e.preventDefault();
+              seekToRatio(1);
+            }
+          }}
+        >
+          <div className="relative h-2 w-full overflow-hidden rounded-full bg-[var(--border)]">
+            <div
+              className={`absolute inset-y-0 left-0 rounded-full bg-[#9a938c] transition-[width] ${
+                buffering && bufferPct === null ? "animate-pulse" : ""
+              }`}
+              style={{
+                width: `${buffering && bufferPct === null ? 33 : bufferedPct}%`,
+              }}
+            />
+            <div
+              className="absolute inset-y-0 left-0 rounded-full bg-[var(--transfer-progress)]"
+              style={{ width: `${playedPct}%` }}
+            />
+          </div>
+          {!buffering && (
+            <div
+              className="pointer-events-none absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[var(--transfer-progress)] shadow"
+              style={{ left: `${playedPct}%` }}
+            />
+          )}
+        </div>
+        <div ref={volumeWrapRef} className="relative shrink-0">
+          <button
+            type="button"
+            aria-label={`调节音量，当前 ${volumePct}%`}
+            aria-expanded={volumeOpen}
+            disabled={buffering}
+            className="flex h-9 w-9 items-center justify-center rounded-full text-[var(--text)] disabled:opacity-40"
+            onClick={() => setVolumeOpen((open) => !open)}
+          >
+            <Icon
+              d={
+                silent
+                  ? PATHS.volumeOff
+                  : volume < 0.5
+                    ? PATHS.volumeDown
+                    : PATHS.volumeUp
+              }
+              size={22}
+            />
+          </button>
+          {volumeOpen && (
+            <div className="menu-pop absolute right-0 top-full z-10 mt-2 flex w-60 max-w-[calc(100vw-3rem)] items-center gap-2 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 shadow-xl">
+              <button
+                type="button"
+                aria-label={silent ? "取消静音" : "静音"}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--text)]"
+                onClick={toggleMute}
+              >
+                <Icon
+                  d={
+                    silent
+                      ? PATHS.volumeOff
+                      : volume < 0.5
+                        ? PATHS.volumeDown
+                        : PATHS.volumeUp
+                  }
+                  size={20}
+                />
+              </button>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={1}
+                value={volumePct}
+                aria-label="音量大小"
+                className="h-9 min-w-0 flex-1 cursor-pointer accent-[var(--transfer-progress)]"
+                onChange={(e) => applyVolume(Number(e.target.value) / 100)}
+              />
+              <span className="w-10 shrink-0 text-right text-sm text-[var(--text)] font-mono-num">
+                {volumePct}%
+              </span>
+            </div>
+          )}
+        </div>
+      </div>
+      <p className="mt-2 text-sm text-[var(--dim)] font-mono-num">
+        {buffering && bufferPct === null
+          ? bufferText
+          : `已缓冲 ${bufferedPct}% · 已播放 ${playedPct}%`}
+      </p>
+      {buffering ? (
+        <div className="mt-3 flex justify-end">
+          <button
+            type="button"
+            aria-label="取消音频加载"
+            className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-sm text-[var(--dim)]"
+            onClick={onCancel}
+          >
+            取消加载
+          </button>
+        </div>
+      ) : (
+        <audio
+          ref={audioRef}
+          src={url}
+          autoPlay
+          preload="auto"
+          aria-label={`播放 ${name}`}
+          className="hidden"
+          onLoadedMetadata={(e) => {
+            const a = e.currentTarget;
+            if (Number.isFinite(a.duration)) setDuration(a.duration);
+          }}
+          onDurationChange={(e) => {
+            const a = e.currentTarget;
+            if (Number.isFinite(a.duration)) setDuration(a.duration);
+          }}
+          onTimeUpdate={(e) => setCurrent(e.currentTarget.currentTime)}
+          onPlay={() => setPlaying(true)}
+          onPause={() => setPlaying(false)}
+          onEnded={(e) => {
+            setPlaying(false);
+            setCurrent(e.currentTarget.duration || duration);
+          }}
+          onError={() => setPlayError("音频播放失败，可下载后播放。")}
+        />
+      )}
+      {playError && <p className="mt-2 text-sm text-[var(--danger)]">{playError}</p>}
+    </div>
+  );
+}
 
 type SortKey =
   | "nameAsc" | "nameDesc"
@@ -384,7 +744,6 @@ function savePref(key: string, value: string) {
 }
 
 const ARCHIVE_EXTS = new Set(["zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "xz", "zst"]);
-const AUDIO_EXTS = new Set(["mp3", "wav", "flac", "m4a", "aac", "ogg", "opus", "wma", "ape", "mid", "midi"]);
 const VIDEO_EXTS = new Set(["mp4", "mkv", "mov", "avi", "webm", "flv", "m4v", "wmv", "mpg", "mpeg", "3gp", "ts"]);
 function fileIconPath(file: FileItem): string {
   const kind = previewKind(file);
@@ -730,12 +1089,22 @@ interface QueueItem {
   message: string;
   fileId: number | null;
   cancelled: boolean;
+  // 传输页用：暂停（停在分片之间）、当前速度、所属批次（胶囊总进度口径）
+  paused: boolean;
+  pauseWaiters: (() => void)[];
+  speed: number;
+  batch: number;
 }
 
 class PermanentError extends Error {}
 class CancelledError extends Error {}
 
 let queueKeySeq = 1;
+
+function wakeQueueItem(item: QueueItem) {
+  const waiters = item.pauseWaiters.splice(0);
+  for (const wake of waiters) wake();
+}
 
 async function uploadOne(item: QueueItem, bump: () => void): Promise<"done" | "skipped"> {
   const { file } = item;
@@ -773,7 +1142,7 @@ async function uploadOne(item: QueueItem, bump: () => void): Promise<"done" | "s
       bump();
       return "done";
     } catch (err) {
-      if (item.cancelled) throw new CancelledError("已丢弃");
+      if (item.cancelled) throw new CancelledError("已取消");
       item.message = `直传失败（${err instanceof Error ? err.message : "未知错误"}），改走分片上传…`;
       bump();
     }
@@ -799,7 +1168,11 @@ async function uploadOne(item: QueueItem, bump: () => void): Promise<"done" | "s
   bump();
   for (let idx = 0; idx < chunkCount; idx += 1) {
     if (existing.has(idx)) continue;
-    if (item.cancelled) throw new CancelledError("已丢弃");
+    // 暂停停在分片之间（与 box 版一致）；取消唤醒后在这里退出清理
+    while (item.paused && !item.cancelled) {
+      await new Promise<void>((resolve) => item.pauseWaiters.push(resolve));
+    }
+    if (item.cancelled) throw new CancelledError("已取消");
     const slice = file.slice(idx * CHUNK_SIZE, Math.min(file.size, (idx + 1) * CHUNK_SIZE));
     const bytes = new Uint8Array(await slice.arrayBuffer());
     const hash = await sha256Hex(bytes);
@@ -812,7 +1185,7 @@ async function uploadOne(item: QueueItem, bump: () => void): Promise<"done" | "s
     item.uploadedBytes += bytes.length;
     bump();
   }
-  if (item.cancelled) throw new CancelledError("已丢弃");
+  if (item.cancelled) throw new CancelledError("已取消");
   await api.completeUpload({ fileId: init.fileId });
   item.uploadedBytes = file.size;
   bump();
@@ -858,7 +1231,68 @@ async function downloadGate(control: DownloadControl): Promise<void> {
   if (control.cancelled) throw new DownloadCancelledError();
 }
 
-type View = "files" | "recent" | "starred" | "trash" | "storage";
+// ---------- 传输页（与 box 版一致）：上传与下载共用一张任务表 ----------
+type TransferStatus =
+  | "waiting"
+  | "active"
+  | "paused"
+  | "done"
+  | "failed"
+  | "cancelled"
+  | "skipped";
+type TransferTab = "all" | "up" | "down" | "done" | "failed";
+const TRANSFER_TABS: { key: TransferTab; label: string }[] = [
+  { key: "all", label: "全部" },
+  { key: "up", label: "上传" },
+  { key: "down", label: "下载" },
+  { key: "done", label: "已完成" },
+  { key: "failed", label: "已失败" },
+];
+const TRANSFER_LABEL: Record<TransferStatus, string> = {
+  waiting: "等待中",
+  active: "传输中",
+  paused: "已暂停",
+  done: "已完成",
+  failed: "失败",
+  cancelled: "已取消",
+  skipped: "重复跳过",
+};
+interface TransferTaskView {
+  id: string;
+  seq: number;
+  dir: "up" | "down";
+  name: string;
+  size: number;
+  done: number;
+  status: TransferStatus;
+  note: string;
+  speed: number;
+  running: boolean;
+  paused: boolean;
+  actionsDisabled?: boolean;
+  onToggle?: () => void;
+  onCancel?: () => void;
+}
+// 页签口径同 box：上传/下载只列进行中，已失败含失败/取消/跳过
+function transferInTab(t: TransferTaskView, tab: TransferTab): boolean {
+  if (tab === "all") return true;
+  if (tab === "up") return t.dir === "up" && t.running;
+  if (tab === "down") return t.dir === "down" && t.running;
+  if (tab === "done") return t.status === "done";
+  return t.status === "failed" || t.status === "cancelled" || t.status === "skipped";
+}
+// 下载任务记录：与进度弹窗同步，结束后保留在传输页直到手动清除
+interface DownloadTaskRecord {
+  key: number;
+  name: string;
+  size: number;
+  done: number;
+  status: "active" | "paused" | "done" | "failed" | "cancelled";
+  note: string;
+  speed: number;
+}
+
+type View = "files" | "recent" | "starred" | "trash" | "storage" | "transfers";
 // 三点菜单锚点：桌面版下拉贴着按钮定位（按钮的视口矩形）
 interface MenuAnchor {
   left: number;
@@ -902,7 +1336,7 @@ interface BatchRenameItem {
 
 interface Preview {
   file: FileItem;
-  kind: "text" | "image" | "pdf" | "other";
+  kind: "text" | "image" | "pdf" | "audio" | "other";
   // 图片连续预览：打开时同列图片的顺序快照（含当前张），非图片为空。
   gallery: FileItem[];
   loading: boolean;
@@ -1023,11 +1457,12 @@ export function App() {
   // 取消/失败只给简短 toast。
   const openNewModal = () => setModal({ type: "new" });
   const [dragging, setDragging] = useState(false);
-  // 队列面板开关：默认收起，入队时打开；「后台传输」/传输按钮收起，
-  // 全部传完自动消失。收起只是藏面板，上传引擎照常跑。
-  const [queuePanelOpen, setQueuePanelOpen] = useState(false);
+  // 传输页页签（全部/上传/下载/已完成/已失败，与 box 版一致）
+  const [transferTab, setTransferTab] = useState<TransferTab>("all");
   const [downloadState, setDownloadState] = useState<DownloadState | null>(null);
   const downloadControlRef = useRef<DownloadControl | null>(null);
+  const downloadRecordsRef = useRef<DownloadTaskRecord[]>([]);
+  const activeDownloadRecordRef = useRef<DownloadTaskRecord | null>(null);
   // 排序默认名称、文件夹在前；排序与视图状态记住（localStorage）
   const [sortKey, setSortKey] = useState<SortKey>(loadSortPref);
   // 顶部下拉菜单（我的文件/类型/排序/授权/更多），同一时间只开一个，点外/Esc 关闭。
@@ -1201,8 +1636,10 @@ export function App() {
   // 文件夹批量入队进行中计数：建目录/分组入队没结束前不判「全部传完」，
   // 免得先入队的文件传完就误报完成、面板闪关。
   const enqueueBatchDepthRef = useRef(0);
-  // 已自动收起过的那批记录签名：失败记录保留后用户点开查看，不再被自动关。
-  const autoDismissedRef = useRef("");
+  // 批次序号（后台胶囊总进度口径）与已汇总 toast 过的记录（记录保留在
+  // 传输页直到手动清除，汇总只报新结束的那批，不重复报旧记录）。
+  const batchSeqRef = useRef(0);
+  const toastedKeysRef = useRef<Set<number>>(new Set());
 
   const processItem = useCallback(
     async (item: QueueItem) => {
@@ -1212,6 +1649,8 @@ export function App() {
       try {
         const result = await uploadOne(item, bumpQueue);
         item.status = result;
+        item.paused = false;
+        item.speed = 0;
         if (result === "done") item.message = "上传完成";
         // 传完/跳过后释放去重键，之后再选同一文件还能正常入队
         // （同文件夹同名同大小由服务端判跳过，不靠这里拦）。
@@ -1221,7 +1660,9 @@ export function App() {
       } catch (err) {
         if (err instanceof CancelledError || item.cancelled) {
           item.status = "discarded";
-          item.message = "已丢弃，未完成分片已清理";
+          item.paused = false;
+          item.speed = 0;
+          item.message = "已取消，未完成分片已清理";
           seenRef.current.delete(item.dedupeKey);
           if (item.fileId !== null) {
             await api.abortUpload({ fileId: item.fileId }).catch(() => undefined);
@@ -1248,7 +1689,9 @@ export function App() {
           }, delay);
         } else {
           item.status = "failed";
-          item.message = `上传失败，已丢弃并清理未完成分片。原因：${reason}`;
+          item.paused = false;
+          item.speed = 0;
+          item.message = `上传失败，未完成分片已清理。原因：${reason}`;
           seenRef.current.delete(item.dedupeKey);
           if (item.fileId !== null) {
             await api.abortUpload({ fileId: item.fileId }).catch(() => undefined);
@@ -1264,7 +1707,7 @@ export function App() {
 
   const ensureWorkers = useCallback(() => {
     while (workersRef.current < 2) {
-      const next = queueRef.current.find((q) => q.status === "queued");
+      const next = queueRef.current.find((q) => q.status === "queued" && !q.paused);
       if (!next) return;
       workersRef.current += 1;
       void processItem(next).finally(() => {
@@ -1282,8 +1725,13 @@ export function App() {
         showToast("当前文件夹只读，不能上传");
         return 0;
       }
-      // 选文件后队列面板立刻出现
-      setQueuePanelOpen(true);
+      // 后台上传：不弹面板，左下角胶囊显示进度，点传输图标看传输页。
+      // 没有进行中任务时新开一批，胶囊总进度只算本批。
+      const activeItem = queueRef.current.find(
+        (q) => q.status === "queued" || q.status === "uploading" || q.status === "retry-wait",
+      );
+      if (!activeItem) batchSeqRef.current += 1;
+      const batch = activeItem ? activeItem.batch : batchSeqRef.current;
       const items: QueueItem[] = files.map((file) => {
         const dedupeKey = `${targetFolderId ?? "root"}\n${file.name}\n${file.size}`;
         const dupInBatch = seenRef.current.has(dedupeKey);
@@ -1299,6 +1747,10 @@ export function App() {
           message: dupInBatch ? "本批已有同名同大小文件，自动跳过" : "排队中",
           fileId: null,
           cancelled: false,
+          paused: false,
+          pauseWaiters: [],
+          speed: 0,
+          batch,
         };
       });
       queueRef.current = [...queueRef.current, ...items];
@@ -1309,13 +1761,37 @@ export function App() {
     [bumpQueue, ensureWorkers, showToast],
   );
 
+  const togglePauseItem = useCallback(
+    (item: QueueItem) => {
+      if (
+        item.status !== "queued" &&
+        item.status !== "uploading" &&
+        item.status !== "retry-wait"
+      ) {
+        return;
+      }
+      item.paused = !item.paused;
+      if (item.paused) {
+        item.speed = 0;
+      } else {
+        wakeQueueItem(item);
+        ensureWorkers();
+      }
+      bumpQueue();
+    },
+    [bumpQueue, ensureWorkers],
+  );
+
   const discardItem = useCallback(
     (item: QueueItem) => {
       item.cancelled = true;
+      item.paused = false;
+      item.speed = 0;
+      wakeQueueItem(item);
       seenRef.current.delete(item.dedupeKey);
       if (item.status === "queued" || item.status === "retry-wait") {
         item.status = "discarded";
-        item.message = "已丢弃";
+        item.message = "已取消";
         if (item.fileId !== null) {
           void api.abortUpload({ fileId: item.fileId }).catch(() => undefined);
           item.fileId = null;
@@ -1323,7 +1799,7 @@ export function App() {
         bumpQueue();
         invalidateAll();
       } else if (item.status === "uploading") {
-        item.message = "正在丢弃…";
+        item.message = "正在取消…";
         bumpQueue();
       }
     },
@@ -1336,39 +1812,65 @@ export function App() {
     [],
   );
 
-  // 全部传完：面板停留几秒看汇总（有失败停久一点），然后自动消失，
-  // 完成/跳过/丢弃记录一并清掉；失败记录保留，传输按钮红徽标
-  // 提示，点开能看原因、手动清除。后台状态下传完同样自动清并 toast。
+  // 全部传完 toast 汇总（口径同 box）；记录保留在传输页直到手动清除，
+  // 汇总只报新结束的那批，旧记录不重复报。
   useEffect(() => {
     const q = queueRef.current;
     if (q.length === 0 || enqueueBatchDepthRef.current > 0) return;
     if (q.some(isQueueActive)) return;
-    const signature = q.map((i) => i.key).join(",");
-    if (autoDismissedRef.current === signature) return;
-    const done = q.filter((i) => i.status === "done").length;
-    const skipped = q.filter((i) => i.status === "skipped").length;
-    const failed = q.filter((i) => i.status === "failed").length;
-    const timer = window.setTimeout(
-      () => {
-        const cur = queueRef.current;
-        if (cur.some(isQueueActive) || enqueueBatchDepthRef.current > 0) return;
-        const remaining = cur.filter((i) => i.status === "failed");
-        autoDismissedRef.current = remaining.map((i) => i.key).join(",");
-        queueRef.current = remaining;
-        setQueuePanelOpen(false);
-        bumpQueue();
-        if (done + skipped + failed > 0) {
-          showToast(
-            failed > 0
-              ? `传输结束：完成 ${done}，跳过 ${skipped}，失败 ${failed}（点传输按钮看原因）`
-              : `上传完成：完成 ${done}${skipped > 0 ? `，跳过 ${skipped}` : ""}`,
-          );
-        }
-      },
-      failed > 0 ? 6000 : 3000,
-    );
+    const fresh = q.filter((i) => !toastedKeysRef.current.has(i.key));
+    if (fresh.length === 0) return;
+    const timer = window.setTimeout(() => {
+      const cur = queueRef.current;
+      if (cur.some(isQueueActive) || enqueueBatchDepthRef.current > 0) return;
+      const nowFresh = cur.filter((i) => !toastedKeysRef.current.has(i.key));
+      if (nowFresh.length === 0) return;
+      for (const i of nowFresh) toastedKeysRef.current.add(i.key);
+      const done = nowFresh.filter((i) => i.status === "done").length;
+      const skipped = nowFresh.filter((i) => i.status === "skipped").length;
+      const failed = nowFresh.filter((i) => i.status === "failed").length;
+      if (done + skipped + failed > 0) {
+        showToast(
+          `上传完成：成功 ${done}，重复跳过 ${skipped}，失败 ${failed}${
+            failed > 0 ? "（点传输图标看原因）" : ""
+          }`,
+        );
+      }
+    }, 600);
     return () => window.clearTimeout(timer);
-  }, [queueVersion, bumpQueue, isQueueActive, showToast]);
+  }, [queueVersion, isQueueActive, showToast]);
+
+  // 传输速度采样：每 500ms 按已传字节差算速度（上传/下载共用），
+  // 有进行中任务时顺带刷新传输页与后台胶囊的进度。
+  const speedSampleRef = useRef<Map<string, { bytes: number; at: number }>>(new Map());
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      const sample = (id: string, bytes: number, running: boolean): number => {
+        const prev = speedSampleRef.current.get(id);
+        speedSampleRef.current.set(id, { bytes, at: now });
+        if (!running || !prev || now - prev.at < 400) return 0;
+        return Math.max(0, ((bytes - prev.bytes) * 1000) / (now - prev.at));
+      };
+      let anyActive = false;
+      for (const item of queueRef.current) {
+        if (item.status === "uploading" && !item.paused) {
+          anyActive = true;
+          item.speed = sample(`up-${item.key}`, item.uploadedBytes, true);
+        } else if (item.status === "queued" || item.status === "retry-wait") {
+          anyActive = true;
+        }
+      }
+      const rec = activeDownloadRecordRef.current;
+      if (rec && (rec.status === "active" || rec.status === "paused")) {
+        anyActive = true;
+        rec.speed =
+          rec.status === "active" ? sample(`down-${rec.key}`, rec.done, true) : 0;
+      }
+      if (anyActive) bumpQueue();
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [bumpQueue]);
 
   // 上传中申请屏幕常亮，防息屏把传输掐断；传完释放。切到别的 App
   // 回来（visibilitychange）自动续跑队列，排队/等待重试的不用手动点。
@@ -1484,7 +1986,7 @@ export function App() {
   // 幂等），再按目标子文件夹分组入队，保留目录结构。emptyDirs 是
   // showDirectoryPicker 读到的全部目录（含空文件夹），input 路径传空数组。
   // 逐项隔离失败：一个子目录建失败只丢它下面的文件，其余照常入队；
-  // 选完立刻关弹窗、开队列面板，进度马上可见。
+  // 选完立刻关弹窗，后台胶囊显示进度，点传输图标看传输页。
   const enqueueFolderEntriesInner = useCallback(
     async (
       entries: { file: File; relPath: string }[],
@@ -1496,7 +1998,6 @@ export function App() {
       }
       setModal(null);
       setView("files");
-      setQueuePanelOpen(true);
       const dirIds = new Map<string, number | null>([["", folderId]]);
       const failedDirs = new Map<string, string>();
       const ensureDir = async (dirPath: string): Promise<number | null> => {
@@ -1826,7 +2327,8 @@ export function App() {
   }, [folderId, view, searchQuery, typeFilter]);
 
   // ---------- 数据 ----------
-  const searching = searchQuery.length > 0 && view !== "trash" && view !== "storage";
+  const searching =
+    searchQuery.length > 0 && view !== "trash" && view !== "storage" && view !== "transfers";
   const listQuery = useQuery({
     queryKey: ["listFolder", folderId],
     queryFn: () => api.listFolder({ folderId }),
@@ -2186,14 +2688,26 @@ export function App() {
   );
 
   // 开一个下载任务并弹出进度窗；已有下载在跑时拒绝并提示。
+  // 同时在传输页登记一条下载记录，弹窗与传输页共用同一状态。
   const beginDownload = useCallback(
-    (title: string): DownloadControl | null => {
+    (title: string, taskName?: string): DownloadControl | null => {
       if (downloadControlRef.current) {
         showToast("已有下载进行中，先等它完成或取消它再下新的");
         return null;
       }
       const control: DownloadControl = { paused: false, cancelled: false, waiters: [] };
       downloadControlRef.current = control;
+      const record: DownloadTaskRecord = {
+        key: queueKeySeq++,
+        name: taskName ?? title,
+        size: 0,
+        done: 0,
+        status: "active",
+        note: "",
+        speed: 0,
+      };
+      downloadRecordsRef.current = [...downloadRecordsRef.current, record];
+      activeDownloadRecordRef.current = record;
       setDownloadState({
         title,
         current: "准备中…",
@@ -2204,21 +2718,52 @@ export function App() {
         fileIndex: 0,
         fileCount: 0,
       });
+      bumpQueue();
       return control;
     },
-    [showToast],
+    [bumpQueue, showToast],
   );
 
-  const endDownload = useCallback((control: DownloadControl) => {
-    if (downloadControlRef.current === control) {
-      downloadControlRef.current = null;
-      setDownloadState(null);
-    }
-  }, []);
+  const endDownload = useCallback(
+    (
+      control: DownloadControl,
+      outcome?: {
+        status: "done" | "failed" | "cancelled";
+        note?: string;
+        name?: string;
+      },
+    ) => {
+      const record = activeDownloadRecordRef.current;
+      if (record && (record.status === "active" || record.status === "paused")) {
+        record.status = control.cancelled
+          ? "cancelled"
+          : (outcome?.status ?? "done");
+        if (outcome?.note) record.note = outcome.note;
+        if (outcome?.name) record.name = outcome.name;
+        if (record.status === "done") record.done = record.size || record.done;
+        record.speed = 0;
+      }
+      activeDownloadRecordRef.current = null;
+      if (downloadControlRef.current === control) {
+        downloadControlRef.current = null;
+        setDownloadState(null);
+      }
+      bumpQueue();
+    },
+    [bumpQueue],
+  );
 
   const patchDownload = useCallback(
     (control: DownloadControl, patch: Partial<DownloadState>) => {
       if (downloadControlRef.current !== control) return;
+      const record = activeDownloadRecordRef.current;
+      if (record) {
+        if (patch.done !== undefined) record.done = patch.done;
+        if (patch.total !== undefined) record.size = patch.total;
+        if (patch.paused !== undefined) {
+          record.status = patch.paused ? "paused" : "active";
+        }
+      }
       setDownloadState((prev) => (prev ? { ...prev, ...patch } : prev));
     },
     [],
@@ -2228,24 +2773,36 @@ export function App() {
     const control = downloadControlRef.current;
     if (!control) return;
     control.paused = true;
+    const record = activeDownloadRecordRef.current;
+    if (record) {
+      record.status = "paused";
+      record.speed = 0;
+    }
     setDownloadState((prev) => (prev ? { ...prev, paused: true } : prev));
-  }, []);
+    bumpQueue();
+  }, [bumpQueue]);
 
   const resumeDownload = useCallback(() => {
     const control = downloadControlRef.current;
     if (!control) return;
     control.paused = false;
+    const record = activeDownloadRecordRef.current;
+    if (record) record.status = "active";
     wakeDownload(control);
     setDownloadState((prev) => (prev ? { ...prev, paused: false } : prev));
-  }, []);
+    bumpQueue();
+  }, [bumpQueue]);
 
   const cancelDownload = useCallback(() => {
     const control = downloadControlRef.current;
     if (!control) return;
     control.cancelled = true;
     control.paused = false;
+    const record = activeDownloadRecordRef.current;
+    if (record) record.note = "正在取消…";
     wakeDownload(control);
-  }, []);
+    bumpQueue();
+  }, [bumpQueue]);
 
   const saveBlob = (blob: Blob, name: string) => {
     const url = URL.createObjectURL(blob);
@@ -2260,9 +2817,12 @@ export function App() {
 
   const downloadSingle = useCallback(
     async (file: FileItem) => {
-      const control = beginDownload("下载文件");
+      const control = beginDownload("下载文件", file.name);
       if (!control) return;
       void api.touchFile({ fileId: file.id }).catch(() => undefined);
+      let outcome: { status: "done" | "failed" | "cancelled"; note?: string } = {
+        status: "done",
+      };
       try {
         patchDownload(control, { current: file.name, total: file.size, fileIndex: 1, fileCount: 1 });
         const { name, mime, parts } = await fetchFileBytes(file.id, {
@@ -2273,12 +2833,17 @@ export function App() {
         showToast(`「${name}」下载完成，逐片校验通过`);
       } catch (err) {
         if (err instanceof DownloadCancelledError) {
+          outcome = { status: "cancelled", note: "已取消" };
           showToast("已取消下载");
         } else {
+          outcome = {
+            status: "failed",
+            note: err instanceof Error ? err.message : "未知错误",
+          };
           showToast(`下载失败：${err instanceof Error ? err.message : "未知错误"}`);
         }
       } finally {
-        endDownload(control);
+        endDownload(control, outcome);
       }
     },
     [beginDownload, endDownload, fetchFileBytes, patchDownload, showToast],
@@ -2292,8 +2857,16 @@ export function App() {
       folderIds: number[],
       opts?: { zipName?: string; title?: string },
     ) => {
-      const control = beginDownload(opts?.title ?? "打包下载 ZIP");
+      const control = beginDownload(
+        opts?.title ?? "打包下载 ZIP",
+        opts?.zipName ?? opts?.title ?? "打包下载 ZIP",
+      );
       if (!control) return;
+      let outcome: {
+        status: "done" | "failed" | "cancelled";
+        note?: string;
+        name?: string;
+      } = { status: "done" };
       try {
         patchDownload(control, { current: "正在统计文件…" });
         const { files, directories, totalSize } = await api.listDescendants({
@@ -2302,10 +2875,12 @@ export function App() {
         });
         await downloadGate(control);
         if (files.length === 0 && directories.length === 0) {
+          outcome = { status: "cancelled", note: "选中项里没有可打包的已传完文件" };
           showToast("选中项里没有可打包的已传完文件");
           return;
         }
         if (totalSize > ZIP_MAX_BYTES) {
+          outcome = { status: "cancelled", note: "内容超过单次打包上限 512 MB，未下载" };
           setModal({
             type: "confirm",
             title: "内容太大，无法一次打包",
@@ -2362,6 +2937,7 @@ export function App() {
           "_",
         );
         saveBlob(buildZip(entries), zipName);
+        outcome = { status: "done", name: zipName };
         showToast(
           files.length > 0
             ? `已打包 ${files.length} 个文件为 ZIP（保留目录结构），逐片校验通过`
@@ -2369,12 +2945,17 @@ export function App() {
         );
       } catch (err) {
         if (err instanceof DownloadCancelledError) {
+          outcome = { status: "cancelled", note: "已取消" };
           showToast("已取消打包下载");
         } else {
+          outcome = {
+            status: "failed",
+            note: err instanceof Error ? err.message : "未知错误",
+          };
           showToast(`打包下载失败：${err instanceof Error ? err.message : "未知错误"}`);
         }
       } finally {
-        endDownload(control);
+        endDownload(control, outcome);
       }
     },
     [beginDownload, endDownload, fetchFileBytes, patchDownload, showToast],
@@ -2613,7 +3194,7 @@ export function App() {
               setPreview({ ...base, loading: false, url, progressDone: file.size });
             }
           }
-        } else if (kind === "pdf") {
+        } else if (kind === "pdf" || kind === "audio") {
           if (file.size <= 64 * 1024 * 1024) {
             // 并行拼片并报进度；取消在分片之间生效，预览不验哈希。
             const { parts, mime } = await fetchFileBytes(file.id, {
@@ -2627,7 +3208,11 @@ export function App() {
               },
             });
             if (!alive()) return;
-            const objectUrl = URL.createObjectURL(new Blob(parts as BlobPart[], { type: mime }));
+            const blobType =
+              kind === "audio" && !mime.startsWith("audio/")
+                ? (AUDIO_MIME[file.ext] ?? "audio/mpeg")
+                : mime;
+            const objectUrl = URL.createObjectURL(new Blob(parts as BlobPart[], { type: blobType }));
             setPreview({ ...base, loading: false, url: objectUrl, objectUrl: true, progressDone: file.size });
           } else {
             setPreview({ ...base, loading: false, error: "文件较大（多分片且超过 64 MB），请下载后查看。" });
@@ -2847,7 +3432,7 @@ export function App() {
   // 类型筛选：非「全部」时只留该类型文件（文件夹只在「全部」下显示）；
   // 回收站/存储空间不套用筛选，免得进去看不到东西。
   const effectiveTypeFilter: TypeFilter =
-    view === "trash" || view === "storage" ? "all" : typeFilter;
+    view === "trash" || view === "storage" || view === "transfers" ? "all" : typeFilter;
   const visibleFolders =
     effectiveTypeFilter === "all" || effectiveTypeFilter === "folder" ? sortedFolders : [];
   const visibleFiles =
@@ -3575,12 +4160,131 @@ export function App() {
   };
 
   const queue = queueRef.current;
-  const queueCounts = {
-    active: queue.filter((q) => q.status === "queued" || q.status === "uploading" || q.status === "retry-wait").length,
-    done: queue.filter((q) => q.status === "done").length,
-    skipped: queue.filter((q) => q.status === "skipped").length,
-    failed: queue.filter((q) => q.status === "failed" || q.status === "discarded").length,
+  // 传输页任务表：上传队列 + 下载记录合成一张表（与 box 版一致）。
+  // 顺序同 box：传输中、等待、暂停在前按入队序，已结束靠后、最近的在前。
+  const transferTasks: TransferTaskView[] = [
+    ...queue.map((item): TransferTaskView => {
+      const running =
+        item.status === "queued" ||
+        item.status === "uploading" ||
+        item.status === "retry-wait";
+      const status: TransferStatus = item.paused && running
+        ? "paused"
+        : item.status === "uploading"
+          ? "active"
+          : item.status === "queued" || item.status === "retry-wait"
+            ? "waiting"
+            : item.status === "discarded"
+              ? "cancelled"
+              : item.status;
+      return {
+        id: `up-${item.key}`,
+        seq: item.key,
+        dir: "up",
+        name: item.file.name,
+        size: item.file.size,
+        done:
+          item.status === "done" || item.status === "skipped"
+            ? item.file.size
+            : item.uploadedBytes,
+        status,
+        note:
+          item.status === "done" || item.message === "排队中" ? "" : item.message,
+        speed: item.speed,
+        running,
+        paused: item.paused && running,
+        onToggle: running ? () => togglePauseItem(item) : undefined,
+        onCancel: running ? () => discardItem(item) : undefined,
+      };
+    }),
+    ...downloadRecordsRef.current.map((rec): TransferTaskView => {
+      const running = rec.status === "active" || rec.status === "paused";
+      return {
+        id: `down-${rec.key}`,
+        seq: rec.key,
+        dir: "down",
+        name: rec.name,
+        size: rec.size,
+        done: rec.done,
+        status: rec.status,
+        note: rec.note,
+        speed: rec.speed,
+        running,
+        paused: rec.status === "paused",
+        actionsDisabled: running && downloadState?.phase === "packing",
+        onToggle: running
+          ? () => (rec.status === "paused" ? resumeDownload() : pauseDownload())
+          : undefined,
+        onCancel: running ? () => cancelDownload() : undefined,
+      };
+    }),
+  ].sort((a, b) => {
+    const rank = (t: TransferTaskView) =>
+      t.status === "active" ? 0 : t.status === "waiting" ? 1 : t.status === "paused" ? 2 : 3;
+    const ra = rank(a);
+    const rb = rank(b);
+    if (ra !== rb) return ra - rb;
+    return ra < 3 ? a.seq - b.seq : b.seq - a.seq;
+  });
+  const transferActiveCount = transferTasks.filter((t) => t.running).length;
+  const transferFailedCount = transferTasks.filter(
+    (t) => t.status === "failed" || t.status === "cancelled",
+  ).length;
+  const shownTransferTasks = transferTasks.filter((t) =>
+    transferInTab(t, transferTab),
+  );
+  const cancelAllTransfers = () => {
+    const running = transferTasks.filter((t) => t.running);
+    if (running.length === 0) {
+      showToast("没有进行中的传输任务");
+      return;
+    }
+    setModal({
+      type: "confirm",
+      title: "全部取消",
+      body: `取消全部 ${running.length} 个进行中/暂停的上传下载任务？`,
+      confirmLabel: "全部取消",
+      danger: true,
+      onConfirm: () => {
+        for (const t of running) t.onCancel?.();
+        showToast(`已取消 ${running.length} 个传输任务`);
+      },
+    });
   };
+  const clearFinishedTransfers = () => {
+    const before =
+      queueRef.current.length + downloadRecordsRef.current.length;
+    queueRef.current = queueRef.current.filter(
+      (q) =>
+        q.status === "queued" || q.status === "uploading" || q.status === "retry-wait",
+    );
+    downloadRecordsRef.current = downloadRecordsRef.current.filter(
+      (r) => r.status === "active" || r.status === "paused",
+    );
+    const cleared =
+      before - queueRef.current.length - downloadRecordsRef.current.length;
+    bumpQueue();
+    showToast(
+      cleared > 0 ? `已清除 ${cleared} 条已完成/失败记录` : "没有可清除的记录",
+    );
+  };
+  // 后台上传胶囊（同 box）：本批还剩个数 + 总进度，点它进传输页
+  const activeUploads = queue.filter(
+    (q) => q.status === "queued" || q.status === "uploading" || q.status === "retry-wait",
+  );
+  const pillBatchItems =
+    activeUploads.length > 0
+      ? queue.filter((q) => q.batch === (activeUploads[0] as QueueItem).batch)
+      : [];
+  const pillTotal = pillBatchItems.reduce((sum, q) => sum + q.file.size, 0);
+  const pillDone = pillBatchItems.reduce(
+    (sum, q) =>
+      sum +
+      (q.status === "done" || q.status === "skipped" ? q.file.size : q.uploadedBytes),
+    0,
+  );
+  const pillPct =
+    pillTotal > 0 ? Math.min(100, Math.round((pillDone / pillTotal) * 100)) : 100;
   const capacity = capacityQuery.data;
   const listLoading =
     (searching && searchResult.isPending) ||
@@ -3714,7 +4418,10 @@ export function App() {
               value={searchInput}
               onChange={(e) => {
                 setSearchInput(e.target.value);
-                if (e.target.value.trim() && (view === "trash" || view === "storage")) {
+                if (
+                  e.target.value.trim() &&
+                  (view === "trash" || view === "storage" || view === "transfers")
+                ) {
                   setView("files");
                 }
               }}
@@ -3869,14 +4576,18 @@ export function App() {
                   <button
                     type="button"
                     aria-label={
-                      view === "trash" || view === "storage"
+                      view === "trash" || view === "storage" || view === "transfers"
                         ? "类型筛选（当前页面不适用）"
                         : `类型筛选，当前${currentType.label}`
                     }
                     aria-haspopup="menu"
                     aria-expanded={topMenu === "type"}
-                    disabled={view === "trash" || view === "storage"}
-                    title={view === "trash" || view === "storage" ? "当前页面不按类型筛选" : undefined}
+                    disabled={view === "trash" || view === "storage" || view === "transfers"}
+                    title={
+                      view === "trash" || view === "storage" || view === "transfers"
+                        ? "当前页面不按类型筛选"
+                        : undefined
+                    }
                     className={typeFilter !== "all" || topMenu === "type" ? dropBtnActiveClass : dropBtnClass}
                     onClick={(e) => toggleTopMenu("type", e)}
                   >
@@ -4150,6 +4861,7 @@ export function App() {
             )}
             {view === "trash" && <span className="font-display text-[17px] font-bold px-1">回收站</span>}
             {view === "storage" && <span className="font-display text-[17px] font-bold px-1">存储空间</span>}
+            {view === "transfers" && <span className="font-display text-[17px] font-bold px-1">传输</span>}
             {(view === "files" || searching) && (
               <span className="px-1 text-[13px] text-[var(--dim)] font-mono-num">
                 {visibleFolders.length + visibleFiles.length} 项
@@ -4241,38 +4953,54 @@ export function App() {
                 )}
               </div>
               <div className="flex shrink-0 items-center gap-2">
-                {/* 传输按钮：放在列表/网格切换胶囊前面，点它开关队列面板；
-                    进行中显示数量徽标，失败保留红徽标。收起面板即后台
-                    传输，上传继续、列表照常浏览。 */}
+                {/* 传输按钮：放在列表/网格切换胶囊前面，点它进整页传输
+                    （与 box 版一致），再点返回文件；进行中显示数量徽标，
+                    失败保留红徽标。 */}
                 <button
                   type="button"
                   aria-label={
-                    queueCounts.active > 0
-                      ? `传输队列，进行中 ${queueCounts.active} 个，点按${queuePanelOpen ? "收起" : "查看"}`
-                      : queueCounts.failed > 0
-                        ? `传输队列，失败 ${queueCounts.failed} 个，点按查看原因`
-                        : "打开传输队列"
+                    view === "transfers"
+                      ? "返回文件列表"
+                      : transferActiveCount > 0
+                        ? `传输，进行中 ${transferActiveCount} 个，点按查看`
+                        : transferFailedCount > 0
+                          ? `传输，失败 ${transferFailedCount} 个，点按查看原因`
+                          : "打开传输"
                   }
-                  aria-expanded={queuePanelOpen}
-                  title="传输队列"
+                  aria-pressed={view === "transfers"}
+                  title="传输"
                   className={`relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full border transition-colors ${
-                    queueCounts.active > 0
-                      ? "border-transparent bg-[var(--accent)] text-[var(--on-accent)]"
-                      : "border-[var(--border)] bg-[var(--surface)] text-[var(--accent)]"
+                    view === "transfers"
+                      ? "border-transparent bg-[var(--seg-on)] text-[var(--seg-on-text)]"
+                      : transferActiveCount > 0
+                        ? "border-transparent bg-[var(--accent)] text-[var(--on-accent)]"
+                        : "border-[var(--border)] bg-[var(--surface)] text-[var(--accent)]"
                   }`}
-                  onClick={() => setQueuePanelOpen((v) => !v)}
+                  onClick={() => {
+                    if (view === "transfers") {
+                      setView("files");
+                    } else {
+                      setSelection(new Set());
+                      setSearchInput("");
+                      setSearchQuery("");
+                      setTopMenu(null);
+                      setView("transfers");
+                    }
+                  }}
                 >
                   <Icon d={PATHS.transfer} size={22} />
-                  {(queueCounts.active > 0 || queueCounts.failed > 0) && (
+                  {(transferActiveCount > 0 || transferFailedCount > 0) && (
                     <span
                       aria-hidden="true"
                       className={`absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[11px] font-semibold text-white ${
-                        queueCounts.active > 0
+                        transferActiveCount > 0
                           ? "bg-[var(--amber)] motion-safe:animate-pulse"
                           : "bg-[var(--danger)]"
                       }`}
                     >
-                      {queueCounts.active > 0 ? queueCounts.active : queueCounts.failed}
+                      {transferActiveCount > 0
+                        ? transferActiveCount
+                        : transferFailedCount}
                     </span>
                   )}
                 </button>
@@ -4315,7 +5043,7 @@ export function App() {
       </header>
 
       <main className="px-[14px] pb-64 sm:px-6">
-        {view !== "storage" && (
+        {view !== "storage" && view !== "transfers" && (
           <>
             {view === "trash" && (
               <div className="mt-3 rounded-[var(--radius)] bg-[var(--surface-alt)] px-4 py-3">
@@ -4493,6 +5221,247 @@ export function App() {
                 </section>
               ))}
           </>
+        )}
+
+        {/* 传输页（与 box 版一致）：全部上传与下载进程一张表，
+            五页签带计数，手机堆叠、桌面表格列。 */}
+        {view === "transfers" && (
+          <section aria-label="传输" className="mt-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <strong className="text-[17px]">传输</strong>
+              <span className="text-sm text-[var(--dim)]">全部上传与下载进程</span>
+              <span className="flex-1" />
+              <button
+                type="button"
+                aria-label="全部取消"
+                className={toolbarBtnClass}
+                onClick={cancelAllTransfers}
+              >
+                全部取消
+              </button>
+              <button
+                type="button"
+                aria-label="清除已完成/失败记录"
+                className={toolbarBtnClass}
+                onClick={clearFinishedTransfers}
+              >
+                清除已完成/失败记录
+              </button>
+            </div>
+            <div
+              role="tablist"
+              aria-label="传输分类"
+              className="my-3 flex flex-wrap justify-center gap-2"
+            >
+              {TRANSFER_TABS.map((tab) => {
+                const selected = transferTab === tab.key;
+                const count = transferTasks.filter((t) =>
+                  transferInTab(t, tab.key),
+                ).length;
+                return (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    aria-label={`${tab.label}，${count} 个`}
+                    className={`flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-sm transition-colors ${
+                      selected
+                        ? "border-transparent bg-[var(--seg-on)] font-medium text-[var(--seg-on-text)]"
+                        : "border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-alt)]"
+                    }`}
+                    onClick={() => setTransferTab(tab.key)}
+                  >
+                    {tab.label}
+                    <span
+                      aria-hidden="true"
+                      className={`min-w-5 rounded-full px-1 text-center text-[11px] leading-5 font-mono-num ${
+                        selected
+                          ? "bg-white/25 text-white"
+                          : "bg-[var(--surface-alt)] text-[var(--dim)]"
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            {shownTransferTasks.length === 0 ? (
+              <div className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] px-4 py-14 text-center">
+                <span
+                  aria-hidden="true"
+                  className="mb-3.5 inline-flex h-[72px] w-[72px] items-center justify-center rounded-[24px] text-[34px] text-white"
+                  style={{
+                    background:
+                      "linear-gradient(135deg,#60a5fa,#2563eb 55%,#7c3aed)",
+                  }}
+                >
+                  ⇅
+                </span>
+                <p className="text-lg font-medium">暂无传输任务</p>
+                <p className="mt-1.5 text-sm text-[var(--dim)]">
+                  上传或下载时这里会列出全部进程
+                </p>
+              </div>
+            ) : (
+              <div className="-mx-2 overflow-hidden rounded-[24px] border border-[var(--border)] bg-[var(--surface)] sm:mx-0">
+                <div
+                  aria-hidden="true"
+                  className="hidden border-b border-[var(--border)] px-4 py-2.5 text-[13px] text-[var(--dim)] sm:grid sm:grid-cols-[minmax(0,2fr)_84px_150px_minmax(150px,1.2fr)_110px_148px] sm:gap-3"
+                >
+                  <span>文件</span>
+                  <span>方向</span>
+                  <span>大小</span>
+                  <span>进度</span>
+                  <span>速度/状态</span>
+                  <span className="text-right">操作</span>
+                </div>
+                <div className="divide-y divide-[var(--border)]/70">
+                  {shownTransferTasks.map((t) => {
+                    const pct =
+                      t.size > 0
+                        ? Math.min(100, Math.round((t.done / t.size) * 100))
+                        : t.status === "done"
+                          ? 100
+                          : 0;
+                    const statusText =
+                      t.status === "active" && t.speed > 0
+                        ? `${formatSize(t.speed)}/s`
+                        : TRANSFER_LABEL[t.status];
+                    const direction = t.dir === "up" ? "上传" : "下载";
+                    return (
+                      <div
+                        key={t.id}
+                        className="px-4 py-3 sm:grid sm:grid-cols-[minmax(0,2fr)_84px_150px_minmax(150px,1.2fr)_110px_148px] sm:items-center sm:gap-3"
+                      >
+                        <div className="min-w-0">
+                          <p className="break-all text-[15px]">{t.name}</p>
+                          {t.note && (
+                            <p
+                              className={`mt-0.5 break-all text-xs ${
+                                t.status === "failed"
+                                  ? "text-[var(--danger)]"
+                                  : "text-[var(--dim)]"
+                              }`}
+                            >
+                              {t.note}
+                            </p>
+                          )}
+                        </div>
+                        <p className="mt-1 flex flex-wrap gap-x-3 text-[13px] text-[var(--dim)] sm:hidden">
+                          <span className="inline-flex items-center gap-1">
+                            <Icon
+                              d={t.dir === "up" ? PATHS.upload : PATHS.download}
+                              size={14}
+                            />
+                            {direction}
+                          </span>
+                          <span className="font-mono-num">
+                            {formatSize(t.done)} /{" "}
+                            {t.size > 0 ? formatSize(t.size) : "未知"}
+                          </span>
+                          <span
+                            className={
+                              t.status === "failed"
+                                ? "text-[var(--danger)]"
+                                : undefined
+                            }
+                          >
+                            {statusText}
+                          </span>
+                        </p>
+                        <span className="hidden items-center gap-1 text-sm sm:inline-flex">
+                          <Icon
+                            d={t.dir === "up" ? PATHS.upload : PATHS.download}
+                            size={15}
+                          />
+                          {direction}
+                        </span>
+                        <span className="hidden text-sm font-mono-num sm:block">
+                          {formatSize(t.done)} /{" "}
+                          {t.size > 0 ? formatSize(t.size) : "未知"}
+                        </span>
+                        <span className="mt-2 flex items-center gap-2 sm:mt-0">
+                          <span
+                            role="progressbar"
+                            aria-label={`${t.name} ${direction}进度`}
+                            aria-valuemin={0}
+                            aria-valuemax={100}
+                            aria-valuenow={pct}
+                            className="h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-[var(--surface-alt)]"
+                          >
+                            <span
+                              className={`block h-full rounded-full transition-all ${
+                                t.status === "failed"
+                                  ? "bg-[var(--danger)]"
+                                  : t.status === "paused"
+                                    ? "bg-[var(--dim)]"
+                                    : "bg-[var(--transfer-progress)]"
+                              }`}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </span>
+                          <span className="shrink-0 text-[13px] font-mono-num">
+                            {pct}%
+                          </span>
+                        </span>
+                        <span
+                          className={`hidden text-sm sm:block ${
+                            t.status === "failed"
+                              ? "text-[var(--danger)]"
+                              : t.status === "done"
+                                ? "text-[var(--ok)]"
+                                : ""
+                          }`}
+                        >
+                          {statusText}
+                        </span>
+                        <span className="mt-2 flex justify-end gap-2 sm:mt-0">
+                          {t.running && (
+                            <>
+                              <button
+                                type="button"
+                                aria-label={`${t.paused ? "继续" : "暂停"} ${t.name}`}
+                                disabled={t.actionsDisabled}
+                                title={
+                                  t.actionsDisabled
+                                    ? "正在生成 ZIP，不能暂停"
+                                    : undefined
+                                }
+                                className="flex h-9 items-center gap-1 rounded-full bg-[var(--surface-alt)] px-3 text-[13px] font-medium disabled:opacity-50"
+                                onClick={t.onToggle}
+                              >
+                                <Icon
+                                  d={t.paused ? PATHS.play : PATHS.pause}
+                                  size={15}
+                                />
+                                {t.paused ? "继续" : "暂停"}
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={`取消 ${t.name}`}
+                                disabled={t.actionsDisabled}
+                                title={
+                                  t.actionsDisabled
+                                    ? "正在生成 ZIP，不能取消"
+                                    : undefined
+                                }
+                                className="flex h-9 items-center rounded-full border border-[var(--danger)] px-3 text-[13px] font-medium text-[var(--danger)] disabled:opacity-50"
+                                onClick={t.onCancel}
+                              >
+                                取消
+                              </button>
+                            </>
+                          )}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </section>
         )}
 
         {view === "storage" && (
@@ -4710,7 +5679,7 @@ export function App() {
           不横滑），下面加一行小字居中显示已选数量与总大小（回收站
           同样），高度压缩。手机底边 88px 预留应用底部导航，桌面
           offset-4；上传队列/提示坐在它上方。非模态，列表可继续勾选。 */}
-      {view !== "storage" && selection.size > 0 && (
+      {view !== "storage" && view !== "transfers" && selection.size > 0 && (
         <div className="fixed left-[2%] right-[2%] sm:left-1/2 sm:right-auto sm:w-[min(640px,96vw)] sm:-translate-x-1/2 bottom-[88px] sm:bottom-safe-offset-4 z-40 rounded-[24px] bg-[var(--batch-bg)] px-1.5 py-1.5 text-[var(--batch-text)] shadow-xl">
           <div role="toolbar" aria-label="批量操作" className="flex items-center gap-1">
             {view !== "trash" ? (
@@ -4867,130 +5836,38 @@ export function App() {
         </div>
       )}
 
-      {/* 上传队列面板：底部打开（传输按钮在排序行切换胶囊前面）；头部「后台传输」收起
-          面板上传继续，全部传完几秒后自动消失（见自动收起 effect）。 */}
-      {queuePanelOpen && (
-        <section
-          aria-label="上传队列"
-          className={`fixed left-3 right-3 sm:left-4 sm:right-auto sm:w-96 z-40 flex max-h-[70dvh] flex-col rounded-[var(--radius)] bg-[var(--surface)] border border-[var(--border)] shadow-xl overflow-hidden ${
+      {/* 后台上传胶囊（与 box 版一致）：左下角显示还剩个数与本批总进度，
+          点它进传输页；不在传输页时才显示，免得和任务表重复。 */}
+      {activeUploads.length > 0 && view !== "transfers" && (
+        <button
+          type="button"
+          aria-label={`后台上传中，还剩 ${activeUploads.length} 个，点按查看传输`}
+          className={`fixed left-3 z-40 flex max-w-[88vw] items-center gap-2.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 text-sm shadow-xl sm:left-4 ${
             selection.size > 0
-              ? "bottom-[224px] sm:bottom-[160px]"
-              : "bottom-[160px] sm:bottom-safe-offset-24"
+              ? "bottom-[160px] sm:bottom-safe-offset-24"
+              : "bottom-[96px] sm:bottom-safe-offset-6"
           }`}
+          onClick={() => {
+            setSelection(new Set());
+            setSearchInput("");
+            setSearchQuery("");
+            setView("transfers");
+          }}
         >
-          <div className="flex items-center gap-2 px-4 py-3">
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--accent-soft)] text-[var(--accent)]">
-              <Icon d={PATHS.transfer} size={18} />
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block font-medium leading-5">
-                上传队列
-                {queueCounts.active > 0 ? ` · 进行中 ${queueCounts.active}` : ""}
-              </span>
-              <span className="block text-xs text-[var(--dim)] font-mono-num">
-                完成 {queueCounts.done} · 跳过 {queueCounts.skipped} · 失败 {queueCounts.failed}
-              </span>
-            </span>
-            {queueCounts.active > 0 ? (
-              <button
-                type="button"
-                aria-label="后台传输，收起队列面板继续上传"
-                className="shrink-0 rounded-full bg-[var(--accent-soft)] px-3 py-1.5 text-[13px] font-medium text-[var(--accent)]"
-                onClick={() => {
-                  setQueuePanelOpen(false);
-                  showToast("已转到后台传输，点传输按钮查看进度");
-                }}
-              >
-                后台传输
-              </button>
-            ) : (
-              <button
-                type="button"
-                aria-label="关闭上传队列"
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--dim)] hover:bg-[var(--surface-alt)]"
-                onClick={() => setQueuePanelOpen(false)}
-              >
-                <Icon d={PATHS.close} size={20} />
-              </button>
-            )}
-          </div>
-          {queue.length === 0 ? (
-            <p className="border-t border-[var(--border)] px-4 py-4 text-sm text-[var(--dim)]">
-              暂无传输任务。上传文件后进度显示在这里，可点「后台传输」收起面板继续浏览。
-            </p>
-          ) : (
-            <>
-              <ul className="min-h-0 flex-1 overflow-y-auto border-t border-[var(--border)]">
-                {queue.map((item) => {
-                  const pct = item.file.size === 0 ? 100 : Math.min(100, Math.round((item.uploadedBytes / item.file.size) * 100));
-                  const statusLabel =
-                    item.status === "queued" ? "排队中"
-                    : item.status === "uploading" ? `上传中 ${pct}%`
-                    : item.status === "retry-wait" ? "等待重试"
-                    : item.status === "done" ? "完成"
-                    : item.status === "skipped" ? "已跳过"
-                    : item.status === "failed" ? "失败"
-                    : "已丢弃";
-                  return (
-                    <li key={item.key} className="px-4 py-2.5 border-b border-[var(--border)] last:border-b-0">
-                      <div className="flex items-start gap-2">
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm break-all">{item.file.name}</p>
-                          <p className="text-xs text-[var(--dim)] font-mono-num">
-                            {formatSize(item.file.size)} · {statusLabel}
-                          </p>
-                          {item.message && item.status !== "done" && (
-                            <p className={`text-xs mt-0.5 ${item.status === "failed" ? "text-[var(--danger)]" : "text-[var(--dim)]"}`}>
-                              {item.message}
-                            </p>
-                          )}
-                          {(item.status === "uploading" || item.status === "queued" || item.status === "retry-wait") && (
-                            <div className="h-1.5 rounded-full bg-[var(--surface-alt)] mt-1.5 overflow-hidden">
-                              <div
-                                className="h-full bg-[var(--amber)] transition-all"
-                                style={{ width: `${item.status === "queued" ? 0 : pct}%` }}
-                              />
-                            </div>
-                          )}
-                        </div>
-                        {(item.status === "queued" || item.status === "uploading" || item.status === "retry-wait") && (
-                          <button
-                            type="button"
-                            aria-label={`丢弃 ${item.file.name}`}
-                            className="shrink-0 text-xs px-2.5 py-1.5 rounded-full bg-[var(--surface-alt)]"
-                            onClick={() => discardItem(item)}
-                          >
-                            丢弃
-                          </button>
-                        )}
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-              {queueCounts.active === 0 && (
-                <div className="px-4 py-2.5 border-t border-[var(--border)] flex items-center justify-between">
-                  <span className="text-xs text-[var(--dim)]">
-                    本批汇总：完成 {queueCounts.done}，跳过 {queueCounts.skipped}，失败 {queueCounts.failed}
-                  </span>
-                  <button
-                    type="button"
-                    aria-label="清除上传队列记录"
-                    className="text-xs px-2.5 py-1.5 rounded-full bg-[var(--surface-alt)]"
-                    onClick={() => {
-                      queueRef.current = queueRef.current.filter(
-                        (q) => q.status === "queued" || q.status === "uploading" || q.status === "retry-wait",
-                      );
-                      bumpQueue();
-                    }}
-                  >
-                    清除记录
-                  </button>
-                </div>
-              )}
-            </>
-          )}
-        </section>
+          <span className="shrink-0 font-medium">
+            后台上传中 · 还剩 {activeUploads.length} 个
+          </span>
+          <span
+            aria-hidden="true"
+            className="h-2 w-[110px] shrink-0 overflow-hidden rounded-full bg-[var(--surface-alt)]"
+          >
+            <span
+              className="block h-full rounded-full bg-[var(--transfer-progress)] transition-all"
+              style={{ width: `${pillPct}%` }}
+            />
+          </span>
+          <span className="shrink-0 font-mono-num">{pillPct}%</span>
+        </button>
       )}
 
       {/* 下载进度弹窗（居中）：进度条 + 暂停/继续/取消。
@@ -6362,7 +7239,7 @@ export function App() {
               {pct !== null ? ` ${pct}%（${progressText}）` : ""}
             </p>
             <div
-              className="mx-auto mt-3 h-2 w-full max-w-sm overflow-hidden rounded-full bg-[var(--surface-alt)]"
+              className="mx-auto mt-3 h-2 w-full overflow-hidden rounded-full bg-[var(--surface-alt)]"
               role="progressbar"
               aria-label={label}
               aria-valuenow={pct ?? undefined}
@@ -6657,8 +7534,9 @@ export function App() {
           aria-modal="true"
           aria-label={`预览 ${preview.file.name}`}
         >
-          {/* 文本/PDF/其他类型走卡片弹窗；图片已在上方走全屏灯箱 */}
-          <div className="max-h-full w-full max-w-3xl flex flex-col rounded-[28px] bg-[var(--surface)] shadow-2xl overflow-hidden">
+          {/* 文本/PDF/音频/其他类型走卡片弹窗；图片已在上方走全屏灯箱。
+              音频卡片拉到和底层页面内容同宽（max-w-[1000px]），播放器不挤。 */}
+          <div className={`max-h-full w-full ${preview.kind === "audio" ? "max-w-[1000px]" : "max-w-3xl"} flex flex-col rounded-[28px] bg-[var(--surface)] shadow-2xl overflow-hidden`}>
             <div className="flex shrink-0 items-start gap-2 px-4 py-3 border-b border-[var(--border)]">
               <div className="flex-1 min-w-0">
                 <h2 className="min-w-0 flex-1 font-medium"><NameText name={preview.file.name} /></h2>
@@ -6680,7 +7558,25 @@ export function App() {
               </button>
             </div>
             <div className="overflow-y-auto px-4 py-4">
-              {preview.loading && progressBar(preview.progressLabel)}
+              {/* 音频不走通用加载条：单条进度（蓝已播放/灰已缓冲）
+                  自绘播放器，拼完 url 就绪后自动播放。 */}
+              {preview.loading && preview.kind !== "audio" && progressBar(preview.progressLabel)}
+              {preview.kind === "audio" &&
+                !preview.cancelled &&
+                !preview.error &&
+                (preview.loading || preview.url) && (
+                  <AudioPreviewPlayer
+                    name={preview.file.name}
+                    url={preview.loading ? "" : preview.url}
+                    bufferPct={pct}
+                    bufferText={
+                      pct !== null
+                        ? `已缓冲 ${pct}%（${progressText}）`
+                        : "正在缓冲…"
+                    }
+                    onCancel={cancelPreviewLoad}
+                  />
+                )}
               {!preview.loading && preview.cancelled && (
                 <div className="my-auto py-10 text-center">
                   <p className="text-[var(--dim)]">已取消加载。</p>
@@ -6813,7 +7709,7 @@ export function App() {
               )}
               {!preview.loading && !preview.cancelled && !preview.error && preview.kind === "other" && (
                 <div className="text-center py-10">
-                  <p className="text-[var(--dim)]">这个类型不支持内嵌预览（支持文本、图片、PDF）。</p>
+                  <p className="text-[var(--dim)]">这个类型不支持内嵌预览（支持文本、图片、PDF、音频）。</p>
                   <button type="button" aria-label="下载该文件" className={`${primaryBtnClass} mt-4`} onClick={() => confirmDownloadSingle(preview.file)}>
                     下载文件
                   </button>

@@ -48,6 +48,8 @@
   --seg-text: #8a7461;
   --seg-on: #9c3040;
   --seg-on-text: #fff8f0;
+  /* 传输页进度条蓝色（与 box 版 progress 一致） */
+  --transfer-progress: #2563eb;
   --radius: 20px;
   --space-surface: var(--surface);
   --space-surface-alt: var(--surface-alt);
@@ -84,6 +86,7 @@
     --seg-text: #c0a98f;
     --seg-on: #b84e2e;
     --seg-on-text: #fff8f0;
+    --transfer-progress: #60a5fa;
   }
 }
 
