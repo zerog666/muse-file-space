@@ -393,19 +393,38 @@ const folderDto = z.object({
   path: z.string().optional(),
 });
 
-// 分类与客户端筛选标签一致：技能 / 文档 / 图片 / 压缩包 / 其他
-export type FileCategory = "skill" | "doc" | "image" | "archive" | "other";
+// 存储「按类型占用」分类：与类型筛选同一套口径（图片/音乐/视频/文档/
+// 压缩包/其他），另单列技能文件；判定顺序与客户端 typeFilterOf 一致，
+// 音乐/视频不再落进「其他」。
+export type FileCategory =
+  | "image"
+  | "audio"
+  | "video"
+  | "doc"
+  | "archive"
+  | "skill"
+  | "other";
 const DOC_EXTS = new Set([
-  "pdf", "doc", "docx", "txt", "md", "markdown", "rtf", "odt", "xls", "xlsx",
-  "csv", "tsv", "ppt", "pptx", "epub", "mobi", "log", "json", "xml", "html",
-  "htm", "srt", "ass", "lrc",
+  "txt", "md", "markdown", "log", "json", "csv", "tsv", "xml", "html", "htm",
+  "css", "js", "ts", "tsx", "jsx", "py", "java", "c", "h", "cpp", "go", "rs",
+  "sh", "yml", "yaml", "toml", "ini", "conf", "srt", "ass", "lrc",
+  "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp",
+  "rtf", "epub", "mobi",
 ]);
 const IMAGE_EXTS = new Set(["jpg", "jpeg", "png", "gif", "webp", "bmp", "svg", "avif", "heic", "tiff"]);
+const AUDIO_EXTS = new Set([
+  "mp3", "wav", "flac", "m4a", "aac", "ogg", "opus", "wma", "ape", "mid", "midi",
+]);
+const VIDEO_EXTS = new Set([
+  "mp4", "mkv", "mov", "avi", "webm", "flv", "m4v", "wmv", "mpg", "mpeg", "3gp", "ts",
+]);
 const ARCHIVE_EXTS = new Set(["zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "xz", "zst"]);
 export function categoryOf(name: string, mime: string): FileCategory {
   const ext = extOf(name);
   if (ext === "skill") return "skill";
   if (IMAGE_EXTS.has(ext) || mime.startsWith("image/")) return "image";
+  if (AUDIO_EXTS.has(ext) || mime.startsWith("audio/")) return "audio";
+  if (VIDEO_EXTS.has(ext) || mime.startsWith("video/")) return "video";
   if (ARCHIVE_EXTS.has(ext)) return "archive";
   if (DOC_EXTS.has(ext) || mime.startsWith("text/") || mime === "application/pdf") return "doc";
   return "other";
@@ -413,28 +432,16 @@ export function categoryOf(name: string, mime: string): FileCategory {
 
 // 类型筛选（全局）分类：与客户端 typeFilterOf 同一套扩展名/判定顺序，
 // 服务端按此列全云盘该类型并算各类型计数，两边口径一致。
+// （图片集不含 heic/tiff，与客户端筛选一致；存储统计另算这两类为图片。）
 export type FilterType = "image" | "audio" | "video" | "doc" | "archive" | "other";
 const FILTER_IMAGE_EXTS = new Set(["jpg", "jpeg", "png", "gif", "webp", "bmp", "svg", "avif"]);
-const FILTER_AUDIO_EXTS = new Set([
-  "mp3", "wav", "flac", "m4a", "aac", "ogg", "opus", "wma", "ape", "mid", "midi",
-]);
-const FILTER_VIDEO_EXTS = new Set([
-  "mp4", "mkv", "mov", "avi", "webm", "flv", "m4v", "wmv", "mpg", "mpeg", "3gp", "ts",
-]);
-const FILTER_DOC_EXTS = new Set([
-  "txt", "md", "markdown", "log", "json", "csv", "tsv", "xml", "html", "htm",
-  "css", "js", "ts", "tsx", "jsx", "py", "java", "c", "h", "cpp", "go", "rs",
-  "sh", "yml", "yaml", "toml", "ini", "conf", "srt", "ass", "lrc",
-  "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp",
-  "rtf", "epub", "mobi",
-]);
 function filterTypeOf(name: string, mime: string): FilterType {
   const ext = extOf(name);
   if (FILTER_IMAGE_EXTS.has(ext) || mime.startsWith("image/")) return "image";
-  if (FILTER_AUDIO_EXTS.has(ext) || mime.startsWith("audio/")) return "audio";
-  if (FILTER_VIDEO_EXTS.has(ext) || mime.startsWith("video/")) return "video";
+  if (AUDIO_EXTS.has(ext) || mime.startsWith("audio/")) return "audio";
+  if (VIDEO_EXTS.has(ext) || mime.startsWith("video/")) return "video";
   if (ARCHIVE_EXTS.has(ext)) return "archive";
-  if (FILTER_DOC_EXTS.has(ext) || mime.startsWith("text/") || mime === "application/pdf")
+  if (DOC_EXTS.has(ext) || mime.startsWith("text/") || mime === "application/pdf")
     return "doc";
   return "other";
 }
@@ -2886,7 +2893,7 @@ export const Actions = {
 
   capacity: defineAction({
     description:
-      "容量面板数据：实测已用空间（按实际存储分片去重计算）、文件数、回收站占用；总配额平台未公布，quotaKnown 为 false，不编数字。",
+      "容量面板数据：实测已用空间（按实际存储分片去重计算）、文件数、回收站占用、按类型占用（图片/音乐/视频/文档/压缩包/技能/其他，逻辑大小不含回收站，logicalBytes 为其合计）；总配额平台未公布，quotaKnown 为 false，不编数字。",
     request: z.object({}),
     response: z.object({
       usedBytes: z.number(),
@@ -2902,7 +2909,15 @@ export const Actions = {
       trashExpiredCount: z.number(),
       byType: z.array(
         z.object({
-          category: z.enum(["skill", "doc", "image", "archive", "other"]),
+          category: z.enum([
+            "image",
+            "audio",
+            "video",
+            "doc",
+            "archive",
+            "skill",
+            "other",
+          ]),
           count: z.number(),
           bytes: z.number(),
         }),
@@ -2957,7 +2972,9 @@ export const Actions = {
         cur.bytes += f.size;
         byTypeMap.set(cat, cur);
       }
-      const byType = (["skill", "doc", "image", "archive", "other"] as FileCategory[]).map(
+      const byType = (
+        ["image", "audio", "video", "doc", "archive", "skill", "other"] as FileCategory[]
+      ).map(
         (category) => ({
           category,
           count: byTypeMap.get(category)?.count ?? 0,
@@ -2970,7 +2987,9 @@ export const Actions = {
         .map((f) => toFileDto(actx, f, visibleFolderPath(actx, f.folderId)));
       return {
         usedBytes,
-        logicalBytes: ready.reduce((a, f) => a + f.size, 0),
+        // 与 byType 同口径：只算未删除文件（不含回收站），
+        // 客户端百分比以此为分母，各类型合计约 100%。
+        logicalBytes: live.reduce((a, f) => a + f.size, 0),
         fileCount: ready.filter((f) => !inTrash(f)).length,
         folderCount: folders.filter(
           (f) => !scope.has(f.id) && levelVisible(actx, folderAccess(actx, f.id).level),

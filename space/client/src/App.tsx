@@ -152,6 +152,11 @@
 // 条不丢）；同列视频快照成一串，左右滑动/桌面两侧箭头切换（底部不放
 // 上一个/下一个翻页，与图片灯箱一致），下滑或 Esc 关闭，点画面暂停/
 // 继续。方向键仍是进度条聚焦时 ±5 秒跳转，不拿来切视频。
+// 第二十七批（主人令更新存储「按类型占用」）：分类与类型筛选对齐为
+// 图片/音乐/视频/文档/压缩包/技能/其他，音乐/视频不再落进「其他」
+// （服务端 categoryOf 与筛选同一套扩展名/判定顺序）；百分比改以未删除
+// 文件逻辑大小合计为分母（此前分母含回收站、各类型合计只有约三成），
+// 不足 1% 显示「<1%」；0 个文件的类型行隐藏，只显有文件的类型。
 
 import {
   useCallback,
@@ -6034,45 +6039,61 @@ export function App() {
             <section aria-label="按类型占用" className="rounded-[var(--radius)] bg-[var(--surface)] border border-[var(--border)] px-4 py-4">
               <h2 className="text-lg font-medium">按类型占用</h2>
               {capacity ? (
-                <ul className="mt-3 space-y-3">
-                  {capacity.byType.map((t) => {
-                    const label =
-                      t.category === "skill"
-                        ? "技能"
-                        : t.category === "doc"
-                          ? "文档"
-                          : t.category === "image"
-                            ? "图片"
-                            : t.category === "archive"
-                              ? "压缩包"
-                              : "其他";
-                    const pct =
-                      capacity.logicalBytes > 0
-                        ? Math.round((t.bytes / capacity.logicalBytes) * 100)
-                        : 0;
-                    return (
-                      <li key={t.category}>
-                        <div className="flex items-baseline justify-between text-sm">
-                          <span>{label}</span>
-                          <span className="text-[var(--dim)] font-mono-num">
-                            {t.count} 个 · {formatSize(t.bytes)} · {pct}%
-                          </span>
-                        </div>
-                        <div className="h-2 rounded-full bg-[var(--surface-alt)] mt-1 overflow-hidden">
-                          <div
-                            className="h-full bg-[var(--accent)]"
-                            style={{ width: `${t.bytes > 0 ? Math.max(2, pct) : 0}%` }}
-                          />
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
+                capacity.byType.some((t) => t.count > 0) ? (
+                  <ul className="mt-3 space-y-3">
+                    {/* 只显示有文件的类型，0 个的类型行隐藏 */}
+                    {capacity.byType
+                      .filter((t) => t.count > 0)
+                      .map((t) => {
+                        const label = {
+                          image: "图片",
+                          audio: "音乐",
+                          video: "视频",
+                          doc: "文档",
+                          archive: "压缩包",
+                          skill: "技能",
+                          other: "其他",
+                        }[t.category];
+                        // 百分比分母与 byType 同口径（未删除文件逻辑大小
+                        // 合计，不含回收站），各类型合计约 100%；不足 1%
+                        // 且有占用显示「<1%」，进度条按精确比例画。
+                        const exactPct =
+                          capacity.logicalBytes > 0
+                            ? (t.bytes / capacity.logicalBytes) * 100
+                            : 0;
+                        const pctLabel =
+                          t.bytes > 0 && exactPct < 1
+                            ? "<1%"
+                            : `${Math.round(exactPct)}%`;
+                        return (
+                          <li key={t.category}>
+                            <div className="flex items-baseline justify-between text-sm">
+                              <span>{label}</span>
+                              <span className="text-[var(--dim)] font-mono-num">
+                                {t.count} 个 · {formatSize(t.bytes)} · {pctLabel}
+                              </span>
+                            </div>
+                            <div className="h-2 rounded-full bg-[var(--surface-alt)] mt-1 overflow-hidden">
+                              <div
+                                className="h-full bg-[var(--accent)]"
+                                style={{
+                                  width: `${t.bytes > 0 ? Math.max(2, exactPct) : 0}%`,
+                                }}
+                              />
+                            </div>
+                          </li>
+                        );
+                      })}
+                  </ul>
+                ) : (
+                  <p className="text-sm text-[var(--dim)] mt-2">暂无文件。</p>
+                )
               ) : (
                 <p className="text-sm text-[var(--dim)] mt-2">正在统计…</p>
               )}
               <p className="text-xs text-[var(--dim)] mt-3">
-                按文件逻辑大小统计（不含回收站）；实际存储因分片去重可能更小。
+                按文件逻辑大小统计，百分比以未删除文件合计为分母（不含回收站）；
+                实际存储因分片去重可能更小。
               </p>
             </section>
 
