@@ -411,6 +411,34 @@ export function categoryOf(name: string, mime: string): FileCategory {
   return "other";
 }
 
+// 类型筛选（全局）分类：与客户端 typeFilterOf 同一套扩展名/判定顺序，
+// 服务端按此列全云盘该类型并算各类型计数，两边口径一致。
+export type FilterType = "image" | "audio" | "video" | "doc" | "archive" | "other";
+const FILTER_IMAGE_EXTS = new Set(["jpg", "jpeg", "png", "gif", "webp", "bmp", "svg", "avif"]);
+const FILTER_AUDIO_EXTS = new Set([
+  "mp3", "wav", "flac", "m4a", "aac", "ogg", "opus", "wma", "ape", "mid", "midi",
+]);
+const FILTER_VIDEO_EXTS = new Set([
+  "mp4", "mkv", "mov", "avi", "webm", "flv", "m4v", "wmv", "mpg", "mpeg", "3gp", "ts",
+]);
+const FILTER_DOC_EXTS = new Set([
+  "txt", "md", "markdown", "log", "json", "csv", "tsv", "xml", "html", "htm",
+  "css", "js", "ts", "tsx", "jsx", "py", "java", "c", "h", "cpp", "go", "rs",
+  "sh", "yml", "yaml", "toml", "ini", "conf", "srt", "ass", "lrc",
+  "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp",
+  "rtf", "epub", "mobi",
+]);
+function filterTypeOf(name: string, mime: string): FilterType {
+  const ext = extOf(name);
+  if (FILTER_IMAGE_EXTS.has(ext) || mime.startsWith("image/")) return "image";
+  if (FILTER_AUDIO_EXTS.has(ext) || mime.startsWith("audio/")) return "audio";
+  if (FILTER_VIDEO_EXTS.has(ext) || mime.startsWith("video/")) return "video";
+  if (ARCHIVE_EXTS.has(ext)) return "archive";
+  if (FILTER_DOC_EXTS.has(ext) || mime.startsWith("text/") || mime === "application/pdf")
+    return "doc";
+  return "other";
+}
+
 function toFileDto(actx: AccessCtx, row: FileRow, path?: string): z.infer<typeof fileDto> {
   const eff = fileAccess(actx, row);
   return {
@@ -967,6 +995,78 @@ export const Actions = {
           .map((f) =>
             toFolderDto(actx, f, visibleFolderPath(actx, f.id), stats.get(f.id)),
           ),
+      };
+    },
+  }),
+
+  listByType: defineAction({
+    description:
+      "类型筛选（全局）：列出全云盘该类型的全部未删除项并带所在路径（根目录为「我的文件」），同时返回各类型全云盘计数；type 为 all 时只回计数。对协作者关闭的项不出现、路径里被关闭的祖先名打码。",
+    request: z.object({
+      type: z.enum(["all", "folder", "image", "audio", "video", "doc", "archive", "other"]),
+    }),
+    response: z.object({
+      folders: z.array(folderDto),
+      files: z.array(fileDto),
+      counts: z.object({
+        all: z.number(),
+        folder: z.number(),
+        image: z.number(),
+        audio: z.number(),
+        video: z.number(),
+        doc: z.number(),
+        archive: z.number(),
+        other: z.number(),
+      }),
+    }),
+    async handler(ctx, args) {
+      const actx = await accessContext(ctx);
+      const db = ctx.db<typeof schema>();
+      const scope = trashedFolderScope(actx.folders);
+      const visibleFolders = actx.folders.filter(
+        (f) => !scope.has(f.id) && levelVisible(actx, folderAccess(actx, f.id).level),
+      );
+      const rows = await db
+        .select()
+        .from(schema.files)
+        .where(isNull(schema.files.trashedAt))
+        .orderBy(asc(schema.files.name));
+      const visibleFiles = rows.filter(
+        (f) =>
+          (f.folderId === null || !scope.has(f.folderId)) &&
+          levelVisible(actx, fileAccess(actx, f).level),
+      );
+      const counts = {
+        all: visibleFolders.length + visibleFiles.length,
+        folder: visibleFolders.length,
+        image: 0,
+        audio: 0,
+        video: 0,
+        doc: 0,
+        archive: 0,
+        other: 0,
+      };
+      for (const f of visibleFiles) counts[filterTypeOf(f.name, f.mime)] += 1;
+      // 路径根目录显式写「我的文件」，全局列表里每项都看得出在哪
+      const pathOf = (folderId: number | null) =>
+        visibleFolderPath(actx, folderId) || "我的文件";
+      if (args.type === "all") return { folders: [], files: [], counts };
+      if (args.type === "folder") {
+        const stats = await folderStatsMap(db, actx);
+        return {
+          folders: visibleFolders.map((f) =>
+            toFolderDto(actx, f, pathOf(f.parentId), stats.get(f.id)),
+          ),
+          files: [],
+          counts,
+        };
+      }
+      return {
+        folders: [],
+        files: visibleFiles
+          .filter((f) => filterTypeOf(f.name, f.mime) === args.type)
+          .map((f) => toFileDto(actx, f, pathOf(f.folderId))),
+        counts,
       };
     },
   }),

@@ -6,3 +6,8 @@ server/data/
 __pycache__/
 *.pyc
 .DS_Store
+
+# 空间运行时数据库，永不进仓库
+space/app.db
+space/app.db-wal
+space/app.db-shm

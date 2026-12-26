@@ -118,8 +118,9 @@
 // 同行卡片等高齐整；分段标题带项数方便扫读。
 // 第二十二批（主人令图片预览直接用菜菜的预览模式）：图片不再进暖色
 // 卡片弹窗，改全屏黑底灯箱——图片整幅铺满一屏（object-contain 不裁切），
-// 顶部渐变条浮文件名/大小/计数+下载/关闭，底部浮上一张/计数/下一张，
-// 桌面两侧另有箭头；点图片显隐上下工具栏（沉浸看图），双击/双点放大
+// 顶部渐变条浮文件名/大小/计数+下载/关闭，桌面两侧另有箭头，底部
+// 不放上一张/下一张翻页（主人令去掉，靠滑动/方向键/两侧箭头切张）；
+// 点图片显隐顶部工具栏（沉浸看图），双击/双点放大
 // 2.5 倍可拖动平移、再双击还原，左右滑动/方向键切张、下滑或点空白或
 // Esc 关闭；加载进度/取消/重试/缩略图先行/相邻预加载照旧。文本/PDF
 // 预览仍走原卡片弹窗不变。音频预览卡片与底层同宽，上方一条合并条
@@ -130,6 +131,27 @@
 // 进行中在上、已结束靠后），可暂停/继续/取消、全部取消、清除已完成/
 // 失败记录，记录保留到手动清除；后台上传时左下角胶囊显示还剩个数与
 // 总进度，点它同样进传输页。
+// 第二十四批（主人令类型筛选改全局）：选图片/音乐/视频/文档/压缩包/
+// 其他/文件夹不再只筛当前文件夹，改列全云盘该类型全部项，每项名称下
+// 显示所在路径（根目录写「我的文件」，列表与网格都显），下拉计数也改
+// 全云盘口径，标题显「全云盘 · 类型」；搜索时仍在搜索结果内按类型筛，
+// 点进某个文件夹自动清筛选回到该文件夹。服务端 listByType 一次回该
+// 类型全量（带路径）+各类型计数，分类口径与客户端 typeFilterOf 一致。
+// 第二十五批（主人反馈空间版视频无法预览）：视频补内嵌预览——此前
+// previewKind 没有 video，mp4 落到「不支持内嵌预览」。照音频定版：
+// 分片拼完（≤64 MB，超了提示下载，与音频/PDF 一致）进自绘播放器，
+// 只有一条进度条（蓝已播放、灰已缓冲），播放/暂停、时间、音量、
+// 全屏自绘，不叠原生 controls 的第二条；.ts 按文本预览（与视频流
+// 同扩展名，mime 是 video/* 时才走视频），mkv/avi 等浏览器不支持
+// 的编码播放失败时明示下载后播放。
+// 第二十六批（主人令两版视频改灯箱；空间版在此，box 版由 sisi 同步）：
+// 视频不再进暖色卡片弹窗，改与图片一致的全屏黑底灯箱——画面整幅铺满
+// 一屏（object-contain 不裁切），顶部渐变条浮文件名/大小/计数+下载/
+// 关闭，底部控制条浮在黑底上（仍只有一条蓝已播放/灰已缓冲进度条，
+// 播放/暂停、时间、音量、全屏自绘不变，全屏改为整块灯箱全屏、控制
+// 条不丢）；同列视频快照成一串，左右滑动/桌面两侧箭头切换（底部不放
+// 上一个/下一个翻页，与图片灯箱一致），下滑或 Esc 关闭，点画面暂停/
+// 继续。方向键仍是进度条聚焦时 ±5 秒跳转，不拿来切视频。
 
 import {
   useCallback,
@@ -261,11 +283,22 @@ const AUDIO_MIME: Record<string, string> = {
   aac: "audio/aac", ogg: "audio/ogg", opus: "audio/ogg", wma: "audio/x-ms-wma",
   ape: "audio/ape", mid: "audio/midi", midi: "audio/midi",
 };
+const VIDEO_EXTS = new Set(["mp4", "mkv", "mov", "avi", "webm", "flv", "m4v", "wmv", "mpg", "mpeg", "3gp", "ts"]);
+// 视频 Blob 类型兜底：同音频，存的 mime 不是 video/* 时按扩展名给。
+const VIDEO_MIME: Record<string, string> = {
+  mp4: "video/mp4", m4v: "video/mp4", mov: "video/quicktime", webm: "video/webm",
+  mkv: "video/x-matroska", avi: "video/x-msvideo", flv: "video/x-flv",
+  wmv: "video/x-ms-wmv", mpg: "video/mpeg", mpeg: "video/mpeg",
+  "3gp": "video/3gpp", ts: "video/mp2t",
+};
 
-function previewKind(file: FileItem): "text" | "image" | "pdf" | "audio" | "other" {
+function previewKind(file: FileItem): "text" | "image" | "pdf" | "audio" | "video" | "other" {
   if (file.ext === "pdf" || file.mime === "application/pdf") return "pdf";
   if (IMAGE_EXTS.has(file.ext) || file.mime.startsWith("image/")) return "image";
   if (AUDIO_EXTS.has(file.ext) || file.mime.startsWith("audio/")) return "audio";
+  // .ts 与 TypeScript 源码同扩展名：默认按文本预览，mime 是 video/* 才走视频。
+  if ((VIDEO_EXTS.has(file.ext) && file.ext !== "ts") || file.mime.startsWith("video/"))
+    return "video";
   if (TEXT_EXTS.has(file.ext) || file.mime.startsWith("text/")) return "text";
   return "other";
 }
@@ -274,6 +307,7 @@ function fileKindLabel(file: FileItem): string {
   if (file.status === "uploading") return "未传完";
   const kind = previewKind(file);
   if (kind === "image") return "图片";
+  if (kind === "video") return "视频";
   if (kind === "pdf") return "PDF";
   if (kind === "text") return "文本";
   return file.ext ? file.ext.toUpperCase() : "文件";
@@ -339,6 +373,7 @@ const PATHS = {
   arrowUp: "M4 12l1.41 1.41L11 7.83V20h2V7.83l5.58 5.59L20 12l-8-8-8 8z",
   arrowDown: "M20 12l-1.41-1.41L13 16.17V4h-2v12.17l-5.58-5.59L4 12l8 8 8-8z",
   info: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z",
+  fullscreen: "M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z",
   // 传输（上下双箭头，与 box 版传输图标一致）
   transfer: "M16 17.01V10h-2v7.01h-3L15 21l4-3.99h-3zM9 3L5 6.99h3V14h2V6.99h3L9 3z",
 };
@@ -675,6 +710,401 @@ function AudioPreviewPlayer({
   );
 }
 
+// ---------- 视频灯箱播放器（全屏黑底，单进度条） ----------
+// 分片拼完才有 url：缓冲时黑底占位区显缓冲百分比，下方同一条进度
+// （灰已缓冲）；就绪后自动播放，进度条蓝已播放/灰已缓冲，不叠原生
+// controls 的第二条。点画面或播放键暂停/继续，点按/拖动进度条跳转，
+// 方向键 ±5 秒，音量与音频共用本机记忆，全屏走整块灯箱容器（控制条
+// 一起进全屏；iOS 回退视频元素原生全屏）。画面区左右滑动切同列视频、
+// 下滑关闭（与图片灯箱一致，滑动后那次 click 不算点按暂停）。
+// mkv/avi 等浏览器不支持的编码会在 onError 明示。
+function VideoPreviewPlayer({
+  name,
+  url,
+  bufferPct,
+  bufferText,
+  onCancel,
+  onSwipe,
+  onSwipeDown,
+}: {
+  name: string;
+  // 空串 = 还在缓冲（分片没拼完），有值 = 可播放
+  url: string;
+  bufferPct: number | null;
+  bufferText: string;
+  onCancel: () => void;
+  // 灯箱手势：左右滑动切上/下一个视频，下滑关闭
+  onSwipe?: (dir: -1 | 1) => void;
+  onSwipeDown?: () => void;
+}) {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const suppressClickRef = useRef(false);
+  const barRef = useRef<HTMLDivElement | null>(null);
+  const volumeWrapRef = useRef<HTMLDivElement | null>(null);
+  const scrubbingRef = useRef(false);
+  const lastVolumeRef = useRef(1);
+  const [playing, setPlaying] = useState(false);
+  const [muted, setMuted] = useState(false);
+  const [volume, setVolume] = useState<number>(() => {
+    try {
+      const raw = localStorage.getItem("wenjian-audio-volume");
+      if (raw === null || raw === "") return 1;
+      const saved = Number(raw);
+      return Number.isFinite(saved) && saved >= 0 && saved <= 1 ? saved : 1;
+    } catch {
+      return 1;
+    }
+  });
+  const [volumeOpen, setVolumeOpen] = useState(false);
+  const [current, setCurrent] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [playError, setPlayError] = useState("");
+  const buffering = !url;
+  const bufferedPct = buffering ? (bufferPct ?? 0) : 100;
+  const playedPct =
+    duration > 0 ? Math.min(100, Math.round((current / duration) * 100)) : 0;
+  const silent = muted || volume === 0;
+  const volumePct = Math.round((silent ? 0 : volume) * 100);
+
+  useEffect(() => {
+    setPlaying(false);
+    setCurrent(0);
+    setDuration(0);
+    setPlayError("");
+    setVolumeOpen(false);
+  }, [url]);
+
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v) return;
+    v.volume = volume;
+    v.muted = muted;
+  }, [volume, muted, url]);
+
+  useEffect(() => {
+    if (!volumeOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (!volumeWrapRef.current?.contains(e.target as Node)) {
+        setVolumeOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setVolumeOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [volumeOpen]);
+
+  const applyVolume = (v: number) => {
+    const next = Math.min(1, Math.max(0, v));
+    if (next > 0) {
+      lastVolumeRef.current = next;
+      setMuted(false);
+    }
+    setVolume(next);
+    try {
+      localStorage.setItem("wenjian-audio-volume", String(next));
+    } catch {
+      // 存不了就算了，本次预览内仍生效
+    }
+  };
+
+  const toggleMute = () => {
+    if (silent) {
+      setMuted(false);
+      if (volume === 0) {
+        applyVolume(lastVolumeRef.current > 0 ? lastVolumeRef.current : 0.5);
+      }
+    } else {
+      lastVolumeRef.current = volume;
+      setMuted(true);
+    }
+  };
+
+  const togglePlay = () => {
+    const v = videoRef.current;
+    if (!v) return;
+    if (v.paused || v.ended) {
+      if (v.ended) v.currentTime = 0;
+      void v.play().catch(() => setPlaying(false));
+    } else {
+      v.pause();
+    }
+  };
+
+  const seekToRatio = (ratio: number) => {
+    const v = videoRef.current;
+    if (!v || !(duration > 0)) return;
+    const t = Math.min(duration, Math.max(0, ratio * duration));
+    v.currentTime = t;
+    setCurrent(t);
+  };
+
+  const ratioFromPointer = (clientX: number): number => {
+    const el = barRef.current;
+    if (!el) return 0;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0) return 0;
+    return Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+  };
+
+  const enterFullscreen = () => {
+    const root = rootRef.current;
+    if (root?.requestFullscreen) {
+      void root.requestFullscreen().catch(() => undefined);
+      return;
+    }
+    // iOS Safari 容器全屏不可用，回退视频元素原生全屏
+    const v = videoRef.current as
+      | (HTMLVideoElement & { webkitEnterFullscreen?: () => void })
+      | null;
+    v?.webkitEnterFullscreen?.();
+  };
+
+  return (
+    <div ref={rootRef} className="flex h-full w-full flex-col bg-black">
+      <div
+        className="flex min-h-0 w-full flex-1 items-center justify-center overflow-hidden bg-black"
+        onTouchStart={(e) => {
+          const t = e.touches[0];
+          touchStartRef.current = t ? { x: t.clientX, y: t.clientY } : null;
+        }}
+        onTouchEnd={(e) => {
+          const start = touchStartRef.current;
+          touchStartRef.current = null;
+          const t = e.changedTouches[0];
+          if (!start || !t) return;
+          const dx = t.clientX - start.x;
+          const dy = t.clientY - start.y;
+          if (Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+            suppressClickRef.current = true;
+            onSwipe?.(dx < 0 ? 1 : -1);
+          } else if (dy >= 90 && dy > Math.abs(dx) * 1.5) {
+            suppressClickRef.current = true;
+            onSwipeDown?.();
+          }
+        }}
+      >
+        {buffering ? (
+          <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-white/80">
+            <Icon d={PATHS.video} size={40} />
+            <p className="text-sm font-mono-num">{bufferText}</p>
+          </div>
+        ) : (
+          <video
+            ref={videoRef}
+            src={url}
+            autoPlay
+            playsInline
+            preload="auto"
+            aria-label={`播放 ${name}`}
+            className="h-full w-full cursor-pointer object-contain"
+            onClick={() => {
+              // 刚滑动切视频/关闭的那次 click 不算点按暂停
+              if (suppressClickRef.current) {
+                suppressClickRef.current = false;
+                return;
+              }
+              togglePlay();
+            }}
+            onLoadedMetadata={(e) => {
+              const v = e.currentTarget;
+              if (Number.isFinite(v.duration)) setDuration(v.duration);
+            }}
+            onDurationChange={(e) => {
+              const v = e.currentTarget;
+              if (Number.isFinite(v.duration)) setDuration(v.duration);
+            }}
+            onTimeUpdate={(e) => setCurrent(e.currentTarget.currentTime)}
+            onPlay={() => setPlaying(true)}
+            onPause={() => setPlaying(false)}
+            onEnded={(e) => {
+              setPlaying(false);
+              setCurrent(e.currentTarget.duration || duration);
+            }}
+            onError={() =>
+              setPlayError("视频播放失败（浏览器不支持该编码），可下载后播放。")
+            }
+          />
+        )}
+      </div>
+      <div className="shrink-0 px-3 pb-safe sm:px-5">
+        <div className="pb-3 pt-2">
+      <div className="flex w-full items-center gap-2 rounded-full bg-white/12 px-3 py-2 text-white backdrop-blur sm:gap-3 sm:px-4">
+        <button
+          type="button"
+          aria-label={playing ? `暂停 ${name}` : `播放 ${name}`}
+          disabled={buffering}
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white disabled:opacity-40"
+          onClick={togglePlay}
+        >
+          <Icon d={playing ? PATHS.pause : PATHS.play} size={22} />
+        </button>
+        <span className="shrink-0 text-sm text-white font-mono-num">
+          {formatAudioTime(current)} / {formatAudioTime(duration)}
+        </span>
+        <div
+          ref={barRef}
+          role="slider"
+          aria-label={`视频进度，${bufferText}`}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={buffering ? bufferedPct : playedPct}
+          aria-valuetext={
+            buffering
+              ? `已缓冲 ${bufferedPct}%`
+              : `已播放 ${playedPct}%，${formatAudioTime(current)} / ${formatAudioTime(duration)}`
+          }
+          tabIndex={buffering ? -1 : 0}
+          className="relative flex h-9 min-w-0 flex-1 cursor-pointer touch-none items-center"
+          onPointerDown={(e) => {
+            if (buffering) return;
+            scrubbingRef.current = true;
+            e.currentTarget.setPointerCapture(e.pointerId);
+            seekToRatio(ratioFromPointer(e.clientX));
+          }}
+          onPointerMove={(e) => {
+            if (scrubbingRef.current) seekToRatio(ratioFromPointer(e.clientX));
+          }}
+          onPointerUp={() => {
+            scrubbingRef.current = false;
+          }}
+          onPointerCancel={() => {
+            scrubbingRef.current = false;
+          }}
+          onKeyDown={(e) => {
+            if (buffering || !(duration > 0)) return;
+            if (e.key === "ArrowRight") {
+              e.preventDefault();
+              seekToRatio((current + 5) / duration);
+            } else if (e.key === "ArrowLeft") {
+              e.preventDefault();
+              seekToRatio((current - 5) / duration);
+            } else if (e.key === "Home") {
+              e.preventDefault();
+              seekToRatio(0);
+            } else if (e.key === "End") {
+              e.preventDefault();
+              seekToRatio(1);
+            }
+          }}
+        >
+          <div className="relative h-2 w-full overflow-hidden rounded-full bg-white/25">
+            <div
+              className={`absolute inset-y-0 left-0 rounded-full bg-white/45 transition-[width] ${
+                buffering && bufferPct === null ? "animate-pulse" : ""
+              }`}
+              style={{
+                width: `${buffering && bufferPct === null ? 33 : bufferedPct}%`,
+              }}
+            />
+            <div
+              className="absolute inset-y-0 left-0 rounded-full bg-[var(--transfer-progress)]"
+              style={{ width: `${playedPct}%` }}
+            />
+          </div>
+          {!buffering && (
+            <div
+              className="pointer-events-none absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[var(--transfer-progress)] shadow"
+              style={{ left: `${playedPct}%` }}
+            />
+          )}
+        </div>
+        <div ref={volumeWrapRef} className="relative shrink-0">
+          <button
+            type="button"
+            aria-label={`调节音量，当前 ${volumePct}%`}
+            aria-expanded={volumeOpen}
+            disabled={buffering}
+            className="flex h-9 w-9 items-center justify-center rounded-full text-white disabled:opacity-40"
+            onClick={() => setVolumeOpen((open) => !open)}
+          >
+            <Icon
+              d={
+                silent
+                  ? PATHS.volumeOff
+                  : volume < 0.5
+                    ? PATHS.volumeDown
+                    : PATHS.volumeUp
+              }
+              size={22}
+            />
+          </button>
+          {volumeOpen && (
+            <div className="menu-pop absolute bottom-full right-0 z-10 mb-2 flex w-60 max-w-[calc(100vw-3rem)] items-center gap-2 rounded-2xl border border-white/15 bg-black/85 text-white backdrop-blur px-3 py-2 shadow-xl">
+              <button
+                type="button"
+                aria-label={silent ? "取消静音" : "静音"}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white"
+                onClick={toggleMute}
+              >
+                <Icon
+                  d={
+                    silent
+                      ? PATHS.volumeOff
+                      : volume < 0.5
+                        ? PATHS.volumeDown
+                        : PATHS.volumeUp
+                  }
+                  size={20}
+                />
+              </button>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={1}
+                value={volumePct}
+                aria-label="音量大小"
+                className="h-9 min-w-0 flex-1 cursor-pointer accent-[var(--transfer-progress)]"
+                onChange={(e) => applyVolume(Number(e.target.value) / 100)}
+              />
+              <span className="w-10 shrink-0 text-right text-sm text-white font-mono-num">
+                {volumePct}%
+              </span>
+            </div>
+          )}
+        </div>
+        <button
+          type="button"
+          aria-label="全屏播放"
+          disabled={buffering}
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white disabled:opacity-40"
+          onClick={enterFullscreen}
+        >
+          <Icon d={PATHS.fullscreen} size={22} />
+        </button>
+      </div>
+      <p className="mt-2 text-sm text-white/70 font-mono-num">
+        {buffering && bufferPct === null
+          ? bufferText
+          : `已缓冲 ${bufferedPct}% · 已播放 ${playedPct}%`}
+      </p>
+      {buffering && (
+        <div className="mt-3 flex justify-end">
+          <button
+            type="button"
+            aria-label="取消视频加载"
+            className="rounded-full border border-white/25 bg-white/12 px-4 py-2 text-sm text-white backdrop-blur"
+            onClick={onCancel}
+          >
+            取消加载
+          </button>
+        </div>
+      )}
+      {playError && <p className="mt-2 text-sm text-red-300">{playError}</p>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 type SortKey =
   | "nameAsc" | "nameDesc"
   | "sizeAsc" | "sizeDesc"
@@ -744,7 +1174,6 @@ function savePref(key: string, value: string) {
 }
 
 const ARCHIVE_EXTS = new Set(["zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "xz", "zst"]);
-const VIDEO_EXTS = new Set(["mp4", "mkv", "mov", "avi", "webm", "flv", "m4v", "wmv", "mpg", "mpeg", "3gp", "ts"]);
 function fileIconPath(file: FileItem): string {
   const kind = previewKind(file);
   if (kind === "image") return PATHS.image;
@@ -1336,7 +1765,7 @@ interface BatchRenameItem {
 
 interface Preview {
   file: FileItem;
-  kind: "text" | "image" | "pdf" | "audio" | "other";
+  kind: "text" | "image" | "pdf" | "audio" | "video" | "other";
   // 图片连续预览：打开时同列图片的顺序快照（含当前张），非图片为空。
   gallery: FileItem[];
   loading: boolean;
@@ -1577,6 +2006,18 @@ export function App() {
   const invalidateAll = useCallback(() => {
     void queryClient.invalidateQueries();
   }, [queryClient]);
+
+  // 记录打开（预览/下载）并失效最近查询：服务端也会广播失效，
+  // 本地再兜一层，免得回到「最近使用」还看旧缓存。
+  const recordOpened = useCallback(
+    (fileId: number) => {
+      void api
+        .touchFile({ fileId })
+        .then(() => queryClient.invalidateQueries({ queryKey: ["recent"] }))
+        .catch(() => undefined);
+    },
+    [queryClient],
+  );
 
   // ---------- 协作者权限：全局开关 + 文件夹/文件单独设置（只有主人能改） ----------
   const accessQuery = useQuery({
@@ -2349,6 +2790,23 @@ export function App() {
     queryFn: () => api.listStarred({}),
     enabled: view === "starred" && !searching,
   });
+  // 类型筛选改全局：只在「我的文件」里选了具体类型（非「全部」）才列
+  // 全云盘该类型并带路径，不再只筛当前文件夹；搜索/最近/星标仍在本页
+  // 结果内筛，不能让全局列表盖住最近使用/星标（盖住就会看着像无记录）。
+  // 下拉计数：我的文件为全云盘口径，菜单打开时（哪怕当前是「全部」）
+  // 也拉一次；其余页面用本页计数（见 localTypeCounts）。
+  const typeFilterApplicable =
+    view !== "trash" && view !== "storage" && view !== "transfers";
+  const globalTypeFilter =
+    view === "files" && !searching && typeFilter !== "all";
+  const typeQuery = useQuery({
+    queryKey: ["listByType", typeFilter],
+    queryFn: () => api.listByType({ type: typeFilter }),
+    enabled:
+      view === "files" &&
+      !searching &&
+      (typeFilter !== "all" || topMenu === "type"),
+  });
   const trashQuery = useQuery({
     queryKey: ["trash"],
     queryFn: () => api.listTrash({}),
@@ -2819,7 +3277,7 @@ export function App() {
     async (file: FileItem) => {
       const control = beginDownload("下载文件", file.name);
       if (!control) return;
-      void api.touchFile({ fileId: file.id }).catch(() => undefined);
+      recordOpened(file.id);
       let outcome: { status: "done" | "failed" | "cancelled"; note?: string } = {
         status: "done",
       };
@@ -2846,7 +3304,7 @@ export function App() {
         endDownload(control, outcome);
       }
     },
-    [beginDownload, endDownload, fetchFileBytes, patchDownload, showToast],
+    [beginDownload, endDownload, fetchFileBytes, patchDownload, recordOpened, showToast],
   );
 
   // 文件夹/多选打包 ZIP：保留目录结构（含空文件夹）；总大小超 512 MB
@@ -3046,8 +3504,8 @@ export function App() {
   // 分片闸门让后续分片不再发出；关预览、取消、重试、换文件都走同一套。
   const previewTokenRef = useRef(0);
   const previewControlRef = useRef<DownloadControl | null>(null);
-  // 当前列表里可预览的图片（按显示顺序），每次渲染后更新；
-  // 打开图片时快照进 preview.gallery，之后列表变化不影响正在看的这一串。
+  // 当前列表里可灯箱预览的图片/视频（按显示顺序），每次渲染后更新；
+  // 打开时按同类型快照进 preview.gallery，之后列表变化不影响这一串。
   const previewGalleryRef = useRef<FileItem[]>([]);
   // 图片区触摸起点，松手时判左右滑动（横向为主且够长才切，竖滑照常滚页面）
   const previewTouchRef = useRef<{ x: number; y: number } | null>(null);
@@ -3113,16 +3571,17 @@ export function App() {
       const control: DownloadControl = { paused: false, cancelled: false, waiters: [] };
       previewControlRef.current = control;
       const alive = () => previewTokenRef.current === token;
-      void api.touchFile({ fileId: file.id }).catch(() => undefined);
+      recordOpened(file.id);
       const kind = previewKind(file);
       // 连续预览的一串：优先用调用方给的（如存储页最大文件），否则用当前
-      // 列表的图片顺序；当前文件不在串里（如从详情打开）就只看这一张。
+      // 列表的同类型（图片/视频）顺序；当前文件不在串里（如从详情打开）
+      // 就只看这一张/这一个。
       const usable = (list: FileItem[] | undefined) =>
         list && list.some((f) => f.id === file.id)
-          ? list.filter((f) => f.status === "ready" && previewKind(f) === "image")
+          ? list.filter((f) => f.status === "ready" && previewKind(f) === kind)
           : null;
       const gallerySnapshot =
-        kind === "image"
+        kind === "image" || kind === "video"
           ? (usable(gallery) ?? usable(previewGalleryRef.current) ?? [file])
           : [];
       const base: Preview = {
@@ -3194,7 +3653,7 @@ export function App() {
               setPreview({ ...base, loading: false, url, progressDone: file.size });
             }
           }
-        } else if (kind === "pdf" || kind === "audio") {
+        } else if (kind === "pdf" || kind === "audio" || kind === "video") {
           if (file.size <= 64 * 1024 * 1024) {
             // 并行拼片并报进度；取消在分片之间生效，预览不验哈希。
             const { parts, mime } = await fetchFileBytes(file.id, {
@@ -3211,7 +3670,9 @@ export function App() {
             const blobType =
               kind === "audio" && !mime.startsWith("audio/")
                 ? (AUDIO_MIME[file.ext] ?? "audio/mpeg")
-                : mime;
+                : kind === "video" && !mime.startsWith("video/")
+                  ? (VIDEO_MIME[file.ext] ?? "video/mp4")
+                  : mime;
             const objectUrl = URL.createObjectURL(new Blob(parts as BlobPart[], { type: blobType }));
             setPreview({ ...base, loading: false, url: objectUrl, objectUrl: true, progressDone: file.size });
           } else {
@@ -3225,14 +3686,19 @@ export function App() {
         setPreview({ ...base, loading: false, error: err instanceof Error ? err.message : "预览失败" });
       }
     },
-    [fetchFileBytes, loadPreviewImageUrl, stopPreviewLoad],
+    [fetchFileBytes, loadPreviewImageUrl, recordOpened, stopPreviewLoad],
   );
 
-  // 连续预览切张：dir=-1 上一张、+1 下一张，两端停住不循环；
-  // 加载中也能切，openPreview 的令牌会作废上一张的在途加载。
+  // 连续预览切张/切视频：dir=-1 上一个、+1 下一个，两端停住不循环；
+  // 加载中也能切，openPreview 的令牌会作废上一个的在途加载。
   const stepPreview = useCallback(
     (dir: -1 | 1) => {
-      if (!preview || preview.kind !== "image" || preview.gallery.length < 2) return;
+      if (
+        !preview ||
+        (preview.kind !== "image" && preview.kind !== "video") ||
+        preview.gallery.length < 2
+      )
+        return;
       const idx = preview.gallery.findIndex((f) => f.id === preview.file.id);
       const next = idx >= 0 ? preview.gallery[idx + dir] : undefined;
       if (next) void openPreview(next, preview.gallery);
@@ -3240,13 +3706,14 @@ export function App() {
     [openPreview, preview],
   );
 
-  // 键盘：左右方向键切图、Esc 关灯箱（桌面端）
+  // 键盘：图片左右方向键切图，图片/视频 Esc 关灯箱（桌面端）；
+  // 视频方向键留给进度条 ±5 秒跳转，不切视频。
   useEffect(() => {
-    if (!preview || preview.kind !== "image") return;
+    if (!preview || (preview.kind !== "image" && preview.kind !== "video")) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") closePreview();
-      else if (e.key === "ArrowLeft") stepPreview(-1);
-      else if (e.key === "ArrowRight") stepPreview(1);
+      else if (preview.kind === "image" && e.key === "ArrowLeft") stepPreview(-1);
+      else if (preview.kind === "image" && e.key === "ArrowRight") stepPreview(1);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -3375,28 +3842,36 @@ export function App() {
     setView("files");
     setSearchInput("");
     setSearchQuery("");
+    // 全局类型筛选下点进文件夹：清筛选，回到该文件夹本身的列表
+    setTypeFilter("all");
     setFolderId(id);
   };
 
   // ---------- 列表行 ----------
-  const rawFolders: FolderItem[] = searching
-    ? (searchResult.data?.folders ?? [])
-    : view === "trash"
-      ? (trashQuery.data?.folders ?? [])
-      : view === "starred"
-        ? (starredQuery.data?.folders ?? [])
-        : view === "recent"
-          ? []
-          : (listQuery.data?.folders ?? []);
-  const rawFiles: FileItem[] = searching
-    ? (searchResult.data?.files ?? [])
-    : view === "trash"
-      ? (trashQuery.data?.files ?? [])
-      : view === "starred"
-        ? (starredQuery.data?.files ?? [])
-        : view === "recent"
-          ? (recentQuery.data?.files ?? [])
-          : (listQuery.data?.files ?? []);
+  // 全局类型筛选时列表来源换成 listByType（全云盘该类型、带路径），
+  // 其余口径（搜索/回收站/星标/最近/当前文件夹）不变。
+  const rawFolders: FolderItem[] = globalTypeFilter
+    ? (typeQuery.data?.folders ?? [])
+    : searching
+      ? (searchResult.data?.folders ?? [])
+      : view === "trash"
+        ? (trashQuery.data?.folders ?? [])
+        : view === "starred"
+          ? (starredQuery.data?.folders ?? [])
+          : view === "recent"
+            ? []
+            : (listQuery.data?.folders ?? []);
+  const rawFiles: FileItem[] = globalTypeFilter
+    ? (typeQuery.data?.files ?? [])
+    : searching
+      ? (searchResult.data?.files ?? [])
+      : view === "trash"
+        ? (trashQuery.data?.files ?? [])
+        : view === "starred"
+          ? (starredQuery.data?.files ?? [])
+          : view === "recent"
+            ? (recentQuery.data?.files ?? [])
+            : (listQuery.data?.files ?? []);
   // 排序：文件夹永远在前；组内按所选规则（名称用中文自然序，大小文件夹按总大小）
   const byName = (a: string, b: string) => a.localeCompare(b, "zh-Hans-CN", { numeric: true });
   const sortedFolders = [...rawFolders].sort((a, b) => {
@@ -3429,10 +3904,10 @@ export function App() {
     if (sortKey === "nameDesc") return byName(b.name, a.name);
     return byName(a.name, b.name);
   });
-  // 类型筛选：非「全部」时只留该类型文件（文件夹只在「全部」下显示）；
-  // 回收站/存储空间不套用筛选，免得进去看不到东西。
-  const effectiveTypeFilter: TypeFilter =
-    view === "trash" || view === "storage" || view === "transfers" ? "all" : typeFilter;
+  // 类型筛选（全局）：非「全部」时列表已是全云盘该类型（listByType 带
+  // 路径），这里再按类型收一遍只为搜索结果内筛选与口径统一；
+  // 回收站/存储空间/传输不套用筛选，免得进去看不到东西。
+  const effectiveTypeFilter: TypeFilter = typeFilterApplicable ? typeFilter : "all";
   const visibleFolders =
     effectiveTypeFilter === "all" || effectiveTypeFilter === "folder" ? sortedFolders : [];
   const visibleFiles =
@@ -3441,17 +3916,24 @@ export function App() {
       : effectiveTypeFilter === "folder"
         ? []
         : sortedFiles.filter((f) => typeFilterOf(f) === effectiveTypeFilter);
-  // 连续预览顺序 = 当前列表显示顺序里的图片（筛选/排序/搜索都跟着走）
+  // 连续预览顺序 = 当前列表显示顺序里的图片/视频（筛选/排序/搜索都跟着走，
+  // 打开时再按同类型收一串）
   previewGalleryRef.current = visibleFiles.filter(
-    (f) => f.status === "ready" && previewKind(f) === "image",
+    (f) =>
+      f.status === "ready" &&
+      (previewKind(f) === "image" || previewKind(f) === "video"),
   );
-  // 类型下拉里的计数（当前列表口径）
-  const typeCounts: Record<TypeFilter, number> = {
+  // 类型下拉里的计数：全云盘口径（listByType 回的 counts）；搜索时改
+  // 搜索结果内口径，与在结果内筛选一致。全局计数还没回来时菜单显「…」。
+  const localTypeCounts: Record<TypeFilter, number> = {
     all: rawFolders.length + rawFiles.length,
     folder: rawFolders.length,
     image: 0, audio: 0, video: 0, doc: 0, archive: 0, other: 0,
   };
-  for (const f of rawFiles) typeCounts[typeFilterOf(f)] += 1;
+  for (const f of rawFiles) localTypeCounts[typeFilterOf(f)] += 1;
+  const globalTypeCounts =
+    view === "files" && !searching ? typeQuery.data?.counts : undefined;
+  const typeCounts: Record<TypeFilter, number> = globalTypeCounts ?? localTypeCounts;
   const currentType =
     TYPE_FILTERS.find((t) => t.value === typeFilter) ?? (TYPE_FILTERS[0] as (typeof TYPE_FILTERS)[number]);
   const visibleKeys = [
@@ -4065,6 +4547,14 @@ export function App() {
               </span>
             )}
           </span>
+          {folder.path && (
+            <span
+              className="mt-0.5 block truncate text-[11px] leading-4 text-[var(--dim)]"
+              title={`位于 ${folder.path}`}
+            >
+              位于 {folder.path}
+            </span>
+          )}
         </button>
       </div>
     );
@@ -4154,6 +4644,14 @@ export function App() {
               </span>
             )}
           </span>
+          {file.path && (
+            <span
+              className="mt-0.5 block truncate text-[11px] leading-4 text-[var(--dim)]"
+              title={`位于 ${file.path}`}
+            >
+              位于 {file.path}
+            </span>
+          )}
         </button>
       </div>
     );
@@ -4287,20 +4785,23 @@ export function App() {
     pillTotal > 0 ? Math.min(100, Math.round((pillDone / pillTotal) * 100)) : 100;
   const capacity = capacityQuery.data;
   const listLoading =
+    (globalTypeFilter && typeQuery.isPending) ||
     (searching && searchResult.isPending) ||
-    (view === "files" && !searching && listQuery.isPending) ||
-    (view === "recent" && !searching && recentQuery.isPending) ||
-    (view === "starred" && !searching && starredQuery.isPending) ||
+    (view === "files" && !searching && !globalTypeFilter && listQuery.isPending) ||
+    (view === "recent" && !searching && !globalTypeFilter && recentQuery.isPending) ||
+    (view === "starred" && !searching && !globalTypeFilter && starredQuery.isPending) ||
     (view === "trash" && trashQuery.isPending);
-  const listError = searching
-    ? searchResult.error
-    : view === "trash"
-      ? trashQuery.error
-      : view === "recent"
-        ? recentQuery.error
-        : view === "starred"
-          ? starredQuery.error
-          : listQuery.error;
+  const listError = globalTypeFilter
+    ? typeQuery.error
+    : searching
+      ? searchResult.error
+      : view === "trash"
+        ? trashQuery.error
+        : view === "recent"
+          ? recentQuery.error
+          : view === "starred"
+            ? starredQuery.error
+            : listQuery.error;
 
   // 三点菜单面板：桌面锚定下拉（贴按钮、靠边夹紧、放不下向上翻），移动底部抽屉
   const isItemMenu =
@@ -4373,6 +4874,9 @@ export function App() {
   const goView = (key: View) => {
     setSearchInput("");
     setSearchQuery("");
+    // 切换入口清类型筛选：不然上个页面选的类型会带过来，
+    // 最近使用/星标会被筛得只剩该类型甚至空无一物，看着像没记录。
+    setTypeFilter("all");
     if (key === "files") setFolderId(null);
     setView(key);
   };
@@ -4604,7 +5108,15 @@ export function App() {
                   </button>
                   {topMenu === "type" && (
                     <div role="menu" aria-label="类型筛选" data-top-menu-panel="" style={topPanelStyle(240, "left")} className={dropPanelClass}>
-                      <p className="px-4 pb-1 pt-1.5 text-sm font-medium text-[var(--dim)]">按类型查看</p>
+                      <p className="px-4 pb-1 pt-1.5 text-sm font-medium text-[var(--dim)]">
+                        {searching
+                          ? "按类型查看（搜索结果内）"
+                          : view === "recent"
+                            ? "按类型查看（最近使用内）"
+                            : view === "starred"
+                              ? "按类型查看（已加星标内）"
+                              : "按类型查看（全云盘）"}
+                      </p>
                       {TYPE_FILTERS.map((t) => (
                         <button
                           key={t.value}
@@ -4623,7 +5135,9 @@ export function App() {
                           </span>
                           <span className="flex-1">{t.label}</span>
                           <span className="text-[13px] text-[var(--dim)] font-mono-num">
-                            {typeCounts[t.value]}
+                            {view === "files" && !searching && !globalTypeCounts
+                              ? "…"
+                              : typeCounts[t.value]}
                           </span>
                           {typeFilter === t.value && <Icon d={PATHS.check} size={18} />}
                         </button>
@@ -4818,7 +5332,7 @@ export function App() {
           )}
           <div className="flex items-center gap-2 lg:flex-col lg:items-stretch lg:gap-0">
           <nav aria-label="面包屑" className="flex shrink-0 items-center gap-1 overflow-x-auto whitespace-nowrap py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:min-w-0 lg:shrink">
-            {view === "files" && !searching &&
+            {view === "files" && !searching && !globalTypeFilter &&
               (listQuery.data?.breadcrumb ?? [
                 { id: null, name: "我的文件", accessible: true },
               ]).map((crumb, i, arr) => (
@@ -4853,16 +5367,24 @@ export function App() {
                 </span>
               </span>
             )}
-            {!searching && view === "recent" && (
+            {globalTypeFilter && (
+              <span className="px-1 font-display text-[17px] font-bold">
+                全云盘 · {currentType.label}
+                <span className="ml-2 text-[13px] font-normal text-[var(--dim)]">
+                  选「全部」回到当前文件夹
+                </span>
+              </span>
+            )}
+            {!searching && !globalTypeFilter && view === "recent" && (
               <span className="font-display text-[17px] font-bold px-1">最近使用</span>
             )}
-            {!searching && view === "starred" && (
+            {!searching && !globalTypeFilter && view === "starred" && (
               <span className="font-display text-[17px] font-bold px-1">已加星标</span>
             )}
             {view === "trash" && <span className="font-display text-[17px] font-bold px-1">回收站</span>}
             {view === "storage" && <span className="font-display text-[17px] font-bold px-1">存储空间</span>}
             {view === "transfers" && <span className="font-display text-[17px] font-bold px-1">传输</span>}
-            {(view === "files" || searching) && (
+            {(view === "files" || searching || globalTypeFilter) && (
               <span className="px-1 text-[13px] text-[var(--dim)] font-mono-num">
                 {visibleFolders.length + visibleFiles.length} 项
               </span>
@@ -5134,11 +5656,15 @@ export function App() {
             {!listLoading && !listError && visibleKeys.length === 0 && (
               <div className="px-4 py-14 text-center">
                 <p className="text-lg font-medium">
-                  {effectiveTypeFilter !== "all" && (rawFolders.length > 0 || rawFiles.length > 0)
+                  {globalTypeFilter
                     ? effectiveTypeFilter === "folder"
-                      ? "这里没有文件夹"
-                      : `没有${TYPE_FILTERS.find((t) => t.value === effectiveTypeFilter)?.label ?? ""}类型的文件`
-                    : view === "trash"
+                      ? "全云盘还没有文件夹"
+                      : `全云盘没有${currentType.label}类型的文件`
+                    : effectiveTypeFilter !== "all" && (rawFolders.length > 0 || rawFiles.length > 0)
+                      ? effectiveTypeFilter === "folder"
+                        ? "这里没有文件夹"
+                        : `没有${TYPE_FILTERS.find((t) => t.value === effectiveTypeFilter)?.label ?? ""}类型的文件`
+                      : view === "trash"
                     ? "回收站是空的"
                     : searching
                       ? "没有找到匹配的文件"
@@ -5149,8 +5675,10 @@ export function App() {
                           : "这里还没有文件"}
                 </p>
                 <p className="text-[13px] text-[var(--dim)] mt-2 leading-relaxed">
-                  {effectiveTypeFilter !== "all" && (rawFolders.length > 0 || rawFiles.length > 0)
-                    ? "换个类型筛选，或选「全部」看所有文件。"
+                  {globalTypeFilter
+                    ? "换个类型筛选，或选「全部」回到当前文件夹。"
+                    : effectiveTypeFilter !== "all" && (rawFolders.length > 0 || rawFiles.length > 0)
+                      ? "换个类型筛选，或选「全部」看所有文件。"
                     : searching
                     ? "搜索按文件名/备注匹配，换个关键词试试。"
                     : view === "starred"
@@ -5163,7 +5691,7 @@ export function App() {
                             ? "你当前在这个位置是只读权限，可以查看和下载文件；要上传请先进入可写文件夹。"
                             : "点右下「+」上传文件或整个文件夹，也可以把文件拖进来、粘贴进来。单文件上限 2 GB，8 MiB 分片断点续传。"}
                 </p>
-                {view === "files" && !searching && (
+                {view === "files" && !searching && !globalTypeFilter && (
                   <button
                     type="button"
                     aria-label="新建"
@@ -7215,10 +7743,13 @@ export function App() {
           preview.kind === "text"
             ? `${preview.progressDone} / ${preview.progressTotal} 字符`
             : `${formatSize(preview.progressDone)} / ${formatSize(preview.progressTotal)}`;
-        // 连续预览位置（图片且同列不止一张时才显示切图栏）
+        // 连续预览位置（图片/视频且同列不止一个时才显示两侧箭头与计数）
         const galleryIdx = preview.gallery.findIndex((f) => f.id === preview.file.id);
         const galleryTotal = preview.gallery.length;
-        const showGalleryNav = preview.kind === "image" && galleryTotal > 1 && galleryIdx >= 0;
+        const showGalleryNav =
+          (preview.kind === "image" || preview.kind === "video") &&
+          galleryTotal > 1 &&
+          galleryIdx >= 0;
         // 在线编辑禁用原因（只读/回收站/过大），禁用时明示，不让用户猜
         const editDisabledReason =
           preview.kind !== "text"
@@ -7269,8 +7800,6 @@ export function App() {
           const chromeClass = previewChrome
             ? "opacity-100"
             : "pointer-events-none opacity-0";
-          const navBtnClass =
-            "inline-flex min-h-11 items-center gap-0.5 rounded-full bg-white/12 px-4 py-2 text-sm text-white backdrop-blur transition disabled:opacity-30";
           return (
             <div
               className="fixed inset-0 z-50 bg-black"
@@ -7493,35 +8022,125 @@ export function App() {
                   >
                     <Icon d={PATHS.chevronRight} size={22} />
                   </button>
-                  {/* 底部切图栏 */}
-                  <div
-                    className={`absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent px-4 pt-8 transition-opacity duration-200 ${chromeClass}`}
-                  >
-                    <div className="flex items-center justify-between gap-2 pb-safe">
-                      <button
-                        type="button"
-                        aria-label="上一张图片"
-                        disabled={galleryIdx <= 0}
-                        className={navBtnClass}
-                        onClick={() => stepPreview(-1)}
-                      >
-                        <Icon d={PATHS.chevronLeft} size={18} /> 上一张
-                      </button>
-                      <span className="whitespace-nowrap text-xs text-white/80 font-mono-num">
-                        {galleryIdx + 1} / {galleryTotal}
-                        <span className="hidden sm:inline"> · 左右滑动切换 · 双击放大</span>
-                      </span>
-                      <button
-                        type="button"
-                        aria-label="下一张图片"
-                        disabled={galleryIdx >= galleryTotal - 1}
-                        className={navBtnClass}
-                        onClick={() => stepPreview(1)}
-                      >
-                        下一张 <Icon d={PATHS.chevronRight} size={18} />
-                      </button>
-                    </div>
+                </>
+              )}
+            </div>
+          );
+        }
+        // 视频：全屏黑底灯箱（与图片一致），不进下面的卡片弹窗。
+        if (preview.kind === "video") {
+          return (
+            <div
+              className="fixed inset-0 z-50 bg-black"
+              role="dialog"
+              aria-modal="true"
+              aria-label={`预览 ${preview.file.name}`}
+            >
+              {!preview.loading && preview.cancelled && (
+                <div className="flex h-full items-center justify-center px-6 text-center">
+                  <div>
+                    <p className="text-white/85">已取消加载。</p>
+                    <button
+                      type="button"
+                      aria-label="重试预览加载"
+                      className="mt-4 rounded-full bg-white px-5 py-2 text-sm font-medium text-black"
+                      onClick={() => void openPreview(preview.file, preview.gallery)}
+                    >
+                      重试加载
+                    </button>
                   </div>
+                </div>
+              )}
+              {!preview.loading && !preview.cancelled && preview.error && (
+                <div className="flex h-full items-center justify-center px-6 text-center">
+                  <div>
+                    <p className="text-white/90">{preview.error}</p>
+                    <button
+                      type="button"
+                      aria-label="重试预览加载"
+                      className="mt-4 rounded-full bg-white px-5 py-2 text-sm font-medium text-black"
+                      onClick={() => void openPreview(preview.file, preview.gallery)}
+                    >
+                      重试加载
+                    </button>
+                  </div>
+                </div>
+              )}
+              {!preview.cancelled &&
+                !preview.error &&
+                (preview.loading || preview.url) && (
+                  <VideoPreviewPlayer
+                    name={preview.file.name}
+                    url={preview.loading ? "" : preview.url}
+                    bufferPct={pct}
+                    bufferText={
+                      pct !== null
+                        ? `已缓冲 ${pct}%（${progressText}）`
+                        : "正在缓冲…"
+                    }
+                    onCancel={cancelPreviewLoad}
+                    onSwipe={(dir) => stepPreview(dir)}
+                    onSwipeDown={closePreview}
+                  />
+                )}
+
+              {/* 顶部工具栏：文件名/大小/计数 + 下载/关闭（与图片灯箱一致） */}
+              <div className="absolute inset-x-0 top-0 bg-gradient-to-b from-black/70 to-transparent px-4 pb-8 pt-safe">
+                <div className="flex items-start gap-2 pt-3">
+                  <div className="min-w-0 flex-1">
+                    <h2 className="truncate font-medium text-white">
+                      <NameText name={preview.file.name} />
+                    </h2>
+                    <p className="text-xs text-white/70 font-mono-num">
+                      {formatSize(preview.file.size)}
+                      {showGalleryNav ? ` · 第 ${galleryIdx + 1} / ${galleryTotal} 个` : ""}
+                    </p>
+                    {preview.file.note && (
+                      <p className="mt-0.5 truncate text-xs text-white/70" title={preview.file.note}>
+                        备注：{preview.file.note}
+                      </p>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="下载预览文件"
+                    className="flex min-h-11 min-w-11 items-center justify-center rounded-full bg-white/12 text-white backdrop-blur"
+                    onClick={() => confirmDownloadSingle(preview.file)}
+                  >
+                    <Icon d={PATHS.download} />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="关闭预览"
+                    className="flex min-h-11 min-w-11 items-center justify-center rounded-full bg-white/12 text-white backdrop-blur"
+                    onClick={closePreview}
+                  >
+                    <Icon d={PATHS.close} />
+                  </button>
+                </div>
+              </div>
+
+              {showGalleryNav && (
+                <>
+                  {/* 桌面两侧箭头（底部不放上一个/下一个翻页，与图片灯箱一致） */}
+                  <button
+                    type="button"
+                    aria-label="灯箱上一个视频"
+                    disabled={galleryIdx <= 0}
+                    className="absolute left-3 top-1/2 hidden min-h-11 min-w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white/12 text-white backdrop-blur disabled:opacity-30 md:flex"
+                    onClick={() => stepPreview(-1)}
+                  >
+                    <Icon d={PATHS.chevronLeft} size={22} />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="灯箱下一个视频"
+                    disabled={galleryIdx >= galleryTotal - 1}
+                    className="absolute right-3 top-1/2 hidden min-h-11 min-w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white/12 text-white backdrop-blur disabled:opacity-30 md:flex"
+                    onClick={() => stepPreview(1)}
+                  >
+                    <Icon d={PATHS.chevronRight} size={22} />
+                  </button>
                 </>
               )}
             </div>
@@ -7534,7 +8153,7 @@ export function App() {
           aria-modal="true"
           aria-label={`预览 ${preview.file.name}`}
         >
-          {/* 文本/PDF/音频/其他类型走卡片弹窗；图片已在上方走全屏灯箱。
+          {/* 文本/PDF/音频/其他类型走卡片弹窗；图片/视频已在上方走全屏灯箱。
               音频卡片拉到和底层页面内容同宽（max-w-[1000px]），播放器不挤。 */}
           <div className={`max-h-full w-full ${preview.kind === "audio" ? "max-w-[1000px]" : "max-w-3xl"} flex flex-col rounded-[28px] bg-[var(--surface)] shadow-2xl overflow-hidden`}>
             <div className="flex shrink-0 items-start gap-2 px-4 py-3 border-b border-[var(--border)]">
@@ -7709,7 +8328,7 @@ export function App() {
               )}
               {!preview.loading && !preview.cancelled && !preview.error && preview.kind === "other" && (
                 <div className="text-center py-10">
-                  <p className="text-[var(--dim)]">这个类型不支持内嵌预览（支持文本、图片、PDF、音频）。</p>
+                  <p className="text-[var(--dim)]">这个类型不支持内嵌预览（支持文本、图片、PDF、音频、视频）。</p>
                   <button type="button" aria-label="下载该文件" className={`${primaryBtnClass} mt-4`} onClick={() => confirmDownloadSingle(preview.file)}>
                     下载文件
                   </button>
