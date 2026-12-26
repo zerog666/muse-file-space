@@ -2516,6 +2516,22 @@ transition:width .25s}
 .pvvolbtn{flex:none;width:36px;height:36px;border-radius:50%;border:0;background:transparent;
 color:var(--mut,#6e6e73);cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0}
 .pvvolbtn:hover{background:rgba(37,99,235,.12);color:#2563eb}
+/* 视频单条：去掉上方合并条与原生控制条，下方只留一条合并条，蓝色=已播放、灰色=已缓冲 */
+.pvvideoplayer{position:relative;background:#000;border-radius:12px;overflow:hidden}
+.pvvideoplayer video{display:block;width:100%;object-fit:contain}
+.pvvideoctrl{position:absolute;left:0;right:0;bottom:0;z-index:3;margin:0;
+padding:28px 14px calc(10px + env(safe-area-inset-bottom));
+background:linear-gradient(transparent,rgba(0,0,0,.72));transition:opacity .2s}
+.pvvideoctrl .pvaudiotime{color:rgba(255,255,255,.88)}
+.pvvideoctrl .pvvolbtn,.pvvideoctrl .pvfsbtn{color:rgba(255,255,255,.88)}
+.pvvideoctrl .pvaudiobar{background:rgba(255,255,255,.28)}
+.pvfsbtn{flex:none;width:36px;height:36px;border-radius:50%;border:0;background:transparent;
+color:var(--mut,#6e6e73);cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0}
+.pvfsbtn:hover{background:rgba(37,99,235,.12);color:#2563eb}
+.pvvideoplayer:fullscreen{background:#000;display:flex;flex-direction:column;justify-content:center}
+.pvvideoplayer:fullscreen video{max-height:calc(100dvh - 76px)!important}
+.pvvideoplayer:fullscreen{border-radius:0}
+.pvvideoplayer:fullscreen video{max-height:none!important;height:100%}
 input.pvvol{flex:none;width:84px;margin:0;padding:0;border:0;background:transparent;
 accent-color:#2563eb;cursor:pointer;height:auto}
 @media (max-width:640px){input.pvvol{width:52px}.pvaudioplayer{gap:8px}}
@@ -2532,7 +2548,7 @@ font-size:13px;line-height:1.6;color:var(--mut,#6e6e73);word-break:break-all}
 #playerbox{width:100%}
 #playerbox audio,#playerbox video{display:block;width:100%}
 #playerbox audio{height:54px;background:transparent;border-radius:12px}
-#playerdlg.pvaudio #pvbar{display:none!important}
+#playerdlg.pvaudio #pvbar,#playerdlg.pvvideo #pvbar{display:none!important}
 #pvnav{display:none;gap:10px;justify-content:space-between;align-items:center;margin-top:10px}
 #pvfoot{display:flex;gap:10px;justify-content:flex-end;margin-top:12px}
 #playerdlg.pvlightbox{position:fixed!important;inset:0!important;margin:0!important;
@@ -2574,6 +2590,12 @@ display:flex;bottom:calc(84px + env(safe-area-inset-bottom));justify-content:cen
 #playerdlg.pvlightbox.ui-hidden #pvtop,#playerdlg.pvlightbox.ui-hidden #pvnav{
 opacity:0;pointer-events:none}
 #playerdlg.pvlightbox.ui-hidden #pvnav button{pointer-events:none}
+/* 视频灯箱：全屏黑底整幅显示，顶部浮文件名/下载/关闭，底部浮单条蓝色进度+控制，点视频显隐界面 */
+#playerdlg.pvlightbox.pvvideo #playerbox{align-items:stretch;touch-action:auto}
+#playerdlg.pvlightbox.pvvideo .pvvideoplayer{position:absolute;inset:0;border-radius:0}
+#playerdlg.pvlightbox.pvvideo .pvvideoplayer video{width:100%;height:100%;
+max-height:none!important;border-radius:0!important;object-fit:contain;background:#000}
+#playerdlg.pvlightbox.ui-hidden .pvvideoctrl{opacity:0;pointer-events:none}
 /* 独立登录页：主视觉图 + 登录表单，未登录时整页显示 */
 #loginpage{position:fixed;inset:0;z-index:20;display:none;background:var(--bg);overflow:auto}
 #loginpage.show{display:block}
@@ -6396,6 +6418,7 @@ const pvBox = document.getElementById('playerbox');
 let pvPtr = null;
 pvBox.addEventListener('pointerdown', e => {
   if (!pvIsLight()) return;
+  if (e.target.closest && e.target.closest('.pvvideoctrl')) return;
   pvPtr = {x: e.clientX, y: e.clientY, tx: pvTx, ty: pvTy,
     moved: false, target: e.target};
 });
@@ -6437,6 +6460,7 @@ pvBox.addEventListener('click', e => {
 });
 pvBox.addEventListener('dblclick', e => {
   if (!pvIsLight()) return;
+  if (document.getElementById('playerdlg').classList.contains('pvvideo')) return;
   e.preventDefault();
   if (pvScale > 1) pvZoomReset();
   else {
@@ -6513,7 +6537,8 @@ function pvSet(pct, note, playedPct) {
   if (note !== undefined) document.getElementById('pvnote').textContent = note;
   const done = pct === 100 && pvIsLight();
   const audioMode = document.getElementById('playerdlg')
-    .classList.contains('pvaudio');
+    .classList.contains('pvaudio') || document.getElementById('playerdlg')
+    .classList.contains('pvvideo');
   const failed = document.getElementById('playerdlg')
     .classList.contains('pvfailed');
   bar.style.display = (done || audioMode) ? 'none' : '';
@@ -6570,10 +6595,12 @@ async function preview(id) {
   const dlg = document.getElementById('playerdlg');
   if (IMAGE_EXTS.includes(e)) {
     dlg.classList.add('pvimgmode', 'pvlightbox');
-    dlg.classList.remove('ui-hidden', 'pvfailed', 'pvaudio'); dlg.style.width = '';
+    dlg.classList.remove('ui-hidden', 'pvfailed', 'pvaudio', 'pvvideo'); dlg.style.width = '';
   } else {
-    dlg.classList.remove('pvimgmode', 'pvlightbox', 'ui-hidden', 'pvfailed');
+    dlg.classList.remove('pvimgmode', 'ui-hidden', 'pvfailed');
+    dlg.classList.toggle('pvlightbox', VIDEO_EXTS.includes(e));
     dlg.classList.toggle('pvaudio', AUDIO_EXTS.includes(e));
+    dlg.classList.toggle('pvvideo', VIDEO_EXTS.includes(e));
     dlg.style.width = '';
   }
   pvZoomReset();
@@ -6603,7 +6630,8 @@ async function preview(id) {
         + (f.tags && f.tags.length ? '<span>标签：' + esc(f.tags.join(' ')) + '</span>' : '')
         + '</span><span class="pvmenuslot"></span></div>';
       box.innerHTML = VIDEO_EXTS.includes(e)
-        ? `<video controls autoplay style="max-height:65vh;background:#000;border-radius:12px" src="${url}"></video>`
+        ? `<div class="pvvideoplayer"><video autoplay playsinline style="max-height:65vh;background:#000;border-radius:12px" src="${url}"></video>`
+          + '<div class="pvaudioplayer pvvideoctrl"><button type="button" class="pvplaybtn" aria-label="播放"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M6 4l10 6-10 6z" fill="#fff"/></svg></button><div class="pvaudiobar" role="progressbar" aria-label="视频缓冲与播放进度"><i class="abuf"></i><i class="aplayed"></i></div><span class="pvaudiotime">0:00 / 0:00</span><span class="pvvolwrap"><button type="button" class="pvvolbtn" aria-label="静音" title="静音/恢复"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z" fill="currentColor"/><path class="pvvolwaves" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round"/><path class="pvvolx" d="M16 9l6 6M22 9l-6 6" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" style="display:none"/></svg></button><input type="range" class="pvvol" min="0" max="100" value="100" aria-label="音量" title="音量"></span><button type="button" class="pvfsbtn" aria-label="全屏" title="全屏"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>' + '</div>'
         : '<div class="pvaudioplayer">'
           + '<button type="button" class="pvplaybtn" aria-label="播放"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M6 4l10 6-10 6z" fill="#fff"/></svg></button>'
           + `<audio autoplay style="display:none" src="${url}"></audio>`
@@ -6653,6 +6681,16 @@ async function preview(id) {
         ['play','pause','ended'].forEach(ev => m.addEventListener(ev, syncBtn));
         syncBtn();
       }
+    const fsBtn = box.querySelector('.pvfsbtn');
+    if (fsBtn) {  // 全屏（整块播放器进全屏，下方单条仍在）；点视频播放/暂停
+      fsBtn.onclick = () => { const w = box.querySelector('.pvvideoplayer');
+        if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+        else if (w && w.requestFullscreen) w.requestFullscreen().catch(() => {
+          if (m.webkitEnterFullscreen) m.webkitEnterFullscreen(); });
+        else if (m.webkitEnterFullscreen) m.webkitEnterFullscreen(); };
+      m.addEventListener('click', () =>  // 点视频显隐界面（灯箱式），播放/暂停用底部按钮
+        document.getElementById('playerdlg').classList.toggle('ui-hidden'));
+    }
     const volBtn = box.querySelector('.pvvolbtn');
     const volSlider = box.querySelector('.pvvol');
     if (volBtn && volSlider) {  // 音量滑杆 + 静音/恢复（记住上次音量）
@@ -7359,6 +7397,22 @@ transition:width .25s}
 .pvvolbtn{flex:none;width:36px;height:36px;border-radius:50%;border:0;background:transparent;
 color:var(--mut,#6e6e73);cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0}
 .pvvolbtn:hover{background:rgba(37,99,235,.12);color:#2563eb}
+/* 视频单条：去掉上方合并条与原生控制条，下方只留一条合并条，蓝色=已播放、灰色=已缓冲 */
+.pvvideoplayer{position:relative;background:#000;border-radius:12px;overflow:hidden}
+.pvvideoplayer video{display:block;width:100%;object-fit:contain}
+.pvvideoctrl{position:absolute;left:0;right:0;bottom:0;z-index:3;margin:0;
+padding:28px 14px calc(10px + env(safe-area-inset-bottom));
+background:linear-gradient(transparent,rgba(0,0,0,.72));transition:opacity .2s}
+.pvvideoctrl .pvaudiotime{color:rgba(255,255,255,.88)}
+.pvvideoctrl .pvvolbtn,.pvvideoctrl .pvfsbtn{color:rgba(255,255,255,.88)}
+.pvvideoctrl .pvaudiobar{background:rgba(255,255,255,.28)}
+.pvfsbtn{flex:none;width:36px;height:36px;border-radius:50%;border:0;background:transparent;
+color:var(--mut,#6e6e73);cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0}
+.pvfsbtn:hover{background:rgba(37,99,235,.12);color:#2563eb}
+.pvvideoplayer:fullscreen{background:#000;display:flex;flex-direction:column;justify-content:center}
+.pvvideoplayer:fullscreen video{max-height:calc(100dvh - 76px)!important}
+.pvvideoplayer:fullscreen{border-radius:0}
+.pvvideoplayer:fullscreen video{max-height:none!important;height:100%}
 input.pvvol{flex:none;width:84px;margin:0;padding:0;border:0;background:transparent;
 accent-color:#2563eb;cursor:pointer;height:auto}
 @media (max-width:640px){input.pvvol{width:52px}.pvaudioplayer{gap:8px}}
@@ -7517,7 +7571,7 @@ async function preview(fileId, name, size) {
   const isVideo = ['mp4','mov','webm','m4v','mpg','mpeg','3gp'].includes(ext);
   const isAudio = ['mp3','wav','ogg','m4a','aac','flac'].includes(ext);
   if (isVideo || isAudio) {
-    if (isAudio) {  // 音频去掉上方进度条，条放音频下方
+    if (isAudio || isVideo) {  // 音视频去掉上方进度条，单条放下方
       document.getElementById('pvbar').style.display = 'none';
       document.getElementById('pvnote').style.display = 'none';
     }
@@ -7527,7 +7581,8 @@ async function preview(fileId, name, size) {
       + ((size || (!fileId && info.size)) ? '<span>大小：' + fmt(size || info.size) + '</span>' : '')
       + '</span><span class="pvmenuslot"></span></div>';
     el.insertAdjacentHTML('beforeend', isVideo
-      ? '<video controls autoplay style="max-height:70vh;background:#000;border-radius:12px" src="' + url + '"></video>'
+      ? '<div class="pvvideoplayer"><video autoplay playsinline style="max-height:70vh;background:#000;border-radius:12px" src="' + url + '"></video>'
+        + '<div class="pvaudioplayer pvvideoctrl"><button type="button" class="pvplaybtn" aria-label="播放"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M6 4l10 6-10 6z" fill="#fff"/></svg></button><div class="pvaudiobar" role="progressbar" aria-label="视频缓冲与播放进度"><i class="abuf"></i><i class="aplayed"></i></div><span class="pvaudiotime">0:00 / 0:00</span><span class="pvvolwrap"><button type="button" class="pvvolbtn" aria-label="静音" title="静音/恢复"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z" fill="currentColor"/><path class="pvvolwaves" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round"/><path class="pvvolx" d="M16 9l6 6M22 9l-6 6" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" style="display:none"/></svg></button><input type="range" class="pvvol" min="0" max="100" value="100" aria-label="音量" title="音量"></span><button type="button" class="pvfsbtn" aria-label="全屏" title="全屏"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>' + '</div>'
       : '<div class="pvaudioplayer">'
         + '<button type="button" class="pvplaybtn" aria-label="播放"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M6 4l10 6-10 6z" fill="#fff"/></svg></button>'
         + '<audio autoplay style="display:none" src="' + url + '"></audio>'
@@ -7587,6 +7642,16 @@ async function preview(fileId, name, size) {
         else m.pause(); };
       ['play','pause','ended'].forEach(ev => m.addEventListener(ev, syncBtn));
       syncBtn();
+    }
+    const fsBtn = el.querySelector('.pvfsbtn');
+    if (fsBtn) {  // 全屏（整块播放器进全屏，下方单条仍在）；点视频播放/暂停
+      fsBtn.onclick = () => { const w = el.querySelector('.pvvideoplayer');
+        if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+        else if (w && w.requestFullscreen) w.requestFullscreen().catch(() => {
+          if (m.webkitEnterFullscreen) m.webkitEnterFullscreen(); });
+        else if (m.webkitEnterFullscreen) m.webkitEnterFullscreen(); };
+      m.addEventListener('click', () => { if (m.paused) m.play().catch(() => {});
+        else m.pause(); });
     }
     const volBtn = el.querySelector('.pvvolbtn');
     const volSlider = el.querySelector('.pvvol');
