@@ -6319,7 +6319,7 @@ export function App() {
                     ? `共 ${preview.totalChars} 字符，超过在线编辑上限 ${EDIT_MAX_CHARS} 字符，请下载修改后再上传。`
                     : "";
         const progressBar = (label: string) => (
-          <div className="py-8">
+          <div className="my-auto py-8">
             <p className="text-center text-[var(--dim)]">
               {label}
               {pct !== null ? ` ${pct}%（${progressText}）` : ""}
@@ -6350,9 +6350,10 @@ export function App() {
           </div>
         );
         return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center px-3 py-8 bg-black/60" role="dialog" aria-modal="true" aria-label={`预览 ${preview.file.name}`}>
-          <div className="w-full max-w-3xl max-h-full flex flex-col rounded-2xl bg-[var(--surface)] shadow-2xl overflow-hidden">
-            <div className="flex items-start gap-2 px-4 py-3 border-b border-[var(--border)]">
+        <div className="fixed inset-0 z-50 flex items-center justify-center px-3 py-4 sm:py-6 bg-black/60" role="dialog" aria-modal="true" aria-label={`预览 ${preview.file.name}`}>
+          {/* 图片预览占满可用高度并放宽到大屏，整幅图按屏幕等比缩放、一屏看全 */}
+          <div className={`w-full max-h-full flex flex-col rounded-2xl bg-[var(--surface)] shadow-2xl overflow-hidden ${preview.kind === "image" ? "h-full max-w-5xl" : "max-w-3xl"}`}>
+            <div className="flex shrink-0 items-start gap-2 px-4 py-3 border-b border-[var(--border)]">
               <div className="flex-1 min-w-0">
                 <h2 className="min-w-0 flex-1 font-medium"><NameText name={preview.file.name} /></h2>
                 <p className="text-xs text-[var(--dim)] font-mono-num">
@@ -6374,7 +6375,11 @@ export function App() {
               </button>
             </div>
             <div
-              className="overflow-y-auto px-4 py-4"
+              className={
+                preview.kind === "image"
+                  ? "flex min-h-0 flex-1 flex-col overflow-hidden px-3 py-3"
+                  : "overflow-y-auto px-4 py-4"
+              }
               onTouchStart={
                 showGalleryNav
                   ? (e) => {
@@ -6402,7 +6407,7 @@ export function App() {
             >
               {preview.loading && !(preview.kind === "image" && preview.thumbUrl) && progressBar(preview.progressLabel)}
               {!preview.loading && preview.cancelled && (
-                <div className="py-10 text-center">
+                <div className="my-auto py-10 text-center">
                   <p className="text-[var(--dim)]">已取消加载。</p>
                   <button type="button" aria-label="重试预览加载" className={`${primaryBtnClass} mt-4`} onClick={() => void openPreview(preview.file, preview.gallery)}>
                     重试加载
@@ -6410,7 +6415,7 @@ export function App() {
                 </div>
               )}
               {!preview.loading && !preview.cancelled && preview.error && (
-                <div className="py-10 text-center">
+                <div className="my-auto py-10 text-center">
                   <p className="text-[var(--danger)]">{preview.error}</p>
                   <button type="button" aria-label="重试预览加载" className={`${primaryBtnClass} mt-4`} onClick={() => void openPreview(preview.file, preview.gallery)}>
                     重试加载
@@ -6516,14 +6521,15 @@ export function App() {
                 </div>
               )}
               {!preview.cancelled && !preview.error && preview.kind === "image" && (preview.url || preview.thumbUrl) && (
-                <div className="relative">
+                <div className="relative min-h-0 flex-1">
+                  {/* object-contain + 占满剩余空间：横图按宽、竖图按高，整幅一屏显示，无需拖动滚动 */}
                   <img
                     src={preview.url || preview.thumbUrl}
                     alt={preview.file.name}
                     draggable={false}
                     fetchPriority="high"
                     decoding="async"
-                    className="max-w-full h-auto mx-auto rounded select-none touch-pan-y"
+                    className="h-full w-full rounded object-contain select-none"
                   />
                   {preview.loading && (
                     <span className="absolute bottom-2 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-black/55 px-3 py-1 text-xs text-white font-mono-num">
@@ -6558,7 +6564,7 @@ export function App() {
               )}
             </div>
             {showGalleryNav && (
-              <div className="flex items-center justify-between gap-2 border-t border-[var(--border)] px-3 py-2">
+              <div className="flex shrink-0 items-center justify-between gap-2 border-t border-[var(--border)] px-3 py-2">
                 <button
                   type="button"
                   aria-label="上一张图片"
