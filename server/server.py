@@ -1549,14 +1549,19 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/capacity" and method == "GET":
             mine = self.visible_files()
             used = sum(r["size"] for r in mine)
-            by_type = {}
+            # 按类型占用与类型筛选同一套分类（文档/图片/视频/音乐/压缩包/其他，
+            # 代码等未单列的归入「其他」）；没有文件的类型不出现
+            counts = {}
             for rec in mine:
                 if rec["trashed"]:
                     continue
-                t = type_of(rec["name"])
-                by_type.setdefault(t, {"bytes": 0, "count": 0})
-                by_type[t]["bytes"] += rec["size"]
-                by_type[t]["count"] += 1
+                t = FILTER_TYPES.get(filter_type(rec["name"]), "其他")
+                counts.setdefault(t, {"bytes": 0, "count": 0})
+                counts[t]["bytes"] += rec["size"]
+                counts[t]["count"] += 1
+            by_type = {t: counts[t] for t in
+                       ("文档", "图片", "视频", "音乐", "压缩包", "其他")
+                       if counts.get(t, {}).get("count")}
             largest = sorted(
                 (public_rec(r) for r in mine if not r["trashed"]),
                 key=lambda r: -r["size"])[:10]
@@ -5697,8 +5702,10 @@ function render(folders, files) {
 }
 async function showStorage() {
   const c = await (await api('/api/capacity')).json();
-  const types = Object.entries(c.by_type).map(([t, v]) =>
-    `<tr><td>${esc(t)}</td><td>${v.count}</td><td>${fmt(v.bytes)}</td></tr>`).join('');
+  const typeOrder = ['文档','图片','视频','音乐','压缩包','其他'];
+  const types = typeOrder.filter(t => c.by_type[t] && c.by_type[t].count)
+    .map(t => { const v = c.by_type[t];
+      return `<tr><td>${esc(t)}</td><td>${v.count}</td><td>${fmt(v.bytes)}</td></tr>`; }).join('');
   const largest = c.largest.map(f =>
     `<tr><td class="name">${esc(f.name)}</td><td>${fmt(f.size)}</td></tr>`).join('');
   document.getElementById('content').innerHTML = `
