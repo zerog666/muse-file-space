@@ -157,6 +157,62 @@
 // （服务端 categoryOf 与筛选同一套扩展名/判定顺序）；百分比改以未删除
 // 文件逻辑大小合计为分母（此前分母含回收站、各类型合计只有约三成），
 // 不足 1% 显示「<1%」；0 个文件的类型行隐藏，只显有文件的类型。
+// 第二十八批（主人下载后找不到文件，令手动选保存路径）：单文件与
+// 打包 ZIP 下载保存分三条路——支持 File System Access API 的浏览器
+// （电脑版 Chrome/Edge 等）点下载先弹「另存为」选位置和文件名，选好
+// 再下载、逐片校验完逐片流式写入所选文件，取消选择就不下载不报错；
+// 不支持的（手机等）下载完成后优先 Web Share 带 files 调系统分享
+// 菜单选保存到文件管理/微信/其他应用（先 canShare 检查、取消不报错，
+// 大文件耗时久手势过期时弹「下载完成」保存卡点一下再分享）；分享
+// 不可用/文件过大失败时回落默认下载，完成提示写明默认下载文件夹与
+// 文件名。分片取回、校验、进度、暂停/取消不变。
+// 第二十九批（主人手机 App 内点下载没反应：手机误判支持另存为、
+// 失败被吞）：平台判断改移动端优先——移动 UA/触屏主输入一律不走
+// showSaveFilePicker，直接逐片下载校验后调系统分享菜单保存、分享
+// 不可用回落默认下载并提示位置，只有桌面浏览器才弹另存为；桌面
+// 另存为调用失败（非用户取消）立即提示并回落分享/默认下载照常
+// 开始，用户取消才静默不下载；下载确认弹窗文案按平台区分，手机
+// 版写「下载完成后弹出分享菜单选保存位置」，不写另存为。
+// 第三十批（主人手机实测已能直接下载，令调用系统下载器）：手机端
+// 保存顺序调换——逐片下载校验完成后优先触发系统/浏览器默认下载
+// （系统下载器，落到系统 Download 文件夹），完成保存卡写明文件名
+// 与去文件管理「下载」里找；系统分享菜单保存降为备选入口，留在
+// 保存卡上可点，不再默认先弹分享。电脑版另存为不变，桌面无另存
+// 为时仍先分享、失败回落默认下载。同批追加（主人截图令）：文件菜单
+// 备注默认收起只占一行（「备注」+已有内容/「添加备注」），点击才
+// 展开文字框、字数统计与保存/取消，保存或取消后收回。
+// 第三十一批（主人手机实测下完还是没有文件）：Muse App 内嵌
+// WebView 接不住 blob 默认下载、静默丢弃，第三十批的系统下载器
+// 优先作废——手机端恢复分享保存优先，逐片下载校验完成后直接调
+// 系统分享菜单（canShare 检查）选保存到文件管理/微信，取消不报错、
+// 保存卡留在原地可重选；系统下载器降为保存卡备选按钮，文案如实
+// 写「尝试下载到默认下载文件夹（App 内可能无效）」，任何文案不得
+// 声称已下载到 Download 文件夹（无法确认落盘），尝试后保存卡也不
+// 关、分享入口还在。电脑版另存为不变。
+// 第三十二批（主人手机实测能保存但步骤繁琐，令简化）：去掉下载前
+// 确认弹窗，点下载直接开始（桌面点下载直接弹另存为选位置，取消
+// 不下载）；校验完直接调系统分享菜单，不再先出保存卡——分享只要
+// 环境有 share 就先试（canShare 对 exe 等类型常判否、作门槛会跳过
+// 分享只出卡），取消/失败/手势过期才出保存卡重选。保存卡精简：
+// 标题+一行文件名·大小+「分享保存/尝试下载到默认下载文件夹/暂不
+// 保存」，注解整段去掉。toast 移到顶部、短文案、不挡点按。
+// 第三十三批（主人令先出卡再下载、取消分享保存）：分享保存整套
+// 去掉（按钮、分享逻辑、分享失败提示全删）。手机等无另存为的
+// 环境点下载先弹卡「下载到哪里？」+文件名·大小+「下载到默认
+// 下载文件夹/取消」，点下载按钮才开始逐片下载校验，完成后触发
+// 默认下载并短 toast 提示去文件管理「下载」核对；取消/关闭不
+// 下载。电脑版保持点下载先弹另存为选位置、选好再下载。
+// 第三十四批（主人手机实测下载已落盘：媒体文件进 DCIM、其他
+// 文件进 Download，令去掉确认卡直接下载）：手机等无另存为的
+// 环境点下载不再弹「下载到哪里？」确认卡，直接逐片下载校验
+// 并触发默认下载；下载完成提示按文件类型区分——图片/视频/
+// 音频提示去相册或文件管理 DCIM 里找，其他文件提示去文件管理
+// 「下载」里找。电脑版另存为保留。
+// 第三十五批（主人令不显示校验文字）：三点菜单「下载（逐片
+// 校验）」改回「下载」，「完整性检查」移到协作者权限后面；
+// 下载进度弹窗去掉校验说明，只显示文件名、进度与百分比
+// （打包/保存/已暂停状态提示保留）。逐片与完整性校验逻辑
+// 不变，照常在后台做，校验失败仍报错中止。
 
 import {
   useCallback,
@@ -176,7 +232,14 @@ import { PdfViewer } from "@hatch/space-sdk/pdf";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
 import { api, type ApiResponse } from "./api";
-import { buildZip } from "./zip";
+import { buildZipParts } from "./zip";
+import {
+  defaultDownload,
+  pickSaveFile,
+  shouldUseSaveFilePicker,
+  writePartsToHandle,
+  type SaveFileHandleLike,
+} from "./save-file";
 
 const FIELDS = actionFields<typeof Actions>();
 
@@ -239,6 +302,10 @@ interface FileHandleLike {
 }
 
 const CHUNK_SIZE = 8 * 1024 * 1024;
+// 下载子范围大小：存储分片仍是 8 MiB，但协作者 peer 通道单次响应上限
+// 8388608 字节，整片 base64 约 11.2 MB 会超限（主人自己空间内不受此限）。
+// 每次只取 4 MiB 子范围（base64 约 5.6 MB），逐段拼回整片再校验。
+const DOWNLOAD_RANGE_SIZE = 4 * 1024 * 1024;
 const MAX_FILE_SIZE = 2 * 1024 * 1024 * 1024;
 // 打包 ZIP 在浏览器内存里组装，单次上限 512 MB，超了提示分子文件夹打包。
 const ZIP_MAX_BYTES = 512 * 1024 * 1024;
@@ -306,6 +373,23 @@ function previewKind(file: FileItem): "text" | "image" | "pdf" | "audio" | "vide
     return "video";
   if (TEXT_EXTS.has(file.ext) || file.mime.startsWith("text/")) return "text";
   return "other";
+}
+
+// 下载落盘位置提示：主人手机实测媒体文件（图片/视频/音频）进
+// DCIM、其他文件进 Download。按扩展名或 mime 任一命中算媒体
+// （.ts 同 previewKind：mime 是 video/* 才算视频）。
+function downloadWhereHint(name: string, mime: string): string {
+  const ext = name.includes(".") ? (name.split(".").pop() ?? "").toLowerCase() : "";
+  const isMedia =
+    IMAGE_EXTS.has(ext) ||
+    AUDIO_EXTS.has(ext) ||
+    (VIDEO_EXTS.has(ext) && ext !== "ts") ||
+    mime.startsWith("image/") ||
+    mime.startsWith("audio/") ||
+    mime.startsWith("video/");
+  return isMedia
+    ? "请到相册或文件管理 DCIM 里找"
+    : "请到文件管理「下载」里找";
 }
 
 function fileKindLabel(file: FileItem): string {
@@ -1451,8 +1535,11 @@ function AccessControl({
   );
 }
 
-// 文件备注编辑器（详情/三点菜单里）：草稿本地持有，保存才落库；
-// 只读时禁用并明示原因。key 带文件 id+备注，换文件自动重置草稿。
+// 文件备注编辑器（文件菜单里）：默认收起只占一行——「备注」加已有
+// 内容（没有则「添加备注」），点击才展开文字框、字数统计与保存/
+// 取消，保存或取消后收回，不默认占一大块。草稿本地持有，保存才
+// 落库；只读时展开后禁用并明示原因。key 带文件 id+备注，换文件
+// 或保存后自动重置草稿与收起状态。
 function NoteEditor({
   file,
   pending,
@@ -1462,9 +1549,33 @@ function NoteEditor({
   pending: boolean;
   onSave: (note: string) => Promise<void>;
 }) {
+  const [expanded, setExpanded] = useState(false);
   const [draft, setDraft] = useState(file.note);
   const [error, setError] = useState("");
   const dirty = draft.trim() !== file.note;
+  if (!expanded) {
+    return (
+      <button
+        type="button"
+        aria-expanded={false}
+        aria-label={file.note ? `备注：${file.note}，点击编辑` : "添加备注，点击编辑"}
+        className="mt-2 flex w-full items-center gap-3 rounded-[var(--radius)] px-3 py-3 text-left hover:bg-[var(--surface-alt)]"
+        onClick={() => {
+          setDraft(file.note);
+          setError("");
+          setExpanded(true);
+        }}
+      >
+        <span className="shrink-0 text-sm font-medium">备注</span>
+        <span className="min-w-0 flex-1 truncate text-sm text-[var(--dim)]">
+          {file.note || "添加备注"}
+        </span>
+        <span className="shrink-0 text-[var(--dim)]">
+          <Icon d={PATHS.chevronRight} size={18} />
+        </span>
+      </button>
+    );
+  }
   return (
     <div className="mt-3 rounded-[var(--radius)] border border-[var(--border)] px-3 py-3">
       <label htmlFor={`note-${file.id}`} className="block text-sm font-medium">
@@ -1481,6 +1592,7 @@ function NoteEditor({
         value={draft}
         disabled={!file.canWrite || pending}
         rows={2}
+        autoFocus
         placeholder="给这个文件加一句备注（可清空）"
         onChange={(e) => {
           setDraft(e.target.value);
@@ -1495,11 +1607,26 @@ function NoteEditor({
         {error && <span className="text-xs text-[var(--danger)]">{error}</span>}
         <button
           type="button"
+          aria-label="取消编辑备注"
+          disabled={pending}
+          className="ml-auto px-4 py-1.5 rounded-full text-sm text-[var(--dim)] disabled:opacity-45"
+          onClick={() => {
+            setDraft(file.note);
+            setError("");
+            setExpanded(false);
+          }}
+        >
+          取消
+        </button>
+        <button
+          type="button"
           aria-label="保存备注"
           disabled={!file.canWrite || pending || !dirty}
-          className="ml-auto px-4 py-1.5 rounded-full bg-[var(--accent)] text-[var(--on-accent)] text-sm font-medium disabled:opacity-45"
+          className="px-4 py-1.5 rounded-full bg-[var(--accent)] text-[var(--on-accent)] text-sm font-medium disabled:opacity-45"
           onClick={() => {
-            onSave(draft.trim()).catch((err: Error) => setError(err.message));
+            onSave(draft.trim())
+              .then(() => setExpanded(false))
+              .catch((err: Error) => setError(err.message));
           }}
         >
           {pending ? "保存中…" : "保存备注"}
@@ -1635,7 +1762,7 @@ interface DownloadState {
   done: number;
   total: number;
   paused: boolean;
-  phase: "downloading" | "packing";
+  phase: "downloading" | "packing" | "saving";
   fileIndex: number;
   fileCount: number;
 }
@@ -1800,15 +1927,25 @@ interface Preview {
 // 网格缩略图：小图片（≤3 MB、单分片内）取真图，对象 URL 按文件缓存复用；
 // 大图/失败回落图标占位，不为缩略图把大文件整份拉下来。
 const thumbCache = new Map<number, Promise<string | null>>();
-// 取第 0 片拼成对象 URL 并缓存：网格缩略图与单分片图片预览共用
-// （单分片时第 0 片就是整张原图，预览直接拿它秒显，不再重复下载）。
+// 取第 0 片拼成对象 URL 并缓存：网格缩略图与小图片预览共用
+// （≤4 MiB 时第 0 片就是整张原图，预览直接拿它秒显，不再重复下载）。
+// 只对 ≤4 MiB 的文件取整片：更大的文件整片 base64 会超协作者 peer 通道
+// 单次响应上限，一律不发整片请求，返回 null 由调用方走 fetchFileBytes
+// 子范围拼回（4–8 MiB 单分片图片也走那条）。
 function loadThumbUrl(file: FileItem): Promise<string | null> {
+  if (file.size > DOWNLOAD_RANGE_SIZE) return Promise.resolve(null);
   let pending = thumbCache.get(file.id);
   if (!pending) {
     pending = (async () => {
       try {
-        const res = await api.downloadChunk({ fileId: file.id, idx: 0 });
+        const res = await api.downloadChunk({
+          fileId: file.id,
+          idx: 0,
+          offset: 0,
+          length: Math.max(1, file.size),
+        });
         const bytes = base64ToBytes(res.dataBase64);
+        if (bytes.length !== file.size) throw new Error("缩略图大小不符");
         return URL.createObjectURL(
           new Blob([bytes as BlobPart], { type: file.mime || "image/jpeg" }),
         );
@@ -2002,10 +2139,10 @@ export function App() {
   useEffect(() => savePref("fs-layout", layout), [layout]);
 
   const toastTimer = useRef<number | undefined>(undefined);
-  const showToast = useCallback((msg: string) => {
+  const showToast = useCallback((msg: string, durationMs = 4500) => {
     setToast(msg);
     window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(""), 4500);
+    toastTimer.current = window.setTimeout(() => setToast(""), durationMs);
   }, []);
 
   const invalidateAll = useCallback(() => {
@@ -3119,9 +3256,30 @@ export function App() {
           const chunk = meta.chunks[i];
           if (!chunk) return;
           try {
-            if (opts?.control) await downloadGate(opts.control);
-            const res = await api.downloadChunk({ fileId, idx: chunk.idx });
-            const bytes = base64ToBytes(res.dataBase64);
+            // 每个 8 MiB 存储分片按 4 MiB 子范围逐段取回再拼成整片：
+            // 整片 base64 约 11.2 MB 超协作者 peer 通道 8388608 字节上限，
+            // 子范围约 5.6 MB 安全。并行路数仍按分片计（每路内子范围串行），
+            // 暂停/取消闸门在每个子范围前生效，进度按子范围推进。
+            const bytes = new Uint8Array(chunk.size);
+            let offset = 0;
+            do {
+              const length = Math.min(DOWNLOAD_RANGE_SIZE, chunk.size - offset);
+              if (opts?.control) await downloadGate(opts.control);
+              const res = await api.downloadChunk({
+                fileId,
+                idx: chunk.idx,
+                offset,
+                length: Math.max(1, length),
+              });
+              const segment = base64ToBytes(res.dataBase64);
+              if (res.offset !== offset || segment.length !== length) {
+                throw new Error(`「${meta.file.name}」分片 ${chunk.idx + 1} 大小不符，下载中止`);
+              }
+              bytes.set(segment, offset);
+              done += segment.length;
+              opts?.onProgress?.(done, meta.file.size);
+              offset += length;
+            } while (offset < chunk.size);
             if (bytes.length !== chunk.size) {
               throw new Error(`「${meta.file.name}」分片 ${chunk.idx + 1} 大小不符，下载中止`);
             }
@@ -3132,8 +3290,6 @@ export function App() {
               }
             }
             parts[i] = bytes;
-            done += bytes.length;
-            opts?.onProgress?.(done, meta.file.size);
           } catch (err) {
             if (failure === null) failure = err;
             return;
@@ -3267,19 +3423,79 @@ export function App() {
     bumpQueue();
   }, [bumpQueue]);
 
-  const saveBlob = (blob: Blob, name: string) => {
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = name;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
-  };
+  // 点下载直接开始：桌面浏览器支持另存为就当下弹选择器选位置，
+  // 取消选择就不下载、不报错；手机等无另存为的环境不弹确认卡，
+  // 直接调用 run 逐片下载校验、完成后触发默认下载并提示存储
+  // 位置。另存为调用失败（非取消）给可见提示并回落直接下载，
+  // 绝不点了没反应。已有下载在跑时拒绝并提示。
+  const requestDownload = useCallback(
+    async (args: {
+      name: string;
+      size: number | null;
+      run: (handle: SaveFileHandleLike | null) => void;
+    }) => {
+      if (downloadControlRef.current) {
+        showToast("已有下载进行中，先等它完成或取消它再下新的");
+        return;
+      }
+      if (shouldUseSaveFilePicker()) {
+        const res = await pickSaveFile(args.name);
+        if (res.kind === "cancelled") return;
+        if (res.kind === "picked") {
+          args.run(res.handle);
+          return;
+        }
+        if (res.kind === "failed") {
+          showToast("没能打开另存为，改为直接下载");
+        }
+      }
+      args.run(null);
+    },
+    [showToast],
+  );
 
+  // 下载校验完把内容交到本机：有另存为句柄就逐片流式写入所选
+  // 位置（电脑版不变，写入失败回落默认下载并提示）；无句柄（已
+  // 手机等无另存为的环境）直接触发默认下载，短 toast 按
+  // 类型提示落盘位置（媒体去相册/DCIM、其他去「下载」，见
+  // downloadWhereHint）——App 内无法确认是否落盘，不声称已
+  // 保存成功。
+  const deliverDownload = useCallback(
+    async (args: {
+      control: DownloadControl;
+      name: string;
+      mime: string;
+      size: number;
+      parts: BlobPart[];
+      handle: SaveFileHandleLike | null;
+    }): Promise<{ status: "done"; note: string; name: string }> => {
+      const { control, name, mime, parts, handle } = args;
+      // 保存阶段同打包阶段：不可暂停/取消（内容已校验完，正在落盘）
+      control.paused = false;
+      patchDownload(control, { phase: "saving", paused: false });
+      if (handle) {
+        patchDownload(control, { current: `正在写入所选位置「${handle.name}」…` });
+        try {
+          await writePartsToHandle(handle, parts);
+          showToast(`已保存到「${handle.name}」`);
+          return { status: "done", note: `已保存到所选位置「${handle.name}」`, name: handle.name };
+        } catch {
+          defaultDownload(parts, name, mime);
+          showToast(`写入所选位置失败，已尝试下载，${downloadWhereHint(name, mime)}`);
+          return { status: "done", note: `写入所选位置失败，已尝试下载，${downloadWhereHint(name, mime)}`, name };
+        }
+      }
+      defaultDownload(parts, name, mime);
+      showToast(`已尝试下载，${downloadWhereHint(name, mime)}`);
+      return { status: "done", note: `已尝试下载，${downloadWhereHint(name, mime)}`, name };
+    },
+    [patchDownload, showToast],
+  );
+
+  // 真正开始逐片下载（保存方式已在 requestDownload 定好：
+  // handle 为另存为所选位置，null 为默认下载文件夹）。
   const downloadSingle = useCallback(
-    async (file: FileItem) => {
+    async (file: FileItem, handle: SaveFileHandleLike | null) => {
       const control = beginDownload("下载文件", file.name);
       if (!control) return;
       recordOpened(file.id);
@@ -3288,12 +3504,18 @@ export function App() {
       };
       try {
         patchDownload(control, { current: file.name, total: file.size, fileIndex: 1, fileCount: 1 });
-        const { name, mime, parts } = await fetchFileBytes(file.id, {
+        const { name, mime, size, parts } = await fetchFileBytes(file.id, {
           control,
           onProgress: (doneInFile) => patchDownload(control, { done: doneInFile }),
         });
-        saveBlob(new Blob(parts as BlobPart[], { type: mime }), name);
-        showToast(`「${name}」下载完成，逐片校验通过`);
+        outcome = await deliverDownload({
+          control,
+          name,
+          mime,
+          size,
+          parts: parts as BlobPart[],
+          handle,
+        });
       } catch (err) {
         if (err instanceof DownloadCancelledError) {
           outcome = { status: "cancelled", note: "已取消" };
@@ -3309,7 +3531,15 @@ export function App() {
         endDownload(control, outcome);
       }
     },
-    [beginDownload, endDownload, fetchFileBytes, patchDownload, recordOpened, showToast],
+    [
+      beginDownload,
+      deliverDownload,
+      endDownload,
+      fetchFileBytes,
+      patchDownload,
+      recordOpened,
+      showToast,
+    ],
   );
 
   // 文件夹/多选打包 ZIP：保留目录结构（含空文件夹）；总大小超 512 MB
@@ -3318,12 +3548,11 @@ export function App() {
     async (
       fileIds: number[],
       folderIds: number[],
-      opts?: { zipName?: string; title?: string },
+      zipName: string,
+      title: string | undefined,
+      handle: SaveFileHandleLike | null,
     ) => {
-      const control = beginDownload(
-        opts?.title ?? "打包下载 ZIP",
-        opts?.zipName ?? opts?.title ?? "打包下载 ZIP",
-      );
+      const control = beginDownload(title ?? "打包下载 ZIP", zipName);
       if (!control) return;
       let outcome: {
         status: "done" | "failed" | "cancelled";
@@ -3347,7 +3576,7 @@ export function App() {
           setModal({
             type: "confirm",
             title: "内容太大，无法一次打包",
-            body: `选中内容共 ${formatSize(totalSize)}，超过单次打包上限 512 MB。打包在浏览器内存里组装，一次打太大的包容易失败甚至让页面崩溃。请打开这个文件夹，分子文件夹逐个打包下载——每个子文件夹在它右侧 ⋯ 菜单里选「打包下载 ZIP」；也可以少选一些文件再试。`,
+            body: `选中内容共 ${formatSize(totalSize)}，超过单次打包上限 512 MB。打包在浏览器内存里组装，一次打太大的包容易失败甚至让页面崩溃。请打开这个文件夹，分子文件夹逐个打包下载——每个子文件夹在它右侧 ⋯ 菜单里选「打包下载 ZIP」；也可以少选一些文件再试。${handle ? "刚才选的保存位置没有写入任何内容。" : ""}`,
             confirmLabel: "知道了",
             hideCancel: true,
             onConfirm: () => undefined,
@@ -3394,18 +3623,20 @@ export function App() {
         });
         // 让「正在生成 ZIP」先画出来，再做同步的 CRC + 组装
         await new Promise((resolve) => window.setTimeout(resolve, 30));
-        const stamp = new Date().toISOString().slice(0, 10);
-        const zipName = (opts?.zipName ?? `文件打包-${stamp}.zip`).replace(
-          /[/\\:*?"<>|]/g,
-          "_",
+        const zipParts = buildZipParts(entries);
+        const zipSize = zipParts.reduce(
+          (sum, p) =>
+            sum + (p instanceof ArrayBuffer ? p.byteLength : (p as Uint8Array).length),
+          0,
         );
-        saveBlob(buildZip(entries), zipName);
-        outcome = { status: "done", name: zipName };
-        showToast(
-          files.length > 0
-            ? `已打包 ${files.length} 个文件为 ZIP（保留目录结构），逐片校验通过`
-            : "已打包空文件夹为 ZIP",
-        );
+        outcome = await deliverDownload({
+          control,
+          name: zipName,
+          mime: "application/zip",
+          size: zipSize,
+          parts: zipParts,
+          handle,
+        });
       } catch (err) {
         if (err instanceof DownloadCancelledError) {
           outcome = { status: "cancelled", note: "已取消" };
@@ -3421,7 +3652,14 @@ export function App() {
         endDownload(control, outcome);
       }
     },
-    [beginDownload, endDownload, fetchFileBytes, patchDownload, showToast],
+    [
+      beginDownload,
+      deliverDownload,
+      endDownload,
+      fetchFileBytes,
+      patchDownload,
+      showToast,
+    ],
   );
 
   const runIntegrity = useCallback(
@@ -3489,12 +3727,12 @@ export function App() {
     [fetchFileBytes],
   );
 
-  // 预加载一张图片进缓存（相邻图/点按前起跑）：单分片走缩略图缓存，
-  // 多分片走原图缓存；太大的不预拉，免得白占带宽。
+  // 预加载一张图片进缓存（相邻图/点按前起跑）：≤4 MiB 走缩略图缓存，
+  // 更大的走原图缓存（fetchFileBytes 子范围拼回）；太大的不预拉，免得白占带宽。
   const prefetchPreviewImage = useCallback(
     (file: FileItem): Promise<void> => {
       if (file.status !== "ready" || previewKind(file) !== "image") return Promise.resolve();
-      if (file.chunkCount <= 1) return loadThumbUrl(file).then(() => undefined);
+      if (file.size <= DOWNLOAD_RANGE_SIZE) return loadThumbUrl(file).then(() => undefined);
       if (file.size > 32 * 1024 * 1024) return Promise.resolve();
       return loadPreviewImageUrl(file).then(
         () => undefined,
@@ -3616,9 +3854,10 @@ export function App() {
         } else if (kind === "image") {
           if (file.size > 64 * 1024 * 1024) {
             setPreview({ ...base, loading: false, error: "文件较大（多分片且超过 64 MB），请下载后查看。" });
-          } else if (file.chunkCount <= 1) {
-            // 单分片：第 0 片就是整张原图，与网格缩略图共用缓存，
-            // 网格里看过的打开即显，没看过的也只一次取片。
+          } else if (file.size <= DOWNLOAD_RANGE_SIZE) {
+            // ≤4 MiB：第 0 片就是整张原图且单次响应不超 peer 上限，
+            // 与网格缩略图共用缓存，网格里看过的打开即显。
+            // 4–64 MiB（含 4–8 MiB 单分片）走下面的子范围拼回。
             const url = await loadThumbUrl(file);
             if (!alive()) return;
             if (url) {
@@ -4086,34 +4325,36 @@ export function App() {
   }
   const batchHasProblem = batchPreview.some((row) => row.problem !== "");
 
-  // ---------- 下载/删除先确认：显示项数与总大小，确认才执行，取消不执行 ----------
-  const confirmDownloadSingle = (file: FileItem) => {
-    setModal({
-      type: "confirm",
-      title: "下载这个文件？",
-      body: `将下载 1 项「${file.name}」，总大小 ${formatSize(file.size)}。逐片校验通过后保存到本机。`,
-      confirmLabel: "下载",
-      onConfirm: () => void downloadSingle(file),
+  // ---------- 点下载直接下载 ----------
+  // 手机等无另存为的环境点下载直接逐片下载（进度弹窗可暂停/
+  // 取消），完成后触发默认下载并提示存储位置；桌面点下载直接
+  // 弹另存为选位置，取消不下载。
+  // 先关菜单弹窗再下载/弹另存为，不被菜单盖住；另存为在点按
+  // 当下同步调用，保住手势激活。
+  const startDownloadSingle = (file: FileItem) => {
+    setModal(null);
+    void requestDownload({
+      name: file.name,
+      size: file.size,
+      run: (handle) => void downloadSingle(file, handle),
     });
   };
-  const confirmDownloadZip = (
+  const startDownloadZip = (
     fileIds: number[],
     folderIds: number[],
-    opts: {
-      count: number;
-      totalBytes: number;
-      subject?: string;
-      zipName?: string;
-      title?: string;
-    },
+    opts?: { zipName?: string; title?: string },
   ) => {
-    setModal({
-      type: "confirm",
-      title: "打包下载 ZIP？",
-      body: `将把 ${opts.count} 项${opts.subject ? `「${opts.subject}」` : ""}打包成一个 ZIP 下载，总大小 ${formatSize(opts.totalBytes)}，保留目录结构。`,
-      confirmLabel: "打包下载",
-      onConfirm: () =>
-        void downloadZip(fileIds, folderIds, { zipName: opts.zipName, title: opts.title }),
+    setModal(null);
+    const stamp = new Date().toISOString().slice(0, 10);
+    const zipName = (opts?.zipName ?? `文件打包-${stamp}.zip`).replace(
+      /[/\\:*?"<>|]/g,
+      "_",
+    );
+    void requestDownload({
+      name: zipName,
+      size: null,
+      run: (handle) =>
+        void downloadZip(fileIds, folderIds, zipName, opts?.title, handle),
     });
   };
   const confirmTrashItems = (
@@ -4447,7 +4688,7 @@ export function App() {
                   data-no-longpress
                   className={`${rowDotsClass} hidden sm:flex`}
                   aria-label={`下载 ${file.name}`}
-                  onClick={() => confirmDownloadSingle(file)}
+                  onClick={() => startDownloadSingle(file)}
                 >
                   <Icon d={PATHS.download} />
                 </button>
@@ -4714,7 +4955,7 @@ export function App() {
         speed: rec.speed,
         running,
         paused: rec.status === "paused",
-        actionsDisabled: running && downloadState?.phase === "packing",
+        actionsDisabled: running && downloadState?.phase !== "downloading",
         onToggle: running
           ? () => (rec.status === "paused" ? resumeDownload() : pauseDownload())
           : undefined,
@@ -4969,12 +5210,9 @@ export function App() {
                 className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[var(--accent)] hover:bg-[var(--surface-alt)]"
                 onClick={() => {
                   if (singleSelected?.kind === "file") {
-                    confirmDownloadSingle(singleSelected.item as FileItem);
+                    startDownloadSingle(singleSelected.item as FileItem);
                   } else {
-                    confirmDownloadZip(selectedFileIds, selectedFolderIds, {
-                      count: selection.size,
-                      totalBytes: selectedBytes,
-                    });
+                    startDownloadZip(selectedFileIds, selectedFolderIds);
                   }
                 }}
               >
@@ -5288,10 +5526,7 @@ export function App() {
                         className={dropItemClass}
                         onClick={() => {
                           setTopMenu(null);
-                          confirmDownloadZip([], [currentFolder.id], {
-                            count: 1,
-                            totalBytes: currentFolder.totalSize,
-                            subject: currentFolder.name,
+                          startDownloadZip([], [currentFolder.id], {
                             zipName: `${currentFolder.name}.zip`,
                             title: `打包下载「${currentFolder.name}」`,
                           });
@@ -6125,7 +6360,7 @@ export function App() {
                         type="button"
                         className={iconBtnClass}
                         aria-label={`下载 ${f.name}`}
-                        onClick={() => confirmDownloadSingle(f)}
+                        onClick={() => startDownloadSingle(f)}
                       >
                         <Icon d={PATHS.download} size={19} />
                       </button>
@@ -6420,15 +6655,15 @@ export function App() {
       )}
 
       {/* 下载进度弹窗（居中）：进度条 + 暂停/继续/取消。
-          暂停在分片之间生效；生成 ZIP 阶段不可暂停/取消（同步组装）。 */}
+          暂停在分片之间生效；生成 ZIP/保存阶段不可暂停/取消。 */}
       {downloadState && (() => {
         const pct =
           downloadState.total === 0
-            ? downloadState.phase === "packing"
+            ? downloadState.phase !== "downloading"
               ? 100
               : 0
             : Math.min(100, Math.round((downloadState.done / downloadState.total) * 100));
-        const packing = downloadState.phase === "packing";
+        const packing = downloadState.phase !== "downloading";
         return (
           <div
             className="fixed inset-0 z-[60] flex items-center justify-center px-4 py-10 bg-black/50"
@@ -6485,13 +6720,17 @@ export function App() {
                   </span>
                 )}
               </p>
-              <p className="text-xs text-[var(--dim)] mt-1">
-                {packing
-                  ? "正在生成 ZIP，马上就好…"
-                  : downloadState.paused
-                    ? "已暂停，点「继续」接着下，不用重来。"
-                    : "逐片下载并校验 SHA-256，校验通过才保存。"}
-              </p>
+              {/* 正常下载只显示文件名与进度百分比，不显示校验文字；
+                  打包/保存/已暂停才出一行状态提示 */}
+              {(packing || downloadState.paused) && (
+                <p className="text-xs text-[var(--dim)] mt-1">
+                  {downloadState.phase === "packing"
+                    ? "正在生成 ZIP，马上就好…"
+                    : downloadState.phase === "saving"
+                      ? "正在保存…"
+                      : "已暂停，点「继续」接着下，不用重来。"}
+                </p>
+              )}
               <div className="flex gap-2 mt-5">
                 {downloadState.paused ? (
                   <button
@@ -6528,8 +6767,12 @@ export function App() {
         );
       })()}
 
+      {/* toast 固定在顶部、短文案、不挡点按，永不叠在弹窗按钮上 */}
       {toast && (
-        <div role="status" className={`fixed left-1/2 -translate-x-1/2 z-[90] ${selection.size > 0 ? "bottom-[162px] sm:bottom-safe-offset-24" : "bottom-[160px] sm:bottom-safe-offset-24"} max-w-[92vw] rounded-full bg-[var(--accent)] text-[var(--on-accent)] px-4 py-2.5 text-sm shadow-lg text-center`}>
+        <div
+          role="status"
+          className="pointer-events-none fixed left-1/2 top-4 z-[90] max-w-[92vw] -translate-x-1/2 rounded-2xl bg-[var(--accent)] px-4 py-2.5 text-center text-sm text-[var(--on-accent)] shadow-lg"
+        >
           {toast}
         </div>
       )}
@@ -7006,6 +7249,17 @@ export function App() {
                         <Icon d={PATHS.chevronRight} size={18} />
                       </span>
                     </button>
+                    {/* 完整性检查紧跟协作者权限后面（主人定版位置） */}
+                    {modal.file && modal.file.status === "ready" && (
+                      <button type="button" role="menuitem" aria-label="完整性检查" className={menuItemClass} onClick={() => { const f = modal.file as FileItem; void runIntegrity([f.id], []); }}>
+                        <Icon d={PATHS.check} size={20} /> 完整性检查
+                      </button>
+                    )}
+                    {modal.folder && (
+                      <button type="button" role="menuitem" aria-label="完整性检查文件夹" className={menuItemClass} onClick={() => { const d = modal.folder as FolderItem; void runIntegrity([], [d.id]); }}>
+                        <Icon d={PATHS.check} size={20} /> 完整性检查
+                      </button>
+                    )}
                     <>
                         <button
                           type="button"
@@ -7091,28 +7345,20 @@ export function App() {
                     </>
                     {modal.file && modal.file.status === "ready" && (
                       <>
-                        <button type="button" role="menuitem" aria-label="下载" className={menuItemClass} onClick={() => { const f = modal.file as FileItem; confirmDownloadSingle(f); }}>
-                          <Icon d={PATHS.download} size={20} /> 下载（逐片校验）
-                        </button>
-                        <button type="button" role="menuitem" aria-label="完整性检查" className={menuItemClass} onClick={() => { const f = modal.file as FileItem; void runIntegrity([f.id], []); }}>
-                          <Icon d={PATHS.check} size={20} /> 完整性检查
+                        <button type="button" role="menuitem" aria-label="下载" className={menuItemClass} onClick={() => { const f = modal.file as FileItem; startDownloadSingle(f); }}>
+                          <Icon d={PATHS.download} size={20} /> 下载
                         </button>
                       </>
                     )}
                     {modal.folder && (
-                      <>
-                        <button type="button" role="menuitem" aria-label="打包下载文件夹 ZIP" className={menuItemClass} onClick={() => { const d = modal.folder as FolderItem; confirmDownloadZip([], [d.id], { count: 1, totalBytes: d.totalSize, subject: d.name, zipName: `${d.name}.zip`, title: `打包下载「${d.name}」` }); }}>
-                          <Icon d={PATHS.download} size={20} />
-                          <span className="flex-1">打包下载 ZIP</span>
-                          <span className="text-xs text-[var(--dim)] font-mono-num">
-                            {formatSize(modal.folder.totalSize)}
-                            {modal.folder.totalSize > ZIP_MAX_BYTES ? " · 超 512 MB" : ""}
-                          </span>
-                        </button>
-                        <button type="button" role="menuitem" aria-label="完整性检查文件夹" className={menuItemClass} onClick={() => { const d = modal.folder as FolderItem; void runIntegrity([], [d.id]); }}>
-                          <Icon d={PATHS.check} size={20} /> 完整性检查
-                        </button>
-                      </>
+                      <button type="button" role="menuitem" aria-label="打包下载文件夹 ZIP" className={menuItemClass} onClick={() => { const d = modal.folder as FolderItem; startDownloadZip([], [d.id], { zipName: `${d.name}.zip`, title: `打包下载「${d.name}」` }); }}>
+                        <Icon d={PATHS.download} size={20} />
+                        <span className="flex-1">打包下载 ZIP</span>
+                        <span className="text-xs text-[var(--dim)] font-mono-num">
+                          {formatSize(modal.folder.totalSize)}
+                          {modal.folder.totalSize > ZIP_MAX_BYTES ? " · 超 512 MB" : ""}
+                        </span>
+                      </button>
                     )}
                     <button
                         type="button"
@@ -8007,7 +8253,7 @@ export function App() {
                     type="button"
                     aria-label="下载预览文件"
                     className="flex min-h-11 min-w-11 items-center justify-center rounded-full bg-white/12 text-white backdrop-blur"
-                    onClick={() => confirmDownloadSingle(preview.file)}
+                    onClick={() => startDownloadSingle(preview.file)}
                   >
                     <Icon d={PATHS.download} />
                   </button>
@@ -8126,7 +8372,7 @@ export function App() {
                     type="button"
                     aria-label="下载预览文件"
                     className="flex min-h-11 min-w-11 items-center justify-center rounded-full bg-white/12 text-white backdrop-blur"
-                    onClick={() => confirmDownloadSingle(preview.file)}
+                    onClick={() => startDownloadSingle(preview.file)}
                   >
                     <Icon d={PATHS.download} />
                   </button>
@@ -8190,7 +8436,7 @@ export function App() {
                   </p>
                 )}
               </div>
-              <button type="button" aria-label="下载预览文件" className={iconBtnClass} onClick={() => confirmDownloadSingle(preview.file)}>
+              <button type="button" aria-label="下载预览文件" className={iconBtnClass} onClick={() => startDownloadSingle(preview.file)}>
                 <Icon d={PATHS.download} />
               </button>
               <button type="button" aria-label="关闭预览" className={iconBtnClass} onClick={closePreview}>
@@ -8350,7 +8596,7 @@ export function App() {
               {!preview.loading && !preview.cancelled && !preview.error && preview.kind === "other" && (
                 <div className="text-center py-10">
                   <p className="text-[var(--dim)]">这个类型不支持内嵌预览（支持文本、图片、PDF、音频、视频）。</p>
-                  <button type="button" aria-label="下载该文件" className={`${primaryBtnClass} mt-4`} onClick={() => confirmDownloadSingle(preview.file)}>
+                  <button type="button" aria-label="下载该文件" className={`${primaryBtnClass} mt-4`} onClick={() => startDownloadSingle(preview.file)}>
                     下载文件
                   </button>
                 </div>

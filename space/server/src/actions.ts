@@ -57,7 +57,8 @@ import { defineAction, z, type ActionsModule, type Ctx } from "@hatch/space-sdk"
 import { and, asc, desc, eq, inArray, isNull, like, or } from "drizzle-orm";
 import * as schema from "./schema";
 
-const CHUNK_SIZE = 8 * 1024 * 1024; // 8 MiB
+const CHUNK_SIZE = 8 * 1024 * 1024; // 8 MiB（存储分片大小，不改）
+const DOWNLOAD_RANGE_MAX = 4 * 1024 * 1024; // downloadChunk 单次返回上限 4 MiB：协作者 peer 通道单次响应上限 8388608 字节，8 MiB 分片整片 base64 约 11.2 MB 会超限，子范围取片 base64 约 5.6 MB 留足余量
 const MAX_FILE_SIZE = 2 * 1024 * 1024 * 1024; // 界面单文件上限 2 GB
 const MAX_TEXT_BYTES = 128 * 1024 * 1024; // getFileText 整文件解码上限
 const MAX_NOTE_CHARS = 500; // 文件备注上限（字）
@@ -2652,12 +2653,23 @@ export const Actions = {
   }),
 
   downloadChunk: defineAction({
-    description: "按序号下载一个分片（base64），服务端先校验 SHA-256 再返回，拼回即完整文件。",
+    description:
+      "按序号下载一个分片的子范围（base64）：可选 offset/length 指定片内偏移与长度，单次返回原始字节不超过 4 MiB（不传 length 也按 4 MiB 封顶，8 MiB 分片须分两次取），服务端先对整片校验 SHA-256 再切子范围返回；size/length 为本次返回字节数，chunkSize 为整片大小，sha256 为整片哈希，逐段拼回即完整分片。",
     request: z.object({
       fileId: z.number().int().positive(),
       idx: z.number().int().min(0).max(255),
+      offset: z.number().int().min(0).max(CHUNK_SIZE).optional(),
+      length: z.number().int().min(1).max(DOWNLOAD_RANGE_MAX).optional(),
     }),
-    response: z.object({ idx: z.number(), size: z.number(), sha256: z.string(), dataBase64: z.string() }),
+    response: z.object({
+      idx: z.number(),
+      size: z.number(),
+      offset: z.number(),
+      length: z.number(),
+      chunkSize: z.number(),
+      sha256: z.string(),
+      dataBase64: z.string(),
+    }),
     async handler(ctx, args) {
       const actx = await accessContext(ctx);
       const db = ctx.db<typeof schema>();
@@ -2670,16 +2682,26 @@ export const Actions = {
         .where(and(eq(schema.chunks.fileId, file.id), eq(schema.chunks.idx, args.idx)))
         .limit(1);
       if (!chunk) throw new Error(`分片 ${args.idx + 1} 不存在，文件不完整。`);
+      const offset = args.offset ?? 0;
+      if (offset > chunk.size) {
+        throw new Error(`分片 ${args.idx + 1} 子范围偏移超出分片大小。`);
+      }
       const bytes = await fetchChunkBytes(ctx, chunk);
       const hash = await sha256Hex(bytes);
       if (hash !== chunk.sha256) {
         throw new Error(`分片 ${args.idx + 1} 完整性校验失败，存储内容已损坏。`);
       }
+      // 单次返回封顶 4 MiB：length 未传或传满都只切这么多，调用方按 offset 续取。
+      const length = Math.min(args.length ?? DOWNLOAD_RANGE_MAX, DOWNLOAD_RANGE_MAX, chunk.size - offset);
+      const part = bytes.subarray(offset, offset + length);
       return {
         idx: chunk.idx,
-        size: chunk.size,
+        size: part.length,
+        offset,
+        length: part.length,
+        chunkSize: chunk.size,
         sha256: chunk.sha256,
-        dataBase64: bytesToB64(bytes),
+        dataBase64: bytesToB64(part),
       };
     },
   }),

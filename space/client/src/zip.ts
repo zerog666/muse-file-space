@@ -95,7 +95,10 @@ export function safeZipEntryPath(path: string): string {
   return parts.length > 0 ? parts.join("/") : "file";
 }
 
-export function buildZip(entries: ZipEntry[]): Blob {
+// 返回 ZIP 的组成分片（本地头/文件名/文件分片/中央目录…）而非整块
+// Blob：写所选文件时逐片流式写入、分享/默认下载时直接组 File/Blob，
+// 都不额外复制一份内容。
+export function buildZipParts(entries: ZipEntry[]): BlobPart[] {
   const encoder = new TextEncoder();
   const { time, date } = dosDateTime(new Date());
   const parts: BlobPart[] = [];
@@ -155,5 +158,9 @@ export function buildZip(entries: ZipEntry[]): Blob {
   end.setUint32(12, centralSize, true);
   end.setUint32(16, offset, true);
 
-  return new Blob([...parts, ...central, end.buffer], { type: "application/zip" });
+  return [...parts, ...central, end.buffer];
+}
+
+export function buildZip(entries: ZipEntry[]): Blob {
+  return new Blob(buildZipParts(entries), { type: "application/zip" });
 }
