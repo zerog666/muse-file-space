@@ -1,19 +1,24 @@
-// 下载保存到本机的两条路（平台判断以移动端优先；分享保存已按
-// 主人令整套取消，不再有系统分享菜单入口）：
+// 下载保存到本机的三条路（平台判断以移动端优先）：
 // 1) 桌面浏览器且支持 File System Access API（电脑版 Chrome/Edge
 //    等）：点下载先弹「另存为」选位置和文件名，下载校验完再逐片
 //    流式写入所选文件，不额外拼一份整块 Blob 占内存；用户取消
-//    选择就不下载、不报错；调用失败（非取消）回落第 2 条直接下载
+//    选择就不下载、不报错；调用失败（非取消）回落直接下载
 //    并给出可见提示，绝不能点了没反应。
 // 2) 移动端（Android/iPhone/iPad 等移动 UA、iPadOS 桌面 UA 伪装、
-//    或触屏为主输入）与无另存为的桌面浏览器：移动端一律不走
-//    File System Access API——手机 WebView/浏览器里
-//    showSaveFilePicker 即使存在也可能调不起来、甚至以 AbortError
-//    失败被误判成用户取消，点了没反应。点下载不弹确认卡，直接
-//    逐片下载校验，完成后触发系统/浏览器默认下载（a[download]）；
-//    主人手机实测媒体文件落 DCIM、其他文件落 Download，完成
-//    提示按类型写明存储位置（见 App 的 downloadWhereHint）；
-//    App 内无法确认落盘，不得声称已保存成功。
+//    或触屏为主输入）：一律不走 File System Access API——手机
+//    WebView/浏览器里 showSaveFilePicker 即使存在也可能调不
+//    起来、甚至以 AbortError 失败被误判成用户取消，点了没反应。
+//    点下载不弹确认卡，直接逐片下载校验，完成后统一走系统分享
+//    保存（navigator.share 带 files，不分主人/协作者）：主人
+//    2026-12-28 实测各家空间手机直达 a[download] 导出不稳定
+//    （系统提示「导出失败」、文件没落盘），分享保存此前实测能
+//    落盘。分享不可用/文件类型不支持时回落第 3 条直接下载并
+//    提示；下载耗时久手势过期等失败由 App 出保存卡点一下再
+//    分享（见 App 的 deliverDownload）。
+// 3) 无另存为的桌面浏览器与移动端分享回落：触发系统/浏览器
+//    默认下载（a[download]），完成提示按类型写明存储位置
+//    （见 App 的 downloadWhereHint）；App 内无法确认落盘，
+//    不得声称已保存成功。
 // 分片取回、校验、进度、暂停/取消不在这里，仍走 App 的下载引擎。
 
 // showSaveFilePicker 的最小类型（DOM lib 未完整收录该 API）
@@ -99,7 +104,7 @@ export type PickSaveResult =
 // 调用（瞬时激活），所以下载开始前就选好，句柄留到下载校验完再
 // 写入；只传 suggestedName，不传 types，避免 mime 与扩展名对不上
 // 时选择器直接抛错。移动端在这里再拦一道：直接返回 unsupported，
-// 绝不调用 showSaveFilePicker，调用方直接下载走默认下载。
+// 绝不调用 showSaveFilePicker，调用方直接下载、完成走分享保存。
 // 用户取消（AbortError）单独返回，调用方静默不下载、不报错；
 // 其他失败（如沙箱 iframe 拦截）返回 failed，调用方必须回落
 // 直接下载并给出可见提示，不能点了没反应。
@@ -139,6 +144,51 @@ export async function writePartsToHandle(
       // abort 本身失败不掩盖原始写入错误
     }
     throw err;
+  }
+}
+
+// ---------- 系统分享保存（移动端下载完成后的主路径） ----------
+// parts 直接组 File（引用分片、不复制内容），navigator.share 带
+// files 调系统分享菜单，由用户选保存到文件管理/相册/其他应用。
+// 不用 canShare 作门槛：它对 exe 等类型常判否，作门槛会跳过本可
+// 成功的分享（第三十二批教训）；只要环境有 share 就先试，成败
+// 按结果分：
+// - shared：用户已在分享菜单完成选择（App 内仍无法确认最终
+//   落盘，文案不得声称已保存成功）；
+// - cancelled：用户取消分享菜单（AbortError），调用方不回落
+//   直接下载、只提示已取消保存；
+// - unsupported：环境没有 navigator.share/File，调用方回落
+//   直接下载并提示；
+// - failed：其他失败（手势过期 NotAllowedError、文件类型不
+//   支持 TypeError 等），error 原样带回，调用方按错误名决定
+//   出保存卡重试还是回落直接下载。
+export type ShareSaveResult =
+  | { kind: "shared" }
+  | { kind: "cancelled" }
+  | { kind: "unsupported" }
+  | { kind: "failed"; error: unknown };
+
+export async function shareSaveFile(
+  parts: readonly BlobPart[],
+  name: string,
+  mime: string,
+): Promise<ShareSaveResult> {
+  if (
+    typeof navigator === "undefined" ||
+    typeof navigator.share !== "function" ||
+    typeof File === "undefined"
+  ) {
+    return { kind: "unsupported" };
+  }
+  const file = new File(parts as BlobPart[], name.replace(/[/\\]/g, "_") || "file", {
+    type: mime,
+  });
+  try {
+    await navigator.share({ files: [file] });
+    return { kind: "shared" };
+  } catch (err) {
+    if (isAbortError(err)) return { kind: "cancelled" };
+    return { kind: "failed", error: err };
   }
 }
 

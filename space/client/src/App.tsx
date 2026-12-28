@@ -213,6 +213,17 @@
 // 下载进度弹窗去掉校验说明，只显示文件名、进度与百分比
 // （打包/保存/已暂停状态提示保留）。逐片与完整性校验逻辑
 // 不变，照常在后台做，校验失败仍报错中止。
+// 第三十六批（2026-12-28 主人实测各家空间手机直达下载导出
+// 失败、文件没落盘，不分主人自己空间还是协作者身份，令移动端
+// 统一恢复分享保存）：手机等移动端点下载仍直接逐片下载校验，
+// 完成后统一调系统分享菜单保存（navigator.share 带 files，
+// 此前实测能落盘），不再先触发 a[download] 直达；用户在分享
+// 菜单取消就不回落、只提示已取消保存；分享不可用/文件类型
+// 不支持才回落直达下载并按类型提示存储位置；下载耗时久手势
+// 过期等分享没打开的失败出保存卡（分享保存/尝试直接下载/
+// 暂不保存），点分享保存以新点按重试、仍失败再回落直达，
+// 大文件与打包 ZIP 不因手势过期卡死。电脑版另存为不变，
+// 无另存为的桌面浏览器仍直达下载。单文件与 ZIP 同路。
 
 import {
   useCallback,
@@ -235,7 +246,9 @@ import { api, type ApiResponse } from "./api";
 import { buildZipParts } from "./zip";
 import {
   defaultDownload,
+  isMobileDevice,
   pickSaveFile,
+  shareSaveFile,
   shouldUseSaveFilePicker,
   writePartsToHandle,
   type SaveFileHandleLike,
@@ -375,9 +388,10 @@ function previewKind(file: FileItem): "text" | "image" | "pdf" | "audio" | "vide
   return "other";
 }
 
-// 下载落盘位置提示：主人手机实测媒体文件（图片/视频/音频）进
-// DCIM、其他文件进 Download。按扩展名或 mime 任一命中算媒体
-// （.ts 同 previewKind：mime 是 video/* 才算视频）。
+// 直达下载回落时的落盘位置提示：主人手机此前实测媒体文件
+// （图片/视频/音频）进 DCIM、其他文件进 Download。按扩展名
+// 或 mime 任一命中算媒体（.ts 同 previewKind：mime 是
+// video/* 才算视频）。
 function downloadWhereHint(name: string, mime: string): string {
   const ext = name.includes(".") ? (name.split(".").pop() ?? "").toLowerCase() : "";
   const isMedia =
@@ -1880,6 +1894,12 @@ type Modal =
       confirmLabel: string;
       danger?: boolean;
       hideCancel?: boolean;
+      // 保存卡等三选一场景：取消按钮可改名并带回调，另加一个
+      // 中间备选按钮；普通确认不传，仍是「取消/确认」两键。
+      cancelLabel?: string;
+      onCancel?: () => void;
+      extraLabel?: string;
+      onExtra?: () => void;
       onConfirm: () => void;
     }
   | { type: "integrity"; running: boolean; results: { name: string; ok: boolean; detail: string }[] }
@@ -3424,10 +3444,10 @@ export function App() {
   }, [bumpQueue]);
 
   // 点下载直接开始：桌面浏览器支持另存为就当下弹选择器选位置，
-  // 取消选择就不下载、不报错；手机等无另存为的环境不弹确认卡，
-  // 直接调用 run 逐片下载校验、完成后触发默认下载并提示存储
-  // 位置。另存为调用失败（非取消）给可见提示并回落直接下载，
-  // 绝不点了没反应。已有下载在跑时拒绝并提示。
+  // 取消选择就不下载、不报错；手机等移动端不弹确认卡，直接
+  // 调用 run 逐片下载校验、完成后走系统分享保存（见
+  // deliverDownload）。另存为调用失败（非取消）给可见提示并
+  // 回落直接下载，绝不点了没反应。已有下载在跑时拒绝并提示。
   const requestDownload = useCallback(
     async (args: {
       name: string;
@@ -3454,12 +3474,19 @@ export function App() {
     [showToast],
   );
 
-  // 下载校验完把内容交到本机：有另存为句柄就逐片流式写入所选
-  // 位置（电脑版不变，写入失败回落默认下载并提示）；无句柄（已
-  // 手机等无另存为的环境）直接触发默认下载，短 toast 按
-  // 类型提示落盘位置（媒体去相册/DCIM、其他去「下载」，见
-  // downloadWhereHint）——App 内无法确认是否落盘，不声称已
-  // 保存成功。
+  // 下载校验完把内容交到本机，三条路（单文件与打包 ZIP 同路）：
+  // 1) 有另存为句柄（电脑版）：逐片流式写入所选位置，写入失败
+  //    回落默认下载并提示；
+  // 2) 移动端（不分主人/协作者）：统一走系统分享保存——各家
+  //    空间手机直达 a[download] 导出不稳定（系统提示「导出
+  //    失败」、文件没落盘），分享保存此前实测能落盘。用户在
+  //    分享菜单取消就不回落、只提示已取消保存；分享不可用/
+  //    文件类型不支持回落默认下载并按类型提示存储位置；手势
+  //    过期等分享没打开的失败出保存卡，点「分享保存」以新点按
+  //    重试（大文件/ZIP 下载耗时久，手势多半已过期）、仍失败
+  //    再回落默认下载，卡上也可直接选「尝试直接下载」；
+  // 3) 无另存为的桌面浏览器：默认下载并提示存储位置。
+  // App 内无法确认分享/默认下载是否落盘，文案不声称已保存成功。
   const deliverDownload = useCallback(
     async (args: {
       control: DownloadControl;
@@ -3468,9 +3495,9 @@ export function App() {
       size: number;
       parts: BlobPart[];
       handle: SaveFileHandleLike | null;
-    }): Promise<{ status: "done"; note: string; name: string }> => {
-      const { control, name, mime, parts, handle } = args;
-      // 保存阶段同打包阶段：不可暂停/取消（内容已校验完，正在落盘）
+    }): Promise<{ status: "done" | "cancelled"; note: string; name: string }> => {
+      const { control, name, mime, size, parts, handle } = args;
+      // 保存阶段同打包阶段：不可暂停/取消（内容已校验完，正在保存）
       control.paused = false;
       patchDownload(control, { phase: "saving", paused: false });
       if (handle) {
@@ -3485,6 +3512,78 @@ export function App() {
           return { status: "done", note: `写入所选位置失败，已尝试下载，${downloadWhereHint(name, mime)}`, name };
         }
       }
+      if (isMobileDevice()) {
+        patchDownload(control, { current: "下载完成，正在打开系统分享保存…" });
+        const res = await shareSaveFile(parts, name, mime);
+        if (res.kind === "shared") {
+          showToast("已交给系统分享，请到所选应用或位置确认");
+          return { status: "done", note: "已交给系统分享，请到所选应用或位置确认", name };
+        }
+        if (res.kind === "cancelled") {
+          showToast("已取消保存");
+          return { status: "cancelled", note: "已取消保存，文件未保存到手机", name };
+        }
+        if (res.kind === "unsupported") {
+          defaultDownload(parts, name, mime);
+          showToast(`当前环境不支持分享保存，已尝试下载，${downloadWhereHint(name, mime)}`);
+          return {
+            status: "done",
+            note: `当前环境不支持分享保存，已尝试下载，${downloadWhereHint(name, mime)}`,
+            name,
+          };
+        }
+        const errName =
+          typeof res.error === "object" && res.error !== null && "name" in res.error
+            ? String((res.error as { name?: unknown }).name ?? "")
+            : "";
+        if (errName === "TypeError" || errName === "DataError" || errName === "NotSupportedError") {
+          // 文件类型不被分享接受：点按重试也不会变，直接回落
+          defaultDownload(parts, name, mime);
+          showToast(`分享保存不支持这个文件类型，已尝试下载，${downloadWhereHint(name, mime)}`);
+          return {
+            status: "done",
+            note: `分享保存不支持这个文件类型，已尝试下载，${downloadWhereHint(name, mime)}`,
+            name,
+          };
+        }
+        // 分享没打开（多半下载耗时久手势过期）：出保存卡，点
+        // 「分享保存」以新点按重试，仍失败再回落默认下载；
+        // parts 留在闭包里，不用重新下载。进度窗随任务结束关闭，
+        // 保存卡留在原地等用户选。
+        setModal({
+          type: "confirm",
+          title: "下载完成",
+          body: `${name} · ${formatSize(size)}。分享菜单没打开（下载耗时久，手势可能过期了），点「分享保存」选保存位置；也可以尝试直接下载。`,
+          confirmLabel: "分享保存",
+          extraLabel: "尝试直接下载",
+          cancelLabel: "暂不保存",
+          onExtra: () => {
+            defaultDownload(parts, name, mime);
+            showToast(`已尝试下载，${downloadWhereHint(name, mime)}`);
+          },
+          onCancel: () => showToast("已取消保存"),
+          onConfirm: () => {
+            void (async () => {
+              const retry = await shareSaveFile(parts, name, mime);
+              if (retry.kind === "shared") {
+                showToast("已交给系统分享，请到所选应用或位置确认");
+              } else if (retry.kind === "cancelled") {
+                showToast("已取消保存");
+              } else {
+                defaultDownload(parts, name, mime);
+                showToast(
+                  `分享保存还是没打开，已尝试下载，${downloadWhereHint(name, mime)}`,
+                );
+              }
+            })();
+          },
+        });
+        return {
+          status: "done",
+          note: "下载完成，分享菜单没打开，已弹出保存卡，请选保存方式",
+          name,
+        };
+      }
       defaultDownload(parts, name, mime);
       showToast(`已尝试下载，${downloadWhereHint(name, mime)}`);
       return { status: "done", note: `已尝试下载，${downloadWhereHint(name, mime)}`, name };
@@ -3492,8 +3591,8 @@ export function App() {
     [patchDownload, showToast],
   );
 
-  // 真正开始逐片下载（保存方式已在 requestDownload 定好：
-  // handle 为另存为所选位置，null 为默认下载文件夹）。
+  // 真正开始逐片下载（handle 为桌面另存为所选位置，null 时
+  // 完成走移动端分享保存/桌面默认下载，见 deliverDownload）。
   const downloadSingle = useCallback(
     async (file: FileItem, handle: SaveFileHandleLike | null) => {
       const control = beginDownload("下载文件", file.name);
@@ -4326,9 +4425,9 @@ export function App() {
   const batchHasProblem = batchPreview.some((row) => row.problem !== "");
 
   // ---------- 点下载直接下载 ----------
-  // 手机等无另存为的环境点下载直接逐片下载（进度弹窗可暂停/
-  // 取消），完成后触发默认下载并提示存储位置；桌面点下载直接
-  // 弹另存为选位置，取消不下载。
+  // 手机等移动端点下载直接逐片下载（进度弹窗可暂停/取消），
+  // 完成后走系统分享保存；桌面点下载直接弹另存为选位置，
+  // 取消不下载。
   // 先关菜单弹窗再下载/弹另存为，不被菜单盖住；另存为在点按
   // 当下同步调用，保住手势激活。
   const startDownloadSingle = (file: FileItem) => {
@@ -7940,10 +8039,33 @@ export function App() {
               <div className="p-5">
                 <h2 className="pr-10 font-display text-xl font-bold">{modal.title}</h2>
                 <p className="text-[13px] text-[var(--dim)] mt-2 leading-relaxed">{modal.body}</p>
-                <div className="flex gap-2 mt-5 justify-end">
+                <div className="flex flex-wrap gap-2 mt-5 justify-end">
                   {!modal.hideCancel && (
-                    <button type="button" aria-label="取消确认" className="px-4 py-2 rounded-full text-[var(--dim)]" onClick={() => setModal(null)}>
-                      取消
+                    <button
+                      type="button"
+                      aria-label={modal.cancelLabel ?? "取消确认"}
+                      className="px-4 py-2 rounded-full text-[var(--dim)]"
+                      onClick={() => {
+                        const fn = modal.onCancel;
+                        setModal(null);
+                        fn?.();
+                      }}
+                    >
+                      {modal.cancelLabel ?? "取消"}
+                    </button>
+                  )}
+                  {modal.extraLabel && (
+                    <button
+                      type="button"
+                      aria-label={modal.extraLabel}
+                      className="px-4 py-2 rounded-full bg-[var(--surface-alt)] font-medium"
+                      onClick={() => {
+                        const fn = modal.onExtra;
+                        setModal(null);
+                        fn?.();
+                      }}
+                    >
+                      {modal.extraLabel}
                     </button>
                   )}
                   <button
