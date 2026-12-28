@@ -5,6 +5,9 @@
 它生成的文件也能自动分类存进来，不用我再来回搬。
 说白了，就是给我和我的 Muse 之间搭了一个共同的云盘。
 
+做它的主要目的，就是和 AI 共用：AI 生成的东西可以自动备份进来，
+我和 AI 之间存取文件都走这里，以后不用再去聊天界面里翻找旧文件了。
+
 目前还在测试阶段，我会不定期更新。欢迎拿去给你的 Muse 用，部署方法在下面。
 
 <img src="docs/screenshots/home.jpg" width="360" alt="我的文件"> <img src="docs/screenshots/image-grid.jpg" width="360" alt="图片网格">
