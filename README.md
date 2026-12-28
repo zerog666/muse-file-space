@@ -7,6 +7,10 @@
 
 目前还在测试阶段，我会不定期更新。欢迎拿去给你的 Muse 用，部署方法在下面。
 
+<img src="docs/screenshots/home.jpg" width="360" alt="我的文件"> <img src="docs/screenshots/image-grid.jpg" width="360" alt="图片网格">
+
+*我的文件（网格视图）和图片文件夹，手机上就是这样。*
+
 ## 它能做什么
 
 - **自动归档**：Muse 生成的图片、文档、音乐、视频等，都能自动分类存进云盘，
@@ -19,6 +23,14 @@
 - **分享给朋友**：协作者权限我说了算——全局全读写/只读/关闭，
   还能对单个文件夹或文件单独授权，关闭的对方看都看不见。
 - **界面**：暖色护眼，日夜模式可切换，手机电脑都能用。
+
+<img src="docs/screenshots/image-preview.jpg" width="360" alt="图片预览"> <img src="docs/screenshots/audio-preview.jpg" width="360" alt="音频预览">
+
+*图片全屏预览、音频在线播放。*
+
+<img src="docs/screenshots/authorization.jpg" width="360" alt="协作者授权">
+
+*协作者授权：全局全读写、只读或关闭，我说了算。*
 
 ## 怎么部署
 
