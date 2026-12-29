@@ -224,6 +224,15 @@
 // 暂不保存），点分享保存以新点按重试、仍失败再回落直达，
 // 大文件与打包 ZIP 不因手势过期卡死。电脑版另存为不变，
 // 无另存为的桌面浏览器仍直达下载。单文件与 ZIP 同路。
+// 第三十七批（2026-12-29 主人手机浏览器 muse.ai 实测：下载后
+// 先弹「下载完成/分享保存/尝试直接下载」保存卡，点尝试直接下载
+// 才弹浏览器「选择下载位置」，令浏览器去掉选择那一步）：移动端
+// 按宿主分流（save-file 的 mobileDownloadHost）——明确是手机
+// 浏览器时不先试分享、不弹保存卡，逐片下载校验完直接
+// a[download] 交浏览器下载器弹「选择下载位置」；明确是 App
+// 内嵌 WebView 时保持第三十六批分享保存优先、失败出卡重试；
+// 宿主判断不准时先试分享，失败自动直达、不弹卡。电脑版另存
+// 为不变。单文件与 ZIP 同路。
 
 import {
   useCallback,
@@ -247,6 +256,7 @@ import { buildZipParts } from "./zip";
 import {
   defaultDownload,
   isMobileDevice,
+  mobileDownloadHost,
   pickSaveFile,
   shareSaveFile,
   shouldUseSaveFilePicker,
@@ -3445,7 +3455,7 @@ export function App() {
 
   // 点下载直接开始：桌面浏览器支持另存为就当下弹选择器选位置，
   // 取消选择就不下载、不报错；手机等移动端不弹确认卡，直接
-  // 调用 run 逐片下载校验、完成后走系统分享保存（见
+  // 调用 run 逐片下载校验、完成后按宿主分流保存（见
   // deliverDownload）。另存为调用失败（非取消）给可见提示并
   // 回落直接下载，绝不点了没反应。已有下载在跑时拒绝并提示。
   const requestDownload = useCallback(
@@ -3474,19 +3484,25 @@ export function App() {
     [showToast],
   );
 
-  // 下载校验完把内容交到本机，三条路（单文件与打包 ZIP 同路）：
+  // 下载校验完把内容交到本机（单文件与打包 ZIP 同路）：
   // 1) 有另存为句柄（电脑版）：逐片流式写入所选位置，写入失败
   //    回落默认下载并提示；
-  // 2) 移动端（不分主人/协作者）：统一走系统分享保存——各家
-  //    空间手机直达 a[download] 导出不稳定（系统提示「导出
-  //    失败」、文件没落盘），分享保存此前实测能落盘。用户在
-  //    分享菜单取消就不回落、只提示已取消保存；分享不可用/
-  //    文件类型不支持回落默认下载并按类型提示存储位置；手势
-  //    过期等分享没打开的失败出保存卡，点「分享保存」以新点按
-  //    重试（大文件/ZIP 下载耗时久，手势多半已过期）、仍失败
-  //    再回落默认下载，卡上也可直接选「尝试直接下载」；
-  // 3) 无另存为的桌面浏览器：默认下载并提示存储位置。
-  // App 内无法确认分享/默认下载是否落盘，文案不声称已保存成功。
+  // 2) 手机浏览器（宿主明确是浏览器）：不先试分享、不弹保存卡，
+  //    直接 a[download] 交浏览器下载器弹「选择下载位置」
+  //    （主人 2026-12-29 令去掉中间选择那一步）；
+  // 3) App 内嵌 WebView（不分主人/协作者）：统一走系统分享
+  //    保存——各家空间 App 内直达 a[download] 导出不稳定
+  //    （系统提示「导出失败」、文件没落盘），分享保存此前实测
+  //    能落盘。用户在分享菜单取消就不回落、只提示已取消保存；
+  //    分享不可用/文件类型不支持回落默认下载并按类型提示存储
+  //    位置；手势过期等分享没打开的失败出保存卡，点「分享
+  //    保存」以新点按重试（大文件/ZIP 下载耗时久，手势多半已
+  //    过期）、仍失败再回落默认下载，卡上也可直接选「尝试
+  //    直接下载」；
+  // 4) 移动端宿主判断不准：先试分享，失败自动回落默认下载、
+  //    不弹保存卡，免得浏览器被误判时多一步选择；
+  // 5) 无另存为的桌面浏览器：默认下载并提示存储位置。
+  // 无法确认分享/默认下载是否落盘，文案不声称已保存成功。
   const deliverDownload = useCallback(
     async (args: {
       control: DownloadControl;
@@ -3513,6 +3529,15 @@ export function App() {
         }
       }
       if (isMobileDevice()) {
+        const host = mobileDownloadHost();
+        if (host === "browser") {
+          // 手机浏览器：直接交浏览器下载器弹「选择下载位置」，
+          // 不先试分享、不弹保存卡（第三十七批）。
+          patchDownload(control, { current: "下载完成，正在打开浏览器下载…" });
+          defaultDownload(parts, name, mime);
+          showToast("已交给浏览器下载，请按浏览器提示确认");
+          return { status: "done", note: "已交给浏览器下载，请按浏览器提示确认", name };
+        }
         patchDownload(control, { current: "下载完成，正在打开系统分享保存…" });
         const res = await shareSaveFile(parts, name, mime);
         if (res.kind === "shared") {
@@ -3546,8 +3571,19 @@ export function App() {
             name,
           };
         }
-        // 分享没打开（多半下载耗时久手势过期）：出保存卡，点
-        // 「分享保存」以新点按重试，仍失败再回落默认下载；
+        if (host !== "webview") {
+          // 宿主判断不准且分享没打开：自动直达下载、不弹保存
+          // 卡——若其实是浏览器，正好少一步选择（第三十七批）。
+          defaultDownload(parts, name, mime);
+          showToast(`分享保存没打开，已尝试下载，${downloadWhereHint(name, mime)}`);
+          return {
+            status: "done",
+            note: `分享保存没打开，已尝试下载，${downloadWhereHint(name, mime)}`,
+            name,
+          };
+        }
+        // App 内分享没打开（多半下载耗时久手势过期）：出保存卡，
+        // 点「分享保存」以新点按重试，仍失败再回落默认下载；
         // parts 留在闭包里，不用重新下载。进度窗随任务结束关闭，
         // 保存卡留在原地等用户选。
         setModal({
@@ -3592,7 +3628,7 @@ export function App() {
   );
 
   // 真正开始逐片下载（handle 为桌面另存为所选位置，null 时
-  // 完成走移动端分享保存/桌面默认下载，见 deliverDownload）。
+  // 完成走浏览器直达/App 分享保存/桌面默认下载，见 deliverDownload）。
   const downloadSingle = useCallback(
     async (file: FileItem, handle: SaveFileHandleLike | null) => {
       const control = beginDownload("下载文件", file.name);
@@ -4426,7 +4462,7 @@ export function App() {
 
   // ---------- 点下载直接下载 ----------
   // 手机等移动端点下载直接逐片下载（进度弹窗可暂停/取消），
-  // 完成后走系统分享保存；桌面点下载直接弹另存为选位置，
+  // 完成后浏览器直达下载、App 内分享保存；桌面点下载直接弹另存为选位置，
   // 取消不下载。
   // 先关菜单弹窗再下载/弹另存为，不被菜单盖住；另存为在点按
   // 当下同步调用，保住手势激活。

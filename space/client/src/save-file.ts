@@ -8,13 +8,21 @@
 //    或触屏为主输入）：一律不走 File System Access API——手机
 //    WebView/浏览器里 showSaveFilePicker 即使存在也可能调不
 //    起来、甚至以 AbortError 失败被误判成用户取消，点了没反应。
-//    点下载不弹确认卡，直接逐片下载校验，完成后统一走系统分享
-//    保存（navigator.share 带 files，不分主人/协作者）：主人
-//    2026-12-28 实测各家空间手机直达 a[download] 导出不稳定
-//    （系统提示「导出失败」、文件没落盘），分享保存此前实测能
-//    落盘。分享不可用/文件类型不支持时回落第 3 条直接下载并
-//    提示；下载耗时久手势过期等失败由 App 出保存卡点一下再
-//    分享（见 App 的 deliverDownload）。
+//    点下载不弹确认卡，直接逐片下载校验，完成后按宿主分流
+//    （见 mobileDownloadHost）：
+//    - 手机浏览器（主人 2026-12-29 令去掉选择那一步）：不先试
+//      分享、不弹「下载完成/分享保存/尝试直接下载」保存卡，
+//      直接走第 3 条 a[download]，由浏览器自己弹「选择下载
+//      位置」（勾了不再显示就直接落盘）；
+//    - App 内嵌 WebView（不分主人/协作者）：统一走系统分享
+//      保存（navigator.share 带 files）：主人 2026-12-28 实测
+//      各家空间 App 内手机直达 a[download] 导出不稳定（系统
+//      提示「导出失败」、文件没落盘），分享保存此前实测能
+//      落盘。分享不可用/文件类型不支持时回落第 3 条直接下载
+//      并提示；下载耗时久手势过期等失败由 App 出保存卡点一下
+//      再分享（见 App 的 deliverDownload）；
+//    - 宿主判断不准：先试分享，分享失败自动回落第 3 条直接
+//      下载、不弹保存卡，免得浏览器被误判时多一步选择。
 // 3) 无另存为的桌面浏览器与移动端分享回落：触发系统/浏览器
 //    默认下载（a[download]），完成提示按类型写明存储位置
 //    （见 App 的 downloadWhereHint）；App 内无法确认落盘，
@@ -77,6 +85,105 @@ export function isMobileDevice(): boolean {
     }
   }
   return false;
+}
+
+// 移动端宿主分类，决定下载完成走浏览器直达还是 App 内分享保存：
+// - "browser"：有明确浏览器证据（浏览器 UA 标记、userAgentData
+//   品牌是 Chrome/Edge 等真浏览器、iOS Safari 的 Version+Safari、
+//   Android Chrome 的 Chrome+Mobile Safari 且无 wv 标记等）。
+//   这类环境 a[download] 能被浏览器下载器接住，直接下载即可，
+//   不先试分享、不弹保存卡（主人 2026-12-29 令）。
+// - "webview"：有明确 App 内嵌证据（Android WebView 的 "; wv)"
+//   标记、userAgentData 品牌 Android WebView、ReactNativeWebView
+//   桥、iOS WKWebView 无 Safari 标记、已知 App 内嵌 UA 等）。
+//   这类环境直达下载导出不稳定，保持分享保存优先、失败出卡重试。
+// - "unknown"：两边证据都不明确。调用方先试分享，失败自动直达、
+//   不弹卡，浏览器被误判时也不多一步选择。
+// 自定义标签页（Chrome Custom Tab / SFSafariViewController）的
+// UA 与真浏览器一致、下载也走浏览器下载器，归 browser 正合适。
+export type MobileDownloadHost = "browser" | "webview" | "unknown";
+
+export function classifyMobileDownloadHost(
+  ua: string,
+  brands: readonly string[] = [],
+  hasReactNativeWebView = false,
+): MobileDownloadHost {
+  const brandText = brands.join(" ");
+  // 强 WebView 证据优先：带这些标记时 UA 里即使有 Chrome/Safari
+  // 字样也只是 WebView 内核版本，不是真浏览器。
+  if (hasReactNativeWebView) return "webview";
+  if (/Android WebView|WebView/i.test(brandText)) return "webview";
+  if (/; wv[;)]/i.test(ua)) return "webview";
+  if (
+    /MicroMessenger|FBAN|FBAV|FB_IAB|Instagram|Line\/|Snapchat|TikTok|musical_ly/i.test(
+      ua,
+    )
+  ) {
+    return "webview";
+  }
+  // App 自带 UA 标记（浏览器 UA 不会出现应用名）
+  if (/\bMuse\b/i.test(ua)) return "webview";
+
+  // 强浏览器证据：userAgentData 真浏览器品牌（Chromium 单独出现
+  // 不算，Android WebView 品牌里也带 Chromium）。
+  if (
+    /Google Chrome|Microsoft Edge|Samsung Internet|Opera|Brave|Vivaldi|Yandex/i.test(
+      brandText,
+    )
+  ) {
+    return "browser";
+  }
+  // 各家移动浏览器 UA 标记（含小米 MiuiBrowser、三星、QQ、UC、
+  // 华为等 *Browser/ 通用标记，及 iOS 上的第三方浏览器壳）。
+  if (
+    /CriOS|FxiOS|EdgiOS|EdgA|OPiOS|OPR\/|Firefox\/|Focus\/|DuckDuckGo|YaBrowser|Vivaldi|XiaoMi|Browser\//i.test(
+      ua,
+    )
+  ) {
+    return "browser";
+  }
+  // Android Chrome/Chromium 浏览器：Chrome 内核 + Mobile Safari
+  // 且已排除 wv 标记；平板版无 Mobile 字样，同理认 Safari 收尾。
+  if (/Android/i.test(ua) && /Chrome\/[\d.]+/i.test(ua) && /Safari\//i.test(ua)) {
+    return "browser";
+  }
+  // iOS/iPadOS Safari：Version + Safari 双标记（WKWebView 两者
+  // 都没有；带 Safari 无 Version 的多是内嵌页伪装，不认）。
+  if (/Version\/[\d.]+/i.test(ua) && /Safari\//i.test(ua)) {
+    return "browser";
+  }
+
+  // iOS/iPadOS 设备 + AppleWebKit 但无 Safari/浏览器标记：
+  // WKWebView 内嵌页的典型 UA。
+  if (/iPhone|iPad|iPod/i.test(ua) && /AppleWebKit/i.test(ua)) {
+    return "webview";
+  }
+  // 其余（Android 裁剪过 UA、无标记等）证据不足，归 unknown：
+  // 先试分享、失败自动直达不弹卡（见文件头说明）。
+  return "unknown";
+}
+
+export function mobileDownloadHost(): MobileDownloadHost {
+  if (typeof navigator === "undefined") return "unknown";
+  const uaData = (
+    navigator as Navigator & {
+      userAgentData?: { brands?: { brand?: string }[] };
+    }
+  ).userAgentData;
+  const brands = (uaData?.brands ?? [])
+    .map((b) => b.brand ?? "")
+    .filter((b) => b.length > 0);
+  const rnBridge =
+    typeof window !== "undefined"
+      ? (window as Window & { ReactNativeWebView?: unknown }).ReactNativeWebView
+      : undefined;
+  const hasReactNativeWebView =
+    typeof rnBridge === "object" && rnBridge !== null;
+  return classifyMobileDownloadHost(
+    navigator.userAgent || "",
+    brands,
+    hasReactNativeWebView,
+  );
 }
 
 // 只有桌面浏览器才弹「另存为」：移动端即使暴露了
