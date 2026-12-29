@@ -233,6 +233,17 @@
 // 内嵌 WebView 时保持第三十六批分享保存优先、失败出卡重试；
 // 宿主判断不准时先试分享，失败自动直达、不弹卡。电脑版另存
 // 为不变。单文件与 ZIP 同路。
+// 第三十八批（2026-12-29 主人协作者入口实测 sisi 云盘最新版
+// 下载 txt：提示「当前环境不支持分享保存，已尝试下载」实际
+// 没有下载的文件；主人自己空间 txt 回落直达曾落盘，协作者
+// 直达失败）：App 内分享不支持的类型（txt/webp 等）不再自动
+// 回落直达，改用能分享的包装依次再试——优先改 MIME 为
+// application/octet-stream 分享原文件名，不行打包 ZIP 分享；
+// webp 先转 PNG 分享（动图只留首帧），不行 ZIP 包装原图。
+// 分享接口根本不存在、包装全被拒或手势过期时出保存卡让用户
+// 选重试分享/尝试直接下载/复制内容/新窗口打开，不再自动直达
+// 后提示去下载文件夹找。手机浏览器直达、桌面另存为不变；
+// 文案不声称已落盘。单文件与打包 ZIP 同路。
 
 import {
   useCallback,
@@ -254,9 +265,13 @@ import type { Actions } from "../../server/src/actions";
 import { api, type ApiResponse } from "./api";
 import { buildZipParts } from "./zip";
 import {
+  convertImageToPng,
   defaultDownload,
+  hasShareSaveApi,
   isMobileDevice,
+  isShareTypeError,
   mobileDownloadHost,
+  openInNewWindow,
   pickSaveFile,
   shareSaveFile,
   shouldUseSaveFilePicker,
@@ -414,6 +429,146 @@ function downloadWhereHint(name: string, mime: string): string {
   return isMedia
     ? "请到相册或文件管理 DCIM 里找"
     : "请到文件管理「下载」里找";
+}
+
+// ---------- App 内分享保存的包装链（第三十八批） ----------
+// 分享被文件类型拒绝（txt/webp 等）时不自动回落直达下载
+// （协作者入口实测直达没落盘），依次换能分享的包装再试：
+// webp 先转 PNG 分享，其余先原样分享；被类型拒绝就改 MIME
+// 为 application/octet-stream 分享原文件名；再不行打包 ZIP
+// 分享（zip 的 MIME 也被拒时再换 octet-stream 分享同一个
+// ZIP）。包装按需生成并缓存：保存卡上点「分享保存」重试时
+// PNG/ZIP 已备好，不再耗时吃掉点按手势。
+// 结果分五种，调用方据此决定出保存卡还是（宿主判断不准时）
+// 自动直达：shared 已交给系统分享（note 写明用了哪种包装，
+// 不声称已落盘）；cancelled 用户取消分享菜单；unsupported
+// 环境没有分享接口，换包装也没用；exhausted 包装全被类型
+// 拒绝；failed 手势过期等其他失败，等用户点按重试。
+type ShareChainResult =
+  | { kind: "shared"; note: string; name: string }
+  | { kind: "cancelled" }
+  | { kind: "unsupported" }
+  | { kind: "exhausted" }
+  | { kind: "failed" };
+
+interface ShareVariant {
+  parts: BlobPart[];
+  name: string;
+  mime: string;
+  note: string;
+}
+
+async function partsToUint8Arrays(parts: readonly BlobPart[]): Promise<Uint8Array[]> {
+  const out: Uint8Array[] = [];
+  for (const part of parts) {
+    if (part instanceof Uint8Array) {
+      out.push(part);
+    } else if (part instanceof ArrayBuffer) {
+      out.push(new Uint8Array(part));
+    } else if (ArrayBuffer.isView(part)) {
+      out.push(new Uint8Array(part.buffer, part.byteOffset, part.byteLength));
+    } else if (typeof part === "string") {
+      out.push(new TextEncoder().encode(part));
+    } else {
+      out.push(new Uint8Array(await part.arrayBuffer()));
+    }
+  }
+  return out;
+}
+
+function createShareChain(args: {
+  name: string;
+  mime: string;
+  parts: BlobPart[];
+}): { attempt: () => Promise<ShareChainResult> } {
+  const { name, mime, parts } = args;
+  const ext = name.includes(".") ? (name.split(".").pop() ?? "").toLowerCase() : "";
+  const isWebp = ext === "webp" || mime.toLowerCase() === "image/webp";
+  const base = name.replace(/\.[^.]+$/, "") || name;
+  let zipPartsPromise: Promise<BlobPart[]> | null = null;
+  const zipParts = () => {
+    if (!zipPartsPromise) {
+      zipPartsPromise = partsToUint8Arrays(parts).then((data) =>
+        buildZipParts([{ path: name, data }]),
+      );
+    }
+    return zipPartsPromise;
+  };
+  const zipName = `${base}.zip` === name ? `${name}.zip` : `${base}.zip`;
+  const generators: (() => Promise<ShareVariant | null>)[] = [];
+  if (isWebp) {
+    generators.push(async () => {
+      const png = await convertImageToPng(parts, mime || "image/webp");
+      if (!png) return null;
+      return {
+        parts: [png],
+        name: `${base}.png`,
+        mime: "image/png",
+        note: "已转成 PNG 交给系统分享，请到所选应用或位置确认",
+      };
+    });
+  }
+  generators.push(async () => ({
+    parts,
+    name,
+    mime,
+    note: "已交给系统分享，请到所选应用或位置确认",
+  }));
+  if (mime.toLowerCase() !== "application/octet-stream") {
+    generators.push(async () => ({
+      parts,
+      name,
+      mime: "application/octet-stream",
+      note: "已交给系统分享（原文件名），请到所选应用或位置确认",
+    }));
+  }
+  generators.push(async () => ({
+    parts: await zipParts(),
+    name: zipName,
+    mime: "application/zip",
+    note: "已打包成 ZIP 交给系统分享，保存后解压即可，请到所选应用或位置确认",
+  }));
+  generators.push(async () => ({
+    parts: await zipParts(),
+    name: zipName,
+    mime: "application/octet-stream",
+    note: "已打包成 ZIP 交给系统分享，保存后解压即可，请到所选应用或位置确认",
+  }));
+  const cache: (Promise<ShareVariant | null> | undefined)[] = generators.map(
+    () => undefined,
+  );
+  const variantAt = (i: number) => {
+    let cached = cache[i];
+    if (!cached) {
+      cached = (generators[i] as () => Promise<ShareVariant | null>)();
+      cache[i] = cached;
+    }
+    return cached;
+  };
+  return {
+    attempt: async (): Promise<ShareChainResult> => {
+      for (let i = 0; i < generators.length; i += 1) {
+        const variant = await variantAt(i);
+        if (!variant) continue;
+        const res = await shareSaveFile(variant.parts, variant.name, variant.mime);
+        if (res.kind === "shared") {
+          return { kind: "shared", note: variant.note, name: variant.name };
+        }
+        if (res.kind === "cancelled") return { kind: "cancelled" };
+        if (res.kind === "unsupported") {
+          // 没有分享接口时换包装也没用，直接出保存卡；有接口
+          // 却对这个文件返回 unsupported，是该类型不能分享，
+          // 继续换下一种包装（octet-stream/ZIP/PNG）再试，
+          // 不能就此终止——截图那次 txt 正是栽在这里。
+          if (!hasShareSaveApi()) return { kind: "unsupported" };
+          continue;
+        }
+        if (isShareTypeError(res.error)) continue;
+        return { kind: "failed" };
+      }
+      return { kind: "exhausted" };
+    },
+  };
 }
 
 function fileKindLabel(file: FileItem): string {
@@ -3494,13 +3649,16 @@ export function App() {
   //    保存——各家空间 App 内直达 a[download] 导出不稳定
   //    （系统提示「导出失败」、文件没落盘），分享保存此前实测
   //    能落盘。用户在分享菜单取消就不回落、只提示已取消保存；
-  //    分享不可用/文件类型不支持回落默认下载并按类型提示存储
-  //    位置；手势过期等分享没打开的失败出保存卡，点「分享
-  //    保存」以新点按重试（大文件/ZIP 下载耗时久，手势多半已
-  //    过期）、仍失败再回落默认下载，卡上也可直接选「尝试
-  //    直接下载」；
-  // 4) 移动端宿主判断不准：先试分享，失败自动回落默认下载、
-  //    不弹保存卡，免得浏览器被误判时多一步选择；
+  //    分享被文件类型拒绝时换包装再试（octet-stream 原文件名
+  //    /打包 ZIP，webp 先转 PNG，见 createShareChain），不再
+  //    自动回落直达（第三十八批：协作者入口 txt 回落直达实测
+  //    没落盘）；分享接口不存在、包装全被拒或手势过期等分享
+  //    没打开的失败出保存卡，点「分享保存」以新点按重试包装
+  //    链（大文件/ZIP 下载耗时久，手势多半已过期），卡上也可
+  //    选「尝试直接下载」或复制内容/新窗口打开，重试仍失败
+  //    再出卡，不自动直达；
+  // 4) 移动端宿主判断不准：先试包装分享链，失败自动回落默认
+  //    下载、不弹保存卡，免得浏览器被误判时多一步选择；
   // 5) 无另存为的桌面浏览器：默认下载并提示存储位置。
   // 无法确认分享/默认下载是否落盘，文案不声称已保存成功。
   const deliverDownload = useCallback(
@@ -3539,40 +3697,20 @@ export function App() {
           return { status: "done", note: "已交给浏览器下载，请按浏览器提示确认", name };
         }
         patchDownload(control, { current: "下载完成，正在打开系统分享保存…" });
-        const res = await shareSaveFile(parts, name, mime);
+        // 分享包装链：类型被拒依次换 octet-stream 原文件名/
+        // 打包 ZIP（webp 先转 PNG），不自动回落直达（第三十八批）。
+        const chain = createShareChain({ name, mime, parts });
+        const res = await chain.attempt();
         if (res.kind === "shared") {
-          showToast("已交给系统分享，请到所选应用或位置确认");
-          return { status: "done", note: "已交给系统分享，请到所选应用或位置确认", name };
+          showToast(res.note);
+          return { status: "done", note: res.note, name: res.name };
         }
         if (res.kind === "cancelled") {
           showToast("已取消保存");
           return { status: "cancelled", note: "已取消保存，文件未保存到手机", name };
         }
-        if (res.kind === "unsupported") {
-          defaultDownload(parts, name, mime);
-          showToast(`当前环境不支持分享保存，已尝试下载，${downloadWhereHint(name, mime)}`);
-          return {
-            status: "done",
-            note: `当前环境不支持分享保存，已尝试下载，${downloadWhereHint(name, mime)}`,
-            name,
-          };
-        }
-        const errName =
-          typeof res.error === "object" && res.error !== null && "name" in res.error
-            ? String((res.error as { name?: unknown }).name ?? "")
-            : "";
-        if (errName === "TypeError" || errName === "DataError" || errName === "NotSupportedError") {
-          // 文件类型不被分享接受：点按重试也不会变，直接回落
-          defaultDownload(parts, name, mime);
-          showToast(`分享保存不支持这个文件类型，已尝试下载，${downloadWhereHint(name, mime)}`);
-          return {
-            status: "done",
-            note: `分享保存不支持这个文件类型，已尝试下载，${downloadWhereHint(name, mime)}`,
-            name,
-          };
-        }
         if (host !== "webview") {
-          // 宿主判断不准且分享没打开：自动直达下载、不弹保存
+          // 宿主判断不准且分享没成功：自动直达下载、不弹保存
           // 卡——若其实是浏览器，正好少一步选择（第三十七批）。
           defaultDownload(parts, name, mime);
           showToast(`分享保存没打开，已尝试下载，${downloadWhereHint(name, mime)}`);
@@ -3582,41 +3720,88 @@ export function App() {
             name,
           };
         }
-        // App 内分享没打开（多半下载耗时久手势过期）：出保存卡，
-        // 点「分享保存」以新点按重试，仍失败再回落默认下载；
-        // parts 留在闭包里，不用重新下载。进度窗随任务结束关闭，
-        // 保存卡留在原地等用户选。
-        setModal({
-          type: "confirm",
-          title: "下载完成",
-          body: `${name} · ${formatSize(size)}。分享菜单没打开（下载耗时久，手势可能过期了），点「分享保存」选保存位置；也可以尝试直接下载。`,
-          confirmLabel: "分享保存",
-          extraLabel: "尝试直接下载",
-          cancelLabel: "暂不保存",
-          onExtra: () => {
-            defaultDownload(parts, name, mime);
-            showToast(`已尝试下载，${downloadWhereHint(name, mime)}`);
-          },
-          onCancel: () => showToast("已取消保存"),
-          onConfirm: () => {
-            void (async () => {
-              const retry = await shareSaveFile(parts, name, mime);
-              if (retry.kind === "shared") {
-                showToast("已交给系统分享，请到所选应用或位置确认");
-              } else if (retry.kind === "cancelled") {
-                showToast("已取消保存");
-              } else {
-                defaultDownload(parts, name, mime);
-                showToast(
-                  `分享保存还是没打开，已尝试下载，${downloadWhereHint(name, mime)}`,
-                );
-              }
-            })();
-          },
-        });
+        // App 内分享没成功：出保存卡让用户选，绝不自动直达后
+        // 提示去下载文件夹找（协作者入口实测直达没落盘）。
+        // parts 与包装链留在闭包里，不用重新下载；进度窗随任务
+        // 结束关闭，保存卡留在原地等用户选。重试仍失败再出卡。
+        const ext = name.includes(".")
+          ? (name.split(".").pop() ?? "").toLowerCase()
+          : "";
+        const canCopyText =
+          (TEXT_EXTS.has(ext) || mime.startsWith("text/")) && size <= 1_000_000;
+        const tryDirect = () => {
+          defaultDownload(parts, name, mime);
+          showToast(`已尝试下载，${downloadWhereHint(name, mime)}，请核对是否真的下载到了`);
+        };
+        const copyText = () => {
+          void (async () => {
+            try {
+              const text = await new Blob(parts as BlobPart[]).text();
+              await navigator.clipboard.writeText(text);
+              showToast("文件内容已复制，可粘贴到记事本等应用保存");
+            } catch {
+              showToast("复制失败，请再点下载，改用尝试直接下载");
+            }
+          })();
+        };
+        const showSaveCard = (reason: "unsupported" | "exhausted" | "failed") => {
+          if (reason === "unsupported") {
+            // 环境没有分享接口，换包装也没用：卡上给尝试直达与
+            // 复制内容（文本）/新窗口打开两个实在的备选。
+            setModal({
+              type: "confirm",
+              title: "下载完成",
+              body: `${name} · ${formatSize(size)}。当前环境不支持系统分享保存，直接下载在 App 内也可能无效。可以尝试直接下载，或${
+                canCopyText ? "复制文件内容后粘贴保存" : "在新窗口打开后保存"
+              }，完成后请核对文件是否真的到了手机里。`,
+              confirmLabel: "尝试直接下载",
+              extraLabel: canCopyText ? "复制内容" : "在新窗口打开",
+              cancelLabel: "暂不保存",
+              onExtra: canCopyText
+                ? copyText
+                : () => {
+                    openInNewWindow(parts);
+                    showToast("已尝试在新窗口打开，请在那边保存并核对");
+                  },
+              onCancel: () => showToast("已取消保存"),
+              onConfirm: tryDirect,
+            });
+            return;
+          }
+          setModal({
+            type: "confirm",
+            title: "下载完成",
+            body:
+              reason === "exhausted"
+                ? `${name} · ${formatSize(size)}。这个文件类型分享保存被拒绝，换包装（原文件名/ZIP${
+                    ext === "webp" || mime.toLowerCase() === "image/webp"
+                      ? "/转 PNG"
+                      : ""
+                  }）也都没打开。可以再点「分享保存」重试，或尝试直接下载，完成后请核对文件是否真的到了手机里。`
+                : `${name} · ${formatSize(size)}。分享菜单没打开（下载耗时久，手势可能过期了），点「分享保存」选保存位置；也可以尝试直接下载，完成后请核对文件是否真的到了手机里。`,
+            confirmLabel: "分享保存",
+            extraLabel: "尝试直接下载",
+            cancelLabel: "暂不保存",
+            onExtra: tryDirect,
+            onCancel: () => showToast("已取消保存"),
+            onConfirm: () => {
+              void (async () => {
+                const retry = await chain.attempt();
+                if (retry.kind === "shared") {
+                  showToast(retry.note);
+                } else if (retry.kind === "cancelled") {
+                  showToast("已取消保存");
+                } else {
+                  showSaveCard(retry.kind);
+                }
+              })();
+            },
+          });
+        };
+        showSaveCard(res.kind);
         return {
           status: "done",
-          note: "下载完成，分享菜单没打开，已弹出保存卡，请选保存方式",
+          note: "下载完成，分享保存没成功，已弹出保存卡，请选保存方式",
           name,
         };
       }

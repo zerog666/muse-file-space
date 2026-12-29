@@ -18,9 +18,15 @@
 //      保存（navigator.share 带 files）：主人 2026-12-28 实测
 //      各家空间 App 内手机直达 a[download] 导出不稳定（系统
 //      提示「导出失败」、文件没落盘），分享保存此前实测能
-//      落盘。分享不可用/文件类型不支持时回落第 3 条直接下载
-//      并提示；下载耗时久手势过期等失败由 App 出保存卡点一下
-//      再分享（见 App 的 deliverDownload）；
+//      落盘。2026-12-29 主人协作者入口实测 txt 分享不支持后
+//      回落直达同样没落盘，故分享被文件类型拒绝时不再自动
+//      回落直达，改换能分享的包装依次再试：改 MIME 为
+//      application/octet-stream 分享原文件名、不行打包 ZIP
+//      分享；webp 先转 PNG 分享、不行 ZIP 包装原图（见 App
+//      的 deliverDownload 分享链）。分享接口根本不存在、或
+//      包装全被拒、或下载耗时久手势过期时，由 App 出保存卡
+//      让用户选重试分享/尝试直接下载/复制内容等，绝不自动
+//      直达后谎报已下载；
 //    - 宿主判断不准：先试分享，分享失败自动回落第 3 条直接
 //      下载、不弹保存卡，免得浏览器被误判时多一步选择。
 // 3) 无另存为的桌面浏览器与移动端分享回落：触发系统/浏览器
@@ -264,27 +270,35 @@ export async function writePartsToHandle(
 //   落盘，文案不得声称已保存成功）；
 // - cancelled：用户取消分享菜单（AbortError），调用方不回落
 //   直接下载、只提示已取消保存；
-// - unsupported：环境没有 navigator.share/File，调用方回落
-//   直接下载并提示；
+// - unsupported：环境没有 navigator.share/File，换包装再分享
+//   也没用，调用方出保存卡让用户选其他保存方式；
 // - failed：其他失败（手势过期 NotAllowedError、文件类型不
 //   支持 TypeError 等），error 原样带回，调用方按错误名决定
-//   出保存卡重试还是回落直接下载。
+//   换包装再试（类型被拒）还是出保存卡重试（手势过期等）。
 export type ShareSaveResult =
   | { kind: "shared" }
   | { kind: "cancelled" }
   | { kind: "unsupported" }
   | { kind: "failed"; error: unknown };
 
+// 环境到底有没有分享接口：没有时换任何包装（octet-stream/
+// ZIP/PNG）都分享不了，调用方直接出保存卡；有接口却对某个
+// 文件返回 unsupported 时，那是该文件类型不能分享，调用方
+// 应继续换包装再试，不能就此终止包装链。
+export function hasShareSaveApi(): boolean {
+  return (
+    typeof navigator !== "undefined" &&
+    typeof navigator.share === "function" &&
+    typeof File !== "undefined"
+  );
+}
+
 export async function shareSaveFile(
   parts: readonly BlobPart[],
   name: string,
   mime: string,
 ): Promise<ShareSaveResult> {
-  if (
-    typeof navigator === "undefined" ||
-    typeof navigator.share !== "function" ||
-    typeof File === "undefined"
-  ) {
+  if (!hasShareSaveApi()) {
     return { kind: "unsupported" };
   }
   const file = new File(parts as BlobPart[], name.replace(/[/\\]/g, "_") || "file", {
@@ -313,6 +327,89 @@ export function defaultDownload(
   const a = document.createElement("a");
   a.href = url;
   a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+// 分享失败是不是「文件类型不被接受」：这类失败换包装（改
+// octet-stream、打包 ZIP、webp 转 PNG）再分享还有机会；
+// 手势过期（NotAllowedError）等其他失败换包装没用，要等用户
+// 在保存卡上点一下、用新点按重试。
+export function isShareTypeError(err: unknown): boolean {
+  if (typeof err !== "object" || err === null || !("name" in err)) return false;
+  const name = String((err as { name?: unknown }).name ?? "");
+  return name === "TypeError" || name === "DataError" || name === "NotSupportedError";
+}
+
+// webp 等分享常被拒的图片转 PNG（App 内分享保存用）：解码后
+// 画到 canvas 再导出 PNG Blob。动图只保留首帧。解码失败、
+// 尺寸过大（防 canvas 内存爆掉）或环境不支持时返回 null，
+// 调用方改走 ZIP 包装原图，绝不因此卡死下载。
+export async function convertImageToPng(
+  parts: readonly BlobPart[],
+  mime: string,
+): Promise<Blob | null> {
+  if (typeof document === "undefined") return null;
+  const blob = new Blob(parts as BlobPart[], { type: mime });
+  let width = 0;
+  let height = 0;
+  let source: CanvasImageSource | null = null;
+  let bitmap: ImageBitmap | null = null;
+  let objectUrl: string | null = null;
+  try {
+    if (typeof createImageBitmap === "function") {
+      bitmap = await createImageBitmap(blob);
+      width = bitmap.width;
+      height = bitmap.height;
+      source = bitmap;
+    } else {
+      objectUrl = URL.createObjectURL(blob);
+      const img = new Image();
+      await new Promise<void>((resolve, reject) => {
+        img.onload = () => resolve();
+        img.onerror = () => reject(new Error("图片解码失败"));
+        img.src = objectUrl as string;
+      });
+      width = img.naturalWidth;
+      height = img.naturalHeight;
+      source = img;
+    }
+    if (!source || width <= 0 || height <= 0 || width * height > 64_000_000) {
+      return null;
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx2d = canvas.getContext("2d");
+    if (!ctx2d) return null;
+    ctx2d.drawImage(source, 0, 0);
+    return await new Promise<Blob | null>((resolve) => {
+      canvas.toBlob((png) => resolve(png), "image/png");
+    });
+  } catch {
+    return null;
+  } finally {
+    bitmap?.close();
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+  }
+}
+
+// 保存卡备选：在新窗口打开文件内容（分享接口不存在时用）。
+// App 可能把新窗口交给浏览器/系统查看器，用户在那边保存；
+// 打不开也无从确认，调用方文案不得声称已保存。Blob 类型
+// 强制 application/octet-stream，绝不用文件存的 MIME：
+// 协作者上传的带脚本 SVG/HTML 若按原类型顶层打开，会在
+// 本空间源下执行脚本、碰到带身份的接口。
+export function openInNewWindow(parts: readonly BlobPart[]): void {
+  const url = URL.createObjectURL(
+    new Blob(parts as BlobPart[], { type: "application/octet-stream" }),
+  );
+  const a = document.createElement("a");
+  a.href = url;
+  a.target = "_blank";
+  a.rel = "noopener";
   document.body.appendChild(a);
   a.click();
   a.remove();
